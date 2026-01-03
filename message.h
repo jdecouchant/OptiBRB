@@ -1,0 +1,106 @@
+#include "salticidae/stream.h"
+#include "salticidae/type.h"
+
+using salticidae::DataStream;
+using salticidae::htole;
+using salticidae::letoh;
+
+struct Payload {
+  std::string sender;
+  std::string message;
+
+  Payload() {};
+
+  Payload(const std::string &sender, const std::string &message) {
+    this->sender = sender;
+    this->message = message;
+  }
+
+  void serialize(DataStream &s) const {
+    s << htole((uint32_t)sender.length());
+    s << sender;
+    s << htole((uint32_t)message.length());
+    s << message;
+  }
+
+  void deserialize(DataStream &s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+
+    s >> len;
+    len = letoh(len);
+    message = std::string((const char *)s.get_data_inplace(len), len);
+  }
+
+  bool operator<(const Payload &other) const {
+    if (sender != other.sender) {
+      return sender < other.sender;
+    }
+    return message < other.message;
+  }
+};
+  
+struct MsgSend {
+  static const uint8_t opcode = 0x0;
+  DataStream serialized;
+  std::string sender;
+  Payload payload;
+
+  MsgSend(const std::string &sender, const Payload &payload) {
+    serialized << htole((uint32_t)sender.length());
+    serialized << sender;
+    payload.serialize(serialized);
+  }
+
+  MsgSend(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+    payload.deserialize(s);
+  }
+};
+  
+struct MsgEcho {
+  static const uint8_t opcode = 0x1;
+  DataStream serialized;
+  std::string sender;
+  Payload payload;
+
+  MsgEcho(const std::string &sender, const Payload &payload) {
+    serialized << htole((uint32_t)sender.length());
+    serialized << sender;
+    payload.serialize(serialized);
+  }
+
+  MsgEcho(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+    payload.deserialize(s);
+  }
+};
+
+struct MsgReady {
+  static const uint8_t opcode = 0x2;
+  DataStream serialized;
+  std::string sender;
+  Payload payload;
+
+  MsgReady(const std::string &sender, const Payload &payload) {
+    serialized << htole((uint32_t)sender.length());
+    serialized << sender;
+    payload.serialize(serialized);
+  }
+
+  MsgReady(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+    payload.deserialize(s);
+  }
+};

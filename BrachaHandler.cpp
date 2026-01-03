@@ -1,0 +1,98 @@
+#include "BrachaHandler.h"
+
+#include <cstdio>
+#include <cmath>
+
+using std::placeholders::_1;
+using std::placeholders::_2;
+
+BrachaHandler::BrachaHandler(std::string &id, salticidae::NetAddr my_addr, PeerNet::Config pconf, std::vector<std::string> peers, std::vector<std::string> peers_names) : Handler(id, my_addr, pconf, peers, peers_names) {
+    this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_send, this, _1, _2));
+    this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_echo, this, _1, _2));
+    this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_ready, this, _1, _2));
+
+    n = peers.size() + 1;
+
+    usleep(5000000);
+
+    if (id == "node-0") {
+        init_broadcast();
+    }
+
+    auto shutdown = [&](int) { pec.stop(); };
+    salticidae::SigEvent ev_sigint(pec, shutdown);
+    salticidae::SigEvent ev_sigterm(pec, shutdown);
+    ev_sigint.add(SIGINT);
+    ev_sigterm.add(SIGTERM);
+
+    pec.dispatch();
+}
+
+void BrachaHandler::init_broadcast() {
+    const std::string message = "My message.";
+    Payload payload(id, message);
+    MsgSend msg(id, payload);
+
+    for (auto const& x : name_to_peer) {
+        bool success = this->pnet.send_msg(msg, (salticidae::PeerId) x.second);
+        if (success) {
+            printf("Sent SEND to %s.\n", x.first.c_str());
+        } else {
+            printf("FAILED to send SEND to %s (connection not ready).\n", x.first.c_str());
+        }
+        fflush(stdout);
+    }
+}
+
+void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
+    printf("Received SEND from %s.\n", msg.sender.c_str());
+    fflush(stdout);
+    MsgEcho echo_message(id, msg.payload);
+    for (auto const& x : name_to_peer) {
+        this->pnet.send_msg_deferred(echo_message, x.second);
+        printf("Sent ECHO to %s.\n", x.first.c_str());
+        fflush(stdout);
+    }
+    received_echos[msg.payload].insert(id);
+}
+
+void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
+    printf("Received ECHO from %s.\n", msg.sender.c_str());
+    fflush(stdout);
+
+    received_echos[msg.payload].insert(msg.sender);
+
+    if (received_echos[msg.payload].size() >= ceil((n + f + 1) / 2.0) && !sent_ready[msg.payload]) {
+        MsgReady ready_message(id, msg.payload);
+        for (auto const& x : name_to_peer) {
+            this->pnet.send_msg_deferred(ready_message, x.second);
+            printf("Sent READY to %s.\n", x.first.c_str());
+            fflush(stdout);
+        }
+        sent_ready[msg.payload] = true;
+    }
+}
+
+void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
+    printf("Received READY from %s.\n", msg.sender.c_str());
+    fflush(stdout);
+
+    received_readys[msg.payload].insert(msg.sender);
+    received_readys[msg.payload].insert(id);
+
+    if (received_readys[msg.payload].size() >= f + 1 && !sent_ready[msg.payload]) {
+        MsgReady ready_message(id, msg.payload);
+        for (auto const& x : name_to_peer) {
+            this->pnet.send_msg_deferred(ready_message, x.second);
+            printf("Sent READY to %s.\n", x.first.c_str());
+            fflush(stdout);
+        }
+        sent_ready[msg.payload] = true;
+    }
+
+    if (received_readys[msg.payload].size() >= 2 * f + 1 && delivered_messages.find(msg.payload) == delivered_messages.end()) {
+        printf("Message <%s, %s> was delivered.\n", msg.payload.sender.c_str(), msg.payload.message.c_str());
+        fflush(stdout);
+        delivered_messages.insert(msg.payload);
+    }
+}
