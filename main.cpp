@@ -1,38 +1,59 @@
+#include <string>
+
 #include "BrachaHandler.h"
+#include "StreamlinedBrachaHandler.h"
 #include "salticidae/network.h"
 
 using Net = salticidae::PeerNetwork<uint8_t>;
 
+namespace mode {
+enum Mode { Bracha = 1, StreamlinedBracha = 2 };
+}
+
 int main(int argc, char *argv[]) {
-    if (argc < 4) {
-        printf(
-            "Usage: ./main <name> <listen_addr> <peer1_addr> <peer2_addr> ...\n");
-        return 1;
+  if (argc < 4) {
+    printf("Usage: ./main <mode> <name> <listen_addr> <peer1_addr> "
+           "<peer2_addr> ...\n");
+    return 1;
+  }
+
+  int mode = atoi(argv[1]);
+  std::string my_name = argv[2];
+  salticidae::NetAddr my_addr(argv[3]);
+  const int number_of_peers = argc - 4;
+
+  std::vector<std::string> peers;
+  std::vector<std::string> peers_names;
+  peers.resize(number_of_peers);
+  for (int i = 0; i < peers.size(); ++i) {
+    peers[i] = argv[4 + i];
+    size_t pos = std::string(peers[i]).find(':');
+    if (pos != std::string::npos) {
+      std::string peer_name = std::string(peers[i]).substr(0, pos);
+      peers_names.push_back(peer_name);
+    } else {
+      // TODO: Error handling if the nodes are not following the structure
+      // <node_name>:<port>
+      printf("ERROR. input string: %s\n", peers[i].c_str());
+      fflush(stdout);
+      return 1;
     }
+  }
 
-    std::string my_name = argv[1];
-    salticidae::NetAddr my_addr(argv[2]);
-    const int number_of_peers = argc - 3;
+  PeerNet::Config pconfig;
+  // TODO: Investigate if this id_mode is actually needed or not.
+  pconfig.id_mode(PeerNet::IdentityMode::ADDR_BASED);
 
-    std::vector<std::string> peers;
-    std::vector<std::string> peers_names;
-    peers.resize(number_of_peers);
-    for (int i = 0; i < peers.size(); ++i) {
-        peers[i] = argv[3 + i];
-        size_t pos = std::string(peers[i]).find(':');
-        if (pos != std::string::npos) {
-            std::string peer_name = std::string(peers[i]).substr(0, pos);
-            peers_names.push_back(peer_name);
-        } else {
-            // TODO: Error handling if the nodes are not following the structure <node_name>:<port>
-            printf("ERROR. input string: %s\n", peers[i].c_str());
-            fflush(stdout);
-            return 1;
-        }
+  switch (mode) {
+    case mode::Bracha: {
+        BrachaHandler bracha(my_name, my_addr, pconfig, peers, peers_names);
+        break;
     }
-
-    PeerNet::Config pconfig;
-    pconfig.id_mode(PeerNet::IdentityMode::ADDR_BASED); 
-    BrachaHandler handler(my_name, my_addr, pconfig, peers, peers_names);
-    return 0;
+    default: {
+        printf("ERROR: Unknown mode: %d\n", mode);
+        fflush(stdout);
+        break;
+    }
+  }
+  return 0;
 }

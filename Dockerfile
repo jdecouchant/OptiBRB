@@ -20,11 +20,13 @@ RUN git clone https://github.com/Determinant/salticidae.git && \
 
 COPY main.cpp /app/main.cpp
 
+COPY handler.h /app/handler.h
+COPY handler.cpp /app/handler.cpp
+
 COPY BrachaHandler.h /app/BrachaHandler.h
 COPY BrachaHandler.cpp /app/BrachaHandler.cpp
 
-COPY handler.h /app/handler.h
-COPY handler.cpp /app/handler.cpp
+COPY StreamlinedBrachaHandler.h /app/StreamlinedBrachaHandler.h
 
 COPY message.h /app/message.h
 

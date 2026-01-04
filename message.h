@@ -1,3 +1,6 @@
+#ifndef MESSAGE_H
+#define MESSAGE_H
+
 #include "salticidae/stream.h"
 #include "salticidae/type.h"
 
@@ -104,3 +107,5 @@ struct MsgReady {
     payload.deserialize(s);
   }
 };
+
+#endif // MESSAGE_H
