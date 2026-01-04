@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,10 +19,11 @@ type Config struct {
 }
 
 type Node struct {
-	Name     string
-	IP       string
-	Port     int
-	FullAddr string
+	Name        string
+	IP          string
+	Port        int
+	FullAddr    string
+	IsByzantine int
 }
 
 func main() {
@@ -36,16 +38,20 @@ func main() {
 	}
 
 	nodes := make([]Node, config.NumberOfNodes)
-	rand.Seed(time.Now().UnixNano())
 
 	for i := 0; i < config.NumberOfNodes; i++ {
 		ip := fmt.Sprintf("172.20.0.%d", 10+i)
 		port := 49152 + rand.Intn(16383)
+		isByzantine := 0
+		if slices.Contains(config.ByzantineNodes, i) {
+			isByzantine = 1
+		}
 		nodes[i] = Node{
-			Name:     fmt.Sprintf("node-%d", i),
-			IP:       ip,
-			Port:     port,
-			FullAddr: fmt.Sprintf("%s:%d", ip, port),
+			Name:        fmt.Sprintf("node-%d", i),
+			IP:          ip,
+			Port:        port,
+			FullAddr:    fmt.Sprintf("%s:%d", ip, port),
+			IsByzantine: isByzantine,
 		}
 	}
 
@@ -55,7 +61,7 @@ func main() {
 	fmt.Printf("Starting the protocol using %s...\n", composeFileName)
 	cmd := exec.Command("docker-compose", "-f", composeFileName, "up", "--build")
 
-	showLogs := false
+	showLogs := true
 	if showLogs {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -68,7 +74,7 @@ func main() {
 		panic(fmt.Sprintf("Failed to start docker-compose: %v", err))
 	}
 
-	const timer = 20
+	const timer = 30
 	fmt.Printf("⏳ Timer started: Waiting %d seconds for nodes to process messages...\n", timer)
 	time.Sleep(timer * time.Second)
 
@@ -143,7 +149,7 @@ func generateDockerCompose(nodes []Node, mode int, fileName string) {
 		sb.WriteString("    build: ..\n")
 		sb.WriteString(fmt.Sprintf("    container_name: %s-1\n", node.Name))
 
-		commandStr := fmt.Sprintf("    command: ./main %d %s %s", mode, node.Name, node.FullAddr)
+		commandStr := fmt.Sprintf("    command: ./main %s %d %d %s", node.Name, mode, node.IsByzantine, node.FullAddr)
 		for j, other := range nodes {
 			if i == j {
 				continue

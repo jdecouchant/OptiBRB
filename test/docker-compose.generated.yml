@@ -3,28 +3,28 @@ services:
   node-0:
     build: ..
     container_name: node-0-1
-    command: ./main 1 node-0 172.20.0.10:59480 172.20.0.11:63892 172.20.0.12:59784 172.20.0.13:50526
+    command: ./main node-0 1 1 172.20.0.10:55843 172.20.0.11:52982 172.20.0.12:52348 172.20.0.13:61685
     networks:
       salt_net:
         ipv4_address: 172.20.0.10
   node-1:
     build: ..
     container_name: node-1-1
-    command: ./main 1 node-1 172.20.0.11:63892 172.20.0.10:59480 172.20.0.12:59784 172.20.0.13:50526
+    command: ./main node-1 1 0 172.20.0.11:52982 172.20.0.10:55843 172.20.0.12:52348 172.20.0.13:61685
     networks:
       salt_net:
         ipv4_address: 172.20.0.11
   node-2:
     build: ..
     container_name: node-2-1
-    command: ./main 1 node-2 172.20.0.12:59784 172.20.0.10:59480 172.20.0.11:63892 172.20.0.13:50526
+    command: ./main node-2 1 0 172.20.0.12:52348 172.20.0.10:55843 172.20.0.11:52982 172.20.0.13:61685
     networks:
       salt_net:
         ipv4_address: 172.20.0.12
   node-3:
     build: ..
     container_name: node-3-1
-    command: ./main 1 node-3 172.20.0.13:50526 172.20.0.10:59480 172.20.0.11:63892 172.20.0.12:59784
+    command: ./main node-3 1 0 172.20.0.13:61685 172.20.0.10:55843 172.20.0.11:52982 172.20.0.12:52348
     networks:
       salt_net:
         ipv4_address: 172.20.0.13
