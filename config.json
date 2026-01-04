@@ -2,47 +2,12 @@
   "number_of_nodes": 4,
   "f": 1,
   "mode": 1,
-  "nodes": {
-    "node-0": {
-      "listening_address": "172.20.0.10:12345",
-      "peers_addresses": [
-        "172.20.0.11:12346",
-        "172.20.0.12:12347",
-        "172.20.0.13:12348"
-      ],
-      "is_byzantine": false,
-      "messages_to_send": []
-    },
-    "node-1": {
-      "listening_address": "172.20.0.11:12346",
-      "peers_addresses": [
-        "172.20.0.10:12345",
-        "172.20.0.12:12347",
-        "172.20.0.13:12348"
-      ],
-      "is_byzantine": false,
-      "messages_to_send": []
-    },
-    "node-2": {
-      "listening_address": "172.20.0.12:12347",
-      "peers_addresses": [
-        "172.20.0.10:12345",
-        "172.20.0.11:12346",
-        "172.20.0.13:12348"
-      ],
-      "is_byzantine": false,
-      "messages_to_send": []
-    },
-    "node-3": {
-      "listening_address": "172.20.0.13:12348",
-      "peers_addresses": [
-        "172.20.0.10:12345",
-        "172.20.0.11:12346",
-        "172.20.0.12:12347"
-      ],
-      "is_byzantine": false,
-      "messages_to_send": []
+  "byzantine_nodes": [0],
+  "messages to send": [
+    {
+        "sender": 0,
+        "text": "My message." 
     }
-  }
+  ]
 }
 

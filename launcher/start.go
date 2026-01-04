@@ -35,6 +35,21 @@ func main() {
 		panic(fmt.Sprintf("Failed to parse JSON: %v", err))
 	}
 
+	if config.NumberOfNodes < (3*config.F + 1) {
+		panic(fmt.Sprintf("Configuration error: The number of nodes, which is %d, must be at least 3f+1=%d",
+			config.NumberOfNodes, 3*config.F+1))
+	}
+
+	uniqueByzantine := make(map[int]bool)
+	for _, nodeIdx := range config.ByzantineNodes {
+		uniqueByzantine[nodeIdx] = true
+	}
+
+	if len(uniqueByzantine) != config.F {
+		panic(fmt.Sprintf("Configuration Error: number of unique byzantine nodes (%d) does not match f (%d)",
+			len(uniqueByzantine), config.F))
+	}
+
 	nodes := make([]Node, config.NumberOfNodes)
 	rand.Seed(time.Now().UnixNano())
 
