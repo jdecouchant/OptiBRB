@@ -1,0 +1,33 @@
+version: '3.8'
+services:
+  node-0:
+    build: ..
+    command: ./main 1 node-0 172.20.0.10:64129 172.20.0.11:59237 172.20.0.12:54003 172.20.0.13:64480
+    networks:
+      salt_net:
+        ipv4_address: 172.20.0.10
+  node-1:
+    build: ..
+    command: ./main 1 node-1 172.20.0.11:59237 172.20.0.10:64129 172.20.0.12:54003 172.20.0.13:64480
+    networks:
+      salt_net:
+        ipv4_address: 172.20.0.11
+  node-2:
+    build: ..
+    command: ./main 1 node-2 172.20.0.12:54003 172.20.0.10:64129 172.20.0.11:59237 172.20.0.13:64480
+    networks:
+      salt_net:
+        ipv4_address: 172.20.0.12
+  node-3:
+    build: ..
+    command: ./main 1 node-3 172.20.0.13:64480 172.20.0.10:64129 172.20.0.11:59237 172.20.0.12:54003
+    networks:
+      salt_net:
+        ipv4_address: 172.20.0.13
+
+networks:
+  salt_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
