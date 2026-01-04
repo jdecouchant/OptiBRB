@@ -11,22 +11,23 @@ enum Mode { Bracha = 1, StreamlinedBracha = 2 };
 }
 
 int main(int argc, char *argv[]) {
-  if (argc < 4) {
-    printf("Usage: ./main <mode> <name> <listen_addr> <peer1_addr> "
+  if (argc < 5) {
+    printf("Usage: ./main <name> <mode> <is_byzantine> <listen_addr> <peer1_addr> "
            "<peer2_addr> ...\n");
     return 1;
   }
 
-  int mode = atoi(argv[1]);
-  std::string my_name = argv[2];
-  salticidae::NetAddr my_addr(argv[3]);
-  const int number_of_peers = argc - 4;
+  std::string my_name = argv[1];
+  int mode = atoi(argv[2]);
+  bool is_byzantine = atoi(argv[3]);
+  salticidae::NetAddr my_addr(argv[4]);
+  const int number_of_peers = argc - 5;
 
   std::vector<std::string> peers;
   std::vector<std::string> peers_names;
   peers.resize(number_of_peers);
   for (int i = 0; i < peers.size(); ++i) {
-    peers[i] = argv[4 + i];
+    peers[i] = argv[5 + i];
     size_t pos = std::string(peers[i]).find(':');
     if (pos != std::string::npos) {
       std::string peer_name = std::string(peers[i]).substr(0, pos);
@@ -46,7 +47,7 @@ int main(int argc, char *argv[]) {
 
   switch (mode) {
     case mode::Bracha: {
-        BrachaHandler bracha(my_name, my_addr, pconfig, peers, peers_names);
+        BrachaHandler bracha(my_name, my_addr, pconfig, peers, peers_names, is_byzantine);
         break;
     }
     default: {
