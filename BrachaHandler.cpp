@@ -17,7 +17,7 @@ BrachaHandler::BrachaHandler(std::string &id, salticidae::NetAddr my_addr, PeerN
     usleep(5000000);
 
     // TODO: Maybe the broadcast node should be set in the config file.
-    if (id == "node-0") {
+    if (id.find("node-0") != std::string::npos) {
         init_broadcast();
     }
 

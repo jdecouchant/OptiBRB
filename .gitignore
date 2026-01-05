@@ -3,3 +3,4 @@ build/
 .vscode/
 main
 test/docker-compose.generated.yml
+test/runs

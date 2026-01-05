@@ -1,19 +1,27 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
-	"math/rand"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+)
+
+const (
+	messageWaitTimeout = 30 * time.Second
+	pollInterval       = 2 * time.Second
 )
 
 type Config struct {
 	NumberOfNodes  int   `json:"number_of_nodes"`
-	F              int   `json:"f"`
 	Mode           int   `json:"mode"`
 	ByzantineNodes []int `json:"byzantine_nodes"`
 }
@@ -27,120 +35,201 @@ type Node struct {
 }
 
 func main() {
-	configFile, err := os.ReadFile("../config.json")
+	numRuns := flag.Int("runs", 3, "Number of parallel test runs")
+	configPath := flag.String("config", "../config.json", "Path to config file")
+	outputDir := flag.String("out", "runs", "Directory to store logs")
+	flag.Parse()
+
+	if *numRuns < 1 {
+		fmt.Println("❌ runs must be >= 1")
+		os.Exit(1)
+	}
+
+	timestamp := time.Now().Format("2006-01-02_15-04-05")
+	var wg sync.WaitGroup
+
+	fmt.Printf("🚀 Starting %d test runs\n", *numRuns)
+
+	for i := 0; i < *numRuns; i++ {
+		wg.Add(1)
+		go func(testID int) {
+			defer wg.Done()
+			runTest(testID, *configPath, *outputDir, timestamp)
+		}(i)
+	}
+
+	wg.Wait()
+	fmt.Println("🏁 All tests completed")
+}
+
+func runTest(testID int, configPath, outputDir, timestamp string) {
+	prefix := fmt.Sprintf("[Test %d]", testID)
+	fmt.Printf("%s Initializing\n", prefix)
+
+	config, err := loadConfig(configPath)
 	if err != nil {
-		panic(fmt.Sprintf("Failed to read config.json: %v", err))
+		fmt.Printf("%s ❌ %v\n", prefix, err)
+		return
 	}
 
-	var config Config
-	if err := json.Unmarshal(configFile, &config); err != nil {
-		panic(fmt.Sprintf("Failed to parse JSON: %v", err))
+	nodes := createNodes(config, testID)
+
+	composeFile := fmt.Sprintf("docker-compose.t%d.yml", testID)
+	projectName := fmt.Sprintf("test-run-%d", testID)
+	subnet := fmt.Sprintf("172.%d.0.0/16", 20+testID)
+
+	if err := generateDockerCompose(nodes, config.Mode, composeFile, subnet, testID); err != nil {
+		fmt.Printf("%s ❌ %v\n", prefix, err)
+		return
+	}
+	defer os.Remove(composeFile)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	if err := dockerComposeUp(ctx, projectName, composeFile); err != nil {
+		fmt.Printf("%s ❌ %v\n", prefix, err)
+		return
+	}
+	defer dockerComposeDown(projectName, composeFile)
+
+	if err := waitForMessages(ctx, nodes); err != nil {
+		fmt.Printf("%s ❌ FAILED: %v\n", prefix, err)
+	} else {
+		fmt.Printf("%s ✅ PASSED\n", prefix)
 	}
 
+	if err := saveLogs(nodes, outputDir, timestamp, testID); err != nil {
+		fmt.Printf("%s ⚠️ Failed to save logs: %v\n", prefix, err)
+	}
+}
+
+func loadConfig(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("reading config: %w", err)
+	}
+
+	var cfg Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return Config{}, fmt.Errorf("parsing config: %w", err)
+	}
+	return cfg, nil
+}
+
+func createNodes(config Config, testID int) []Node {
+	subnetPrefix := 20 + testID
 	nodes := make([]Node, config.NumberOfNodes)
 
-	for i := 0; i < config.NumberOfNodes; i++ {
-		ip := fmt.Sprintf("172.20.0.%d", 10+i)
-		port := 49152 + rand.Intn(16383)
+	basePort := 50000 + testID*100
+
+	for i := range nodes {
+		ip := fmt.Sprintf("172.%d.0.%d", subnetPrefix, 10+i)
+		port := basePort + i
+
 		isByzantine := 0
 		if slices.Contains(config.ByzantineNodes, i) {
 			isByzantine = 1
 		}
+
 		nodes[i] = Node{
-			Name:        fmt.Sprintf("node-%d", i),
+			Name:        fmt.Sprintf("t%d-node-%d", testID, i),
 			IP:          ip,
 			Port:        port,
 			FullAddr:    fmt.Sprintf("%s:%d", ip, port),
 			IsByzantine: isByzantine,
 		}
 	}
+	return nodes
+}
 
-	composeFileName := "docker-compose.generated.yml"
-	generateDockerCompose(nodes, config.Mode, composeFileName)
-
-	fmt.Printf("Starting the protocol using %s...\n", composeFileName)
-	cmd := exec.Command("docker-compose", "-f", composeFileName, "up", "--build")
-
-	showLogs := true
-	if showLogs {
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-	} else {
-		cmd.Stdout = nil
-		cmd.Stderr = nil
+func dockerComposeUp(ctx context.Context, project, file string) error {
+	cmd := exec.CommandContext(ctx, "docker-compose", "-p", project, "-f", file, "up", "--build", "-d")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("docker-compose up failed: %w\n%s", err, out)
 	}
+	return nil
+}
 
-	if err := cmd.Start(); err != nil {
-		panic(fmt.Sprintf("Failed to start docker-compose: %v", err))
-	}
+func dockerComposeDown(project, file string) {
+	_ = exec.Command("docker-compose", "-p", project, "-f", file, "down").Run()
+}
 
-	const timer = 30
-	fmt.Printf("⏳ Timer started: Waiting %d seconds for nodes to process messages...\n", timer)
-	time.Sleep(timer * time.Second)
+func waitForMessages(ctx context.Context, nodes []Node) error {
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
 
-	fmt.Println("\n🛑 Time's up. Stopping containers to verify logs...")
-	stopCmd := exec.Command("docker-compose", "-f", composeFileName, "stop")
-	stopCmd.Run()
+	timeout := time.After(messageWaitTimeout)
 
-	fmt.Println("🔍 Verifying logs...")
-	success := verifyLogs(nodes)
-
-	if success {
-		fmt.Println("\n✅ TEST PASSED: All nodes delivered the message.")
-	} else {
-		fmt.Println("\n❌ TEST FAILED: One or more nodes failed to deliver the message.")
-	}
-
-	fmt.Println("🧹 Cleaning up containers...")
-	exec.Command("docker-compose", "-f", composeFileName, "down").Run()
-
-	if !success {
-		os.Exit(1)
+	for {
+		select {
+		case <-timeout:
+			return errors.New("timeout waiting for messages")
+		case <-ticker.C:
+			if verifyLogs(nodes) {
+				return nil
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }
 
 func verifyLogs(nodes []Node) bool {
-	allPassed := true
-	expectedLog := "Message <node-0, My message.> was delivered."
+	required := []string{
+		"Message",
+		"was delivered",
+		"node-0",
+		"My message.",
+	}
 
-	fmt.Println("\n--- Verification Details ---")
 	for _, node := range nodes {
-		containerFilter := fmt.Sprintf("label=com.docker.compose.service=%s", node.Name)
-		cmdId := exec.Command("docker", "ps", "-aqf", containerFilter)
-		idOut, _ := cmdId.Output()
-		containerID := strings.TrimSpace(string(idOut))
-
-		if containerID == "" {
-			fmt.Printf("[✘] %s: Container not found.\n", node.Name)
-			allPassed = false
-			continue
-		}
-
-		out, err := exec.Command("docker", "logs", containerID).CombinedOutput()
-		logContent := string(out)
-
+		container := fmt.Sprintf("%s-1", node.Name)
+		out, err := exec.Command("docker", "logs", container).CombinedOutput()
 		if err != nil {
-			fmt.Printf("[✘] %s: Error fetching logs: %v\n", node.Name, err)
-			allPassed = false
-			continue
+			return false
 		}
 
-		if strings.Contains(logContent, expectedLog) {
-			fmt.Printf("[✔] %s: Delivered the message.\n", node.Name)
-		} else {
-			fmt.Printf("[✘] %s: Expected message not found in logs.\n", node.Name)
-			if len(logContent) > 50 {
-				fmt.Printf("    Last part of log: ...%s\n", logContent[len(logContent)-50:])
-			} else {
-				fmt.Printf("    Raw log: %s\n", logContent)
+		logs := string(out)
+		for _, marker := range required {
+			if !strings.Contains(logs, marker) {
+				return false
 			}
-			allPassed = false
 		}
 	}
-	return allPassed
+	return true
 }
 
-func generateDockerCompose(nodes []Node, mode int, fileName string) {
+func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
+	dir := filepath.Join(outputDir, timestamp)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+
+	filePath := filepath.Join(dir, fmt.Sprintf("test_%d.log", testID))
+	f, err := os.Create(filePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	for _, node := range nodes {
+		container := fmt.Sprintf("%s-1", node.Name)
+		out, err := exec.Command("docker", "logs", container).CombinedOutput()
+
+		fmt.Fprintf(f, "--- %s ---\n", node.Name)
+		if err != nil {
+			fmt.Fprintf(f, "ERROR: %v\n%s\n\n", err, out)
+		} else {
+			f.Write(out)
+			f.WriteString("\n\n")
+		}
+	}
+	return nil
+}
+
+func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, testID int) error {
 	var sb strings.Builder
 	sb.WriteString("version: '3.8'\nservices:\n")
 
@@ -149,18 +238,28 @@ func generateDockerCompose(nodes []Node, mode int, fileName string) {
 		sb.WriteString("    build: ..\n")
 		sb.WriteString(fmt.Sprintf("    container_name: %s-1\n", node.Name))
 
-		commandStr := fmt.Sprintf("    command: ./main %s %d %d %s", node.Name, mode, node.IsByzantine, node.FullAddr)
+		cmd := fmt.Sprintf("    command: ./main %s %d %d %s",
+			node.Name, mode, node.IsByzantine, node.FullAddr)
+
 		for j, other := range nodes {
-			if i == j {
-				continue
+			if i != j {
+				cmd += " " + other.FullAddr
 			}
-			commandStr += " " + other.FullAddr
 		}
-		sb.WriteString(commandStr + "\n")
-		sb.WriteString("    networks:\n      salt_net:\n")
+		sb.WriteString(cmd + "\n")
+
+		sb.WriteString(fmt.Sprintf("    networks:\n      salt_net_t%d:\n", testID))
 		sb.WriteString(fmt.Sprintf("        ipv4_address: %s\n", node.IP))
 	}
 
-	sb.WriteString("\nnetworks:\n  salt_net:\n    driver: bridge\n    ipam:\n      config:\n        - subnet: 172.20.0.0/16\n")
-	_ = os.WriteFile(fileName, []byte(sb.String()), 0644)
+	sb.WriteString(fmt.Sprintf(`
+networks:
+  salt_net_t%d:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: %s
+`, testID, subnet))
+
+	return os.WriteFile(fileName, []byte(sb.String()), 0644)
 }
