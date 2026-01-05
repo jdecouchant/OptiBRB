@@ -21,9 +21,10 @@ protected:
     PeerNet pnet;
     std::map<std::string, salticidae::PeerId> name_to_peer;
     bool is_byzantine;
+    int f, n;
 
 public:
-    Handler(std::string &id, salticidae::NetAddr my_addr, PeerNet::Config pconf, std::vector<std::string> peers, std::vector<std::string> peers_names, bool is_byzantine);
+    Handler(std::string &id, salticidae::NetAddr my_addr, PeerNet::Config pconf, std::vector<std::string> peers, std::vector<std::string> peers_names, bool is_byzantine, int f);
 
     template<typename T>
     bool SendMessage(const T &message, const salticidae::PeerId &pid) {

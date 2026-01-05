@@ -79,7 +79,7 @@ func runTest(testID int, config *Config, outputDir, timestamp string) {
 	projectName := fmt.Sprintf("test-run-%d", testID)
 	subnet := fmt.Sprintf("172.%d.0.0/16", 20+testID)
 
-	if err := generateDockerCompose(nodes, config.Mode, composeFile, subnet, testID); err != nil {
+	if err := generateDockerCompose(nodes, config.Mode, composeFile, subnet, testID, config); err != nil {
 		fmt.Printf("%s ❌ %v\n", prefix, err)
 		return
 	}
@@ -239,7 +239,7 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 	return nil
 }
 
-func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, testID int) error {
+func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, testID int, config *Config) error {
 	var sb strings.Builder
 	sb.WriteString("version: '3.8'\nservices:\n")
 
@@ -248,8 +248,8 @@ func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, test
 		sb.WriteString("    build: ..\n")
 		sb.WriteString(fmt.Sprintf("    container_name: %s-1\n", node.Name))
 
-		cmd := fmt.Sprintf("    command: ./main %s %d %d %s",
-			node.Name, mode, node.IsByzantine, node.FullAddr)
+		cmd := fmt.Sprintf("    command: ./main %s %d %d %s %d",
+			node.Name, mode, node.IsByzantine, node.FullAddr, config.F)
 
 		for j, other := range nodes {
 			if i != j {

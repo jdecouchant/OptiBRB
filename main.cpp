@@ -11,8 +11,10 @@ enum Mode { Bracha = 1, StreamlinedBracha = 2 };
 }
 
 int main(int argc, char *argv[]) {
-  if (argc < 5) {
-    printf("Usage: ./main <name> <mode> <is_byzantine> <listen_addr> <peer1_addr> "
+  const int argument_threshold = 6;
+  if (argc < argument_threshold) {
+    printf("Usage: ./main <name> <mode> <is_byzantine> <f> <listen_addr> "
+           "<peer1_addr> "
            "<peer2_addr> ...\n");
     return 1;
   }
@@ -21,20 +23,19 @@ int main(int argc, char *argv[]) {
   int mode = atoi(argv[2]);
   bool is_byzantine = atoi(argv[3]);
   salticidae::NetAddr my_addr(argv[4]);
-  const int number_of_peers = argc - 5;
+  int f = atoi(argv[5]);
+  const int number_of_peers = argc - argument_threshold;
 
   std::vector<std::string> peers;
   std::vector<std::string> peers_names;
   peers.resize(number_of_peers);
   for (int i = 0; i < peers.size(); ++i) {
-    peers[i] = argv[5 + i];
+    peers[i] = argv[argument_threshold + i];
     size_t pos = std::string(peers[i]).find(':');
     if (pos != std::string::npos) {
       std::string peer_name = std::string(peers[i]).substr(0, pos);
       peers_names.push_back(peer_name);
     } else {
-      // TODO: Error handling if the nodes are not following the structure
-      // <node_name>:<port>
       printf("ERROR. input string: %s\n", peers[i].c_str());
       fflush(stdout);
       return 1;
@@ -47,7 +48,8 @@ int main(int argc, char *argv[]) {
 
   switch (mode) {
     case mode::Bracha: {
-        BrachaHandler bracha(my_name, my_addr, pconfig, peers, peers_names, is_byzantine);
+        BrachaHandler bracha(my_name, my_addr, pconfig, peers, peers_names,
+                            is_byzantine, f);
         break;
     }
     default: {

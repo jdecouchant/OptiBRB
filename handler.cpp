@@ -7,9 +7,12 @@ const uint8_t MsgSend::opcode;
 const uint8_t MsgEcho::opcode;
 const uint8_t MsgReady::opcode;
 
-Handler::Handler(std::string &id, salticidae::NetAddr my_addr, PeerNet::Config pconf, std::vector<std::string> peers, std::vector<std::string> peers_names, bool is_byzantine) : pnet(pec, pconf) {
+Handler::Handler(std::string &id, salticidae::NetAddr my_addr, PeerNet::Config pconf, std::vector<std::string> peers, std::vector<std::string> peers_names, bool is_byzantine, int f) : pnet(pec, pconf) {
     this->id = id;
     this->is_byzantine = is_byzantine;
+    this->f = f;
+    this->n = peers.size();
+
     this->pnet.start();
     this->pnet.listen(my_addr);
     printf("Started listening.\n");

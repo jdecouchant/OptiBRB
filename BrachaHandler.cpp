@@ -7,12 +7,10 @@
 using std::placeholders::_1;
 using std::placeholders::_2;
 
-BrachaHandler::BrachaHandler(std::string &id, salticidae::NetAddr my_addr, PeerNet::Config pconf, std::vector<std::string> peers, std::vector<std::string> peers_names, bool is_byzantine) : Handler(id, my_addr, pconf, peers, peers_names, is_byzantine) {
+BrachaHandler::BrachaHandler(std::string &id, salticidae::NetAddr my_addr, PeerNet::Config pconf, std::vector<std::string> peers, std::vector<std::string> peers_names, bool is_byzantine, int f) : Handler(id, my_addr, pconf, peers, peers_names, is_byzantine, f) {
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_send, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_echo, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_ready, this, _1, _2));
-
-    n = peers.size() + 1;
 
     usleep(5000000);
 
