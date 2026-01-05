@@ -24,6 +24,7 @@ type Config struct {
 	NumberOfNodes  int   `json:"number_of_nodes"`
 	Mode           int   `json:"mode"`
 	ByzantineNodes []int `json:"byzantine_nodes"`
+	F              int   `json:"f"`
 }
 
 type Node struct {
@@ -45,6 +46,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	config, err := loadConfig(*configPath)
+	if err != nil {
+		fmt.Printf("❌ %v\n", err)
+		os.Exit(1)
+	}
+
 	timestamp := time.Now().Format("2006-01-02_15-04-05")
 	var wg sync.WaitGroup
 
@@ -54,7 +61,7 @@ func main() {
 		wg.Add(1)
 		go func(testID int) {
 			defer wg.Done()
-			runTest(testID, *configPath, *outputDir, timestamp)
+			runTest(testID, config, *outputDir, timestamp)
 		}(i)
 	}
 
@@ -62,17 +69,11 @@ func main() {
 	fmt.Println("🏁 All tests completed")
 }
 
-func runTest(testID int, configPath, outputDir, timestamp string) {
+func runTest(testID int, config *Config, outputDir, timestamp string) {
 	prefix := fmt.Sprintf("[Test %d]", testID)
 	fmt.Printf("%s Initializing\n", prefix)
 
-	config, err := loadConfig(configPath)
-	if err != nil {
-		fmt.Printf("%s ❌ %v\n", prefix, err)
-		return
-	}
-
-	nodes := createNodes(config, testID)
+	nodes := createNodes(*config, testID)
 
 	composeFile := fmt.Sprintf("docker-compose.t%d.yml", testID)
 	projectName := fmt.Sprintf("test-run-%d", testID)
@@ -104,17 +105,26 @@ func runTest(testID int, configPath, outputDir, timestamp string) {
 	}
 }
 
-func loadConfig(path string) (Config, error) {
+func loadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("reading config: %w", err)
+		return nil, fmt.Errorf("reading config: %w", err)
 	}
 
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return Config{}, fmt.Errorf("parsing config: %w", err)
+		return nil, fmt.Errorf("parsing config: %w", err)
 	}
-	return cfg, nil
+
+	if len(cfg.ByzantineNodes) > cfg.F {
+		return nil, fmt.Errorf("Number of byzantine_nodes (%d) exceeds f (%d)", len(cfg.ByzantineNodes), cfg.F)
+	}
+
+	if cfg.NumberOfNodes < 3*cfg.F+1 {
+		return nil, fmt.Errorf("Number of nodes is smaller than 3f+1 (%d < %d)", cfg.NumberOfNodes, 3*cfg.F+1)
+	}
+
+	return &cfg, nil
 }
 
 func createNodes(config Config, testID int) []Node {
