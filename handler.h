@@ -23,7 +23,7 @@ using MsgKey = std::pair<std::string, std::string>;
 class Handler {
   private:
     std::mt19937 gen{std::random_device{}()};
-    std::bernoulli_distribution dist{0.0};
+    std::bernoulli_distribution dist{0.5};
 
   protected:
     std::string id;

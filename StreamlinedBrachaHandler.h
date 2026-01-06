@@ -6,15 +6,16 @@
 
 class StreamlinedBrachaHandler: public Handler {
 private:
-    std::set<Payload> delivered_messages;
-    std::map<Payload, std::set<std::string>> received_echos; // (payload, [sender_ids])
-    std::map<Payload, std::set<std::string>> received_q_echos;
-    std::map<Payload, std::set<std::string>> received_readys;
+    std::set<MsgKey> delivered_messages;
+    std::map<MsgKey, std::set<std::string>> received_echos; // (payload, [sender_ids])
+    std::map<MsgKey, std::set<std::string>> received_q_echos;
+    std::map<MsgKey, std::set<std::string>> received_readys;
 
-    std::map<Payload, bool> sent_q_echo;
-    std::map<Payload, bool> sent_ready;
+    std::map<MsgKey, bool> sent_echo;
+    std::map<MsgKey, bool> sent_q_echo;
+    std::map<MsgKey, bool> sent_ready;
 
-    std::vector<std::string> streamlined_peers_names;
+    std::vector<std::string> streamlined_echo_peers_names;
     std::vector<std::string> streamlined_q_echo_peers_names;
 
     void handle_send(MsgSend &&msg, const PeerNet::conn_t &conn);
