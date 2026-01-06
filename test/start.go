@@ -37,7 +37,7 @@ type Node struct {
 
 func main() {
 	numRuns := flag.Int("runs", 3, "Number of parallel test runs")
-	configPath := flag.String("config", "../config.json", "Path to config file")
+	configPath := flag.String("config", "configs/config.json", "Path to config file")
 	outputDir := flag.String("out", "runs", "Directory to store logs")
 	flag.Parse()
 
