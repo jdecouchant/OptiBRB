@@ -186,6 +186,11 @@ func waitForMessages(ctx context.Context, nodes []Node) error {
 	}
 }
 
+// TODO: Improve the assertions. This function should be able to detect the following scenarios:
+// 1. If at least one node delivered a message that was not initially broadcast.
+// 2. If the sender is malicious, either all nodes commit or none do.
+// 3. If only a subset of nodes delivered the message (i.e. all nodes should deliver the message or none do).
+// 4. TBC
 func verifyLogs(nodes []Node) bool {
 	required := []string{
 		"Message",
@@ -248,12 +253,13 @@ func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, test
 		sb.WriteString("    build: ..\n")
 		sb.WriteString(fmt.Sprintf("    container_name: %s-1\n", node.Name))
 
-		cmd := fmt.Sprintf("    command: ./main %s %d %d %s %d",
-			node.Name, mode, node.IsByzantine, node.FullAddr, config.F)
+		cmd := fmt.Sprintf("    command: ./main %s %d %d %s %d %d",
+			node.Name, mode, node.IsByzantine, node.IP, node.Port, config.F)
 
 		for j, other := range nodes {
 			if i != j {
-				cmd += " " + other.FullAddr
+				peer := fmt.Sprintf("%s,%s", other.Name, other.FullAddr)
+				cmd += " " + peer
 			}
 		}
 		sb.WriteString(cmd + "\n")

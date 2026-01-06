@@ -4,10 +4,7 @@
 #include <cstdio>
 #include <cmath>
 
-using std::placeholders::_1;
-using std::placeholders::_2;
-
-BrachaHandler::BrachaHandler(std::string &id, salticidae::NetAddr my_addr, PeerNet::Config pconf, std::vector<std::string> peers, std::vector<std::string> peers_names, bool is_byzantine, int f) : Handler(id, my_addr, pconf, peers, peers_names, is_byzantine, f) {
+BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_send, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_echo, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_ready, this, _1, _2));
@@ -42,12 +39,21 @@ void BrachaHandler::init_broadcast() {
         }
         fflush(stdout);
     }
+
+    handle_send(std::move(msg), PeerNet::conn_t{});
 }
 
 void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
     printf("Received SEND from %s.\n", msg.sender.c_str());
     fflush(stdout);
     MsgEcho echo_message(id, msg.payload);
+
+    MsgKey key = {msg.payload.sender, msg.payload.message};
+    {
+        std::lock_guard<std::mutex> lock(state_mtx);
+        received_echos[key].insert(id);
+    }
+
     for (auto const& x : name_to_peer) {
         bool success = this->SendMessage(echo_message, x.second);
         if (success) {
@@ -57,17 +63,23 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
         }
         fflush(stdout);
     }
-    // Workaround for handling the fact that it does not send SEND to itself.
-    received_echos[msg.payload].insert(id);
 }
 
 void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     printf("Received ECHO from %s.\n", msg.sender.c_str());
     fflush(stdout);
 
-    received_echos[msg.payload].insert(msg.sender);
+    MsgKey key = {msg.payload.sender, msg.payload.message};
+    {
+        std::lock_guard<std::mutex> lock(state_mtx);
+        received_echos[key].insert(msg.sender);
+    }
 
-    if (received_echos[msg.payload].size() >= ceil((n + f + 1) / 2.0) && !sent_ready[msg.payload]) {
+    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_ready[key]) {
+        {
+            std::lock_guard<std::mutex> lock(state_mtx);
+            received_readys[key].insert(id);
+        }
         MsgReady ready_message(id, msg.payload);
         for (auto const& x : name_to_peer) {
             bool success = this->SendMessage(ready_message, x.second);
@@ -78,7 +90,7 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
             }
             fflush(stdout);
         }
-        sent_ready[msg.payload] = true;
+        sent_ready[key] = true;
     }
 }
 
@@ -86,10 +98,17 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     printf("Received READY from %s.\n", msg.sender.c_str());
     fflush(stdout);
 
-    received_readys[msg.payload].insert(msg.sender);
-    received_readys[msg.payload].insert(id);
+    MsgKey key = {msg.payload.sender, msg.payload.message};
+    {
+        std::lock_guard<std::mutex> lock(state_mtx);
+        received_readys[key].insert(msg.sender);
+    }
 
-    if (received_readys[msg.payload].size() >= f + 1 && !sent_ready[msg.payload]) {
+    if (received_readys[key].size() >= f + 1 && !sent_ready[key]) {
+        {
+            std::lock_guard<std::mutex> lock(state_mtx);
+            received_readys[key].insert(id);
+        }
         MsgReady ready_message(id, msg.payload);
         for (auto const& x : name_to_peer) {
             bool success = this->SendMessage(ready_message, x.second);
@@ -100,12 +119,15 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             }
             fflush(stdout);
         }
-        sent_ready[msg.payload] = true;
+        sent_ready[key] = true;
     }
 
-    if (received_readys[msg.payload].size() >= 2 * f + 1 && delivered_messages.find(msg.payload) == delivered_messages.end()) {
+    if (received_readys[key].size() >= 2 * f + 1 && delivered_messages.find(key) == delivered_messages.end()) {
         printf("Message <%s, %s> was delivered.\n", msg.payload.sender.c_str(), msg.payload.message.c_str());
         fflush(stdout);
-        delivered_messages.insert(msg.payload);
+        {
+            std::lock_guard<std::mutex> lock(state_mtx);
+            delivered_messages.insert(key);
+        }
     }
 }

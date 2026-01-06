@@ -38,10 +38,10 @@ struct Payload {
   }
 
   bool operator<(const Payload &other) const {
-    if (sender != other.sender) {
-      return sender < other.sender;
+    if (this->sender != other.sender) {
+      return this->sender < other.sender;
     }
-    return message < other.message;
+    return this->message < other.message;
   }
 };
   
@@ -51,7 +51,7 @@ struct MsgSend {
   std::string sender;
   Payload payload;
 
-  MsgSend(const std::string &sender, const Payload &payload) {
+  MsgSend(const std::string &sender, const Payload &payload) : sender(sender), payload(payload) {
     serialized << htole((uint32_t)sender.length());
     serialized << sender;
     payload.serialize(serialized);
@@ -72,7 +72,7 @@ struct MsgEcho {
   std::string sender;
   Payload payload;
 
-  MsgEcho(const std::string &sender, const Payload &payload) {
+  MsgEcho(const std::string &sender, const Payload &payload) : sender(sender), payload(payload) {
     serialized << htole((uint32_t)sender.length());
     serialized << sender;
     payload.serialize(serialized);
@@ -93,13 +93,55 @@ struct MsgReady {
   std::string sender;
   Payload payload;
 
-  MsgReady(const std::string &sender, const Payload &payload) {
+  MsgReady(const std::string &sender, const Payload &payload) : sender(sender), payload(payload) {
     serialized << htole((uint32_t)sender.length());
     serialized << sender;
     payload.serialize(serialized);
   }
 
   MsgReady(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+    payload.deserialize(s);
+  }
+};
+
+struct MsgQEcho {
+  static const uint8_t opcode = 0x3;
+  DataStream serialized;
+  std::string sender;
+  Payload payload;
+
+  MsgQEcho(const std::string &sender, const Payload &payload) : sender(sender), payload(payload) {
+    serialized << htole((uint32_t)sender.length());
+    serialized << sender;
+    payload.serialize(serialized);
+  }
+
+  MsgQEcho(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+    payload.deserialize(s);
+  }
+};
+
+struct MsgQReady {
+  static const uint8_t opcode = 0x4;
+  DataStream serialized;
+  std::string sender;
+  Payload payload;
+
+  MsgQReady(const std::string &sender, const Payload &payload) {
+    serialized << htole((uint32_t)sender.length());
+    serialized << sender;
+    payload.serialize(serialized);
+  }
+
+  MsgQReady(DataStream &&s) {
     uint32_t len;
     s >> len;
     len = letoh(len);

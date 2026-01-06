@@ -27,10 +27,11 @@ COPY BrachaHandler.h /app/BrachaHandler.h
 COPY BrachaHandler.cpp /app/BrachaHandler.cpp
 
 COPY StreamlinedBrachaHandler.h /app/StreamlinedBrachaHandler.h
+COPY StreamlinedBrachaHandler.cpp /app/StreamlinedBrachaHandler.cpp
 
 COPY message.h /app/message.h
 
-RUN g++ -std=c++17 main.cpp BrachaHandler.cpp handler.cpp -o main \
+RUN g++ -std=c++17 main.cpp StreamlinedBrachaHandler.cpp BrachaHandler.cpp handler.cpp -o main \
     -I/usr/local/include \
     -L/usr/local/lib \
     -lsalticidae -luv -lssl -lcrypto

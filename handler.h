@@ -9,25 +9,54 @@
 
 using PeerNet = salticidae::PeerNetwork<uint8_t>;
 
+using std::placeholders::_1;
+using std::placeholders::_2;
+
+struct Peer {
+	std::string id;
+	std::string address;
+	int port;
+};
+
+using MsgKey = std::pair<std::string, std::string>;
+
 class Handler {
-private:
+  private:
     std::mt19937 gen{std::random_device{}()};
-    std::bernoulli_distribution dist{0.5};
+    std::bernoulli_distribution dist{0.0};
 
-protected:
+  protected:
     std::string id;
-    std::vector<std::string> peers;
-    salticidae::EventContext pec;
-    PeerNet pnet;
+	std::string address;
+	int port;
+	
+	// This map does not contain this node, contains only its peers.
     std::map<std::string, salticidae::PeerId> name_to_peer;
-    bool is_byzantine;
+
+	// (name, (address, port)) for all nodes.
+	std::map<std::string, std::pair<std::string, std::string>> name_to_address;
+
+	std::map<std::string, std::string> address_to_name;
+
+	std::vector<std::string> nodes_names;
+    
+	bool is_byzantine;
     int f, n;
+    
+	salticidae::EventContext pec;
+    PeerNet pnet;
 
-public:
-    Handler(std::string &id, salticidae::NetAddr my_addr, PeerNet::Config pconf, std::vector<std::string> peers, std::vector<std::string> peers_names, bool is_byzantine, int f);
+  public:
+    Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
+            std::vector<Peer> peers, bool is_byzantine, int f);
 
-    template<typename T>
+    template <typename T>
     bool SendMessage(const T &message, const salticidae::PeerId &pid) {
+        // TODO: Improve byzantine behavior, which should contain the following:
+        // 1. Send message only to a subset of nodes (0 to N nodes).
+        // 2. Send a different message to a subset of nodes (0 to N nodes).
+        // Mostly applicable when the byzantine node is not the sender.
+		// Still have to decide when to choose which.
         if (!is_byzantine) {
             return this->pnet.send_msg(message, pid);
         }

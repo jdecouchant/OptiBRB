@@ -6,11 +6,13 @@
 
 class BrachaHandler: public Handler {
 private:
-    std::set<Payload> delivered_messages;
-    std::map<Payload, std::set<std::string>> received_echos; // (payload, [sender_ids])
-    std::map<Payload, std::set<std::string>> received_readys;
+    std::set<MsgKey> delivered_messages;
+    std::map<MsgKey, std::set<std::string>> received_echos; // (payload, [sender_ids])
+    std::map<MsgKey, std::set<std::string>> received_readys;
 
-    std::map<Payload, bool> sent_ready;
+    std::map<MsgKey, bool> sent_ready;
+
+    std::mutex state_mtx;
 
     void handle_send(MsgSend &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
@@ -18,5 +20,5 @@ private:
     void init_broadcast();
 
 public:
-    BrachaHandler(std::string &id, salticidae::NetAddr my_addr, PeerNet::Config pconf, std::vector<std::string> peers, std::vector<std::string> peers_names, bool is_byzantine, int f);
+    BrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f);
 };
