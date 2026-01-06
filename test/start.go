@@ -94,10 +94,10 @@ func runTest(testID int, config *Config, outputDir, timestamp string) {
 	}
 	defer dockerComposeDown(projectName, composeFile)
 
-	if err := waitForMessages(ctx, nodes); err != nil {
+	if reason, err := waitForMessages(ctx, nodes, config); err != nil {
 		fmt.Printf("%s ❌ FAILED: %v\n", prefix, err)
 	} else {
-		fmt.Printf("%s ✅ PASSED\n", prefix)
+		fmt.Printf("%s ✅ PASSED: %s\n", prefix, reason)
 	}
 
 	if err := saveLogs(nodes, outputDir, timestamp, testID); err != nil {
@@ -166,22 +166,19 @@ func dockerComposeDown(project, file string) {
 	_ = exec.Command("docker-compose", "-p", project, "-f", file, "down").Run()
 }
 
-func waitForMessages(ctx context.Context, nodes []Node) error {
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-
+func waitForMessages(ctx context.Context, nodes []Node, config *Config) (string, error) {
 	timeout := time.After(messageWaitTimeout)
 
 	for {
 		select {
 		case <-timeout:
-			return errors.New("timeout waiting for messages")
-		case <-ticker.C:
-			if verifyLogs(nodes) {
-				return nil
+			success, reason := verifyLogs(nodes, config)
+			if !success {
+				return "", errors.New(reason)
 			}
+			return reason, nil
 		case <-ctx.Done():
-			return ctx.Err()
+			return "", ctx.Err()
 		}
 	}
 }
@@ -191,7 +188,7 @@ func waitForMessages(ctx context.Context, nodes []Node) error {
 // 2. If the sender is malicious, either all nodes commit or none do.
 // 3. If only a subset of nodes delivered the message (i.e. all nodes should deliver the message or none do).
 // 4. TBC
-func verifyLogs(nodes []Node) bool {
+func verifyLogs(nodes []Node, config *Config) (bool, string) {
 	required := []string{
 		"Message",
 		"was delivered",
@@ -199,21 +196,45 @@ func verifyLogs(nodes []Node) bool {
 		"My message.",
 	}
 
+	m := make(map[string]bool)
+	allNodesDelivered := true
 	for _, node := range nodes {
 		container := fmt.Sprintf("%s-1", node.Name)
 		out, err := exec.Command("docker", "logs", container).CombinedOutput()
 		if err != nil {
-			return false
+			return false, fmt.Sprintf("Logs for %s could not be read. Error: %v\n", node.Name, err)
 		}
 
 		logs := string(out)
+		m[node.Name] = true
 		for _, marker := range required {
 			if !strings.Contains(logs, marker) {
-				return false
+				m[node.Name] = false
+				allNodesDelivered = false
 			}
 		}
 	}
-	return true
+
+	// Check if only a subset of nodes delievered.
+	if !allNodesDelivered {
+		var nodesThatDelivered []string
+		for k, v := range m {
+			if v {
+				nodesThatDelivered = append(nodesThatDelivered, k)
+			}
+		}
+		if len(nodesThatDelivered) != 0 {
+			return false, fmt.Sprintf("Only a subset of nodes delivered the message. The list: %v. This should be investigated.\n", nodesThatDelivered)
+		} else {
+			for _, byzIdx := range config.ByzantineNodes {
+				if byzIdx == 0 {
+					return true, "No nodes delivered the message, but broadcaster was byzantine."
+				}
+			}
+			return false, "No nodes delivered the message. This should be investigated."
+		}
+	}
+	return true, "All nodes delivered the message."
 }
 
 func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
