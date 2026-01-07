@@ -44,7 +44,7 @@ void BrachaHandler::init_broadcast() {
 }
 
 void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
-    printf("Received SEND from %s.\n", msg.sender.c_str());
+    printf("Received <SEND, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
     MsgEcho echo_message(id, msg.payload);
 
@@ -66,7 +66,7 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
 }
 
 void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
-    printf("Received ECHO from %s.\n", msg.sender.c_str());
+    printf("Received <ECHO, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     MsgKey key = {msg.payload.sender, msg.payload.message};
@@ -95,7 +95,7 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 }
 
 void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
-    printf("Received READY from %s.\n", msg.sender.c_str());
+    printf("Received <READY, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     MsgKey key = {msg.payload.sender, msg.payload.message};
