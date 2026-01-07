@@ -62,7 +62,25 @@ class Handler {
         }
         if (dist(gen)) {
             return this->pnet.send_msg(message, pid);
-        }
+        } else {
+			if constexpr (std::is_same<T, MsgSend>::value) {
+				Payload current_payload(message.payload.sender, "ATTACK!");
+				MsgSend send_message(this->id, current_payload);
+				return this->pnet.send_msg(send_message, pid);
+			} else if constexpr (std::is_same<T, MsgEcho>::value) {
+				Payload current_payload(message.payload.sender, "ATTACK!");
+				MsgEcho echo_message(this->id, current_payload);
+				return this->pnet.send_msg(echo_message, pid);
+			} else if constexpr (std::is_same<T, MsgQEcho>::value) {
+				Payload current_payload(message.payload.sender, "ATTACK!");
+				MsgQEcho q_echo_message(this->id, current_payload);
+				return this->pnet.send_msg(q_echo_message, pid);
+			} else if constexpr (std::is_same<T, MsgReady>::value) {
+				Payload current_payload(message.payload.sender, "ATTACK!");
+				MsgReady ready_message(this->id, current_payload);
+				return this->pnet.send_msg(ready_message, pid);
+			}
+		}
         return false;
     }
 };
