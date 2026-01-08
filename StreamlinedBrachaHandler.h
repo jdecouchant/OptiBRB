@@ -11,9 +11,9 @@ private:
     std::map<MsgKey, std::set<std::string>> received_q_echos;
     std::map<MsgKey, std::set<std::string>> received_readys;
 
-    std::map<MsgKey, bool> sent_echo;
-    std::map<MsgKey, bool> sent_q_echo;
-    std::map<MsgKey, bool> sent_ready;
+    std::map<std::string, bool> sent_echo;
+    std::map<std::string, bool> sent_q_echo;
+    std::map<std::string, bool> sent_ready;
 
     std::vector<std::string> streamlined_echo_peers_names;
     std::vector<std::string> streamlined_q_echo_peers_names;

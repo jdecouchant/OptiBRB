@@ -75,7 +75,8 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
         received_echos[key].insert(msg.sender);
     }
 
-    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_ready[key]) {
+    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_ready[msg.payload.sender]) {
+        sent_ready[msg.payload.sender] = true;
         {
             std::lock_guard<std::mutex> lock(state_mtx);
             received_readys[key].insert(id);
@@ -90,7 +91,6 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
             }
             fflush(stdout);
         }
-        sent_ready[key] = true;
     }
 }
 
@@ -103,8 +103,9 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         std::lock_guard<std::mutex> lock(state_mtx);
         received_readys[key].insert(msg.sender);
     }
-
-    if (received_readys[key].size() >= f + 1 && !sent_ready[key]) {
+    
+    if (received_readys[key].size() >= f + 1 && !sent_ready[msg.payload.sender]) {
+        sent_ready[msg.payload.sender] = true;
         {
             std::lock_guard<std::mutex> lock(state_mtx);
             received_readys[key].insert(id);
@@ -119,7 +120,6 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             }
             fflush(stdout);
         }
-        sent_ready[key] = true;
     }
 
     if (received_readys[key].size() >= 2 * f + 1 && delivered_messages.find(key) == delivered_messages.end()) {

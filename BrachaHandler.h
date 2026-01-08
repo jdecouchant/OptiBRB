@@ -10,7 +10,7 @@ private:
     std::map<MsgKey, std::set<std::string>> received_echos; // (payload, [sender_ids])
     std::map<MsgKey, std::set<std::string>> received_readys;
 
-    std::map<MsgKey, bool> sent_ready;
+    std::map<std::string, bool> sent_ready;
 
     std::mutex state_mtx;
 

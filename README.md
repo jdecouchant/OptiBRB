@@ -1,41 +1,53 @@
-# Details
-This section discusses some important aspects of this project.
+## How to run the tests
 
-## Byzantine behavior
-The byzantine behavior consists of sending messages only to a subset of nodes (even not sending any messages at all). To ensure a deterministic evaluation, we define this subset as the first `m` nodes, where `m < n`, based on the ascending lexicographical order of their names.
+- **Dependencies**: Docker, Docker Compose, Go (for the test harness).
+- **Run the tests**:
+  - `cd test`
+  - `go run .` (or `go run . -runs=N -config=configs/config.json`)
+- **What happens**:
+  - The Go harness generates one docker‑compose file per run, starts `n` containers running `./main`, waits up to \(30s\), then inspects container logs.
+  - For each run it checks that:
+    - all nodes either deliver exactly one message or none do;
+    - no node delivers more than once;
+    - if all deliver, they all deliver the **same** value;
+    - in some configs (e.g. Byzantine broadcaster), it allows the case where no node delivers.
 
-While probabilistic approaches, where processes decide to send messages based on a fixed probability (e.g., `P = 0.5`), may touch a broader state space, they make reproducibility harder.
+Configs in `test/configs` select the protocol and fault pattern:
+- **`config.json`**: classic Bracha broadcast, 4 nodes, \(f = 1\), one Byzantine node.
+- **`config_streamlined.json`**: uses streamlined BRB variant, same config as before.
 
-# Run the test
+The test output is a per‑run PASS/FAIL summary plus a log file under `test/runs/<timestamp>/test_<id>.log` with raw container logs.
 
-To run the test, follow these steps:
-1. `cd test`
-2. `go run .`
-3. check the logs. It is expected to see:
+## What the implementation does
 
-```
-Starting the protocol using docker-compose.generated.yml...
-⏳ Timer started: Waiting 20 seconds for nodes to process messages...
+- **main.cpp**:
+  - Starts a process as either **Bracha** or **StreamlinedBracha** (`mode`), with a fixed fault bound \(f\) and an explicit peer list (`name,ip:port`).
+  - Each process runs a `Handler` over Salticidae’s `PeerNetwork`, one handler per protocol variant.
 
-🛑 Time's up. Stopping containers to verify logs...
-🔍 Verifying logs...
+### BrachaHandler.cpp (classic Bracha reliable broadcast)
 
---- Verification Details ---
-[✔] node-0: Delivered the message.
-[✔] node-1: Delivered the message.
-[✔] node-2: Delivered the message.
-[✔] node-3: Delivered the message.
+- **SEND phase**:
+  - `node-0` is the designated broadcaster and calls `init_broadcast()`.
+  - It sends a `<SEND, v>` to **all** peers and locally invokes `handle_send`.
+- **ECHO phase** (`handle_send` / `handle_echo`):
+  - On `<SEND, v>` a node sends `<ECHO, v>` to **all** peers and records that it has echoed.
+  - A node that has collected at least \(\lceil (n + f + 1)/2 \rceil\) distinct ECHOs for a sender and has not yet sent READY, sends `<READY, v>` to all and counts itself as READY.
+- **READY phase and delivery** (`handle_ready`):
+  - On receiving at least \(f+1\) READYs for a sender, a node (if it has not already) broadcasts READY to all and marks itself READY.
+  - When a node has at least \(2f+1\) READYs for a sender and has not delivered before, it **delivers** `v` once and records the delivery.
+  - All state (ECHOs, READYs, delivered set) is keyed by the logical sender, so multiple broadcasts by different senders can coexist.
 
-✅ TEST PASSED: All nodes delivered the message.
-🧹 Cleaning up containers...
-```
+### StreamlinedBrachaHandler.cpp (message‑reduced variant)
 
-# Installation
-
-To install the salticidae library, follow these steps - at least if you are running the project from an Apple Silicon CPU:
-1. cd salticidae
-2. export CPATH="/opt/homebrew/include"
-3. export LIBRARY_PATH="/opt/homebrew/lib"
-4. cmake .
-5. make
-6. make install (you might need to sudo this command)
+- **Structured subsets**:
+  - Nodes sort the global node list and pre‑compute:
+    - a subset of size \(2f+1\) for ECHO/READY targets;
+    - a subset of size \(3f+1\) for Q‑ECHO targets.
+- **SEND phase** (`init_broadcast` / `handle_send`):
+  - The broadcaster does **not** send SEND to all nodes: it selects a subset of size \(Q+f\), where \(Q = \lceil (n+f+1)/2 \rceil\).
+  - On `<SEND, v>`, a node sends `<ECHO, v>` only to its \(2f+1\) ECHO targets and locally processes its own ECHO.
+- **Q‑ECHO phase** (`handle_echo` / `handle_q_echo`):
+  - After collecting at least \(\lceil (n+f+1)/2 \rceil\) ECHOs for a sender, a node sends `<Q‑ECHO, v>` to its \(3f+1\) Q‑ECHO targets and processes its own Q‑ECHO locally.
+  - On Q‑ECHO, it tracks distinct senders; after \(f+1\) Q‑ECHOs it sends READY to **all** nodes.
+- **READY phase and delivery** (`handle_ready`):
+  - The READY logic matches Bracha’s: after \(f+1\) READYs, it rebroadcasts READY; after \(2f+1\) READYs, it delivers once.

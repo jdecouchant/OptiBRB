@@ -78,8 +78,8 @@ void StreamlinedBrachaHandler::handle_send(MsgSend &&msg,
     // TODO: Based on the proof for consistency, I think the key should be based only on the sender. I think in this setup, per protocol instance, we only send one message.
     MsgKey key = {msg.payload.sender, msg.payload.message};
 
-    if (!sent_echo[key]) {
-        sent_echo[key] = true;
+    if (!sent_echo[msg.payload.sender]) {
+        sent_echo[msg.payload.sender] = true;
         for (auto const &peer_name : streamlined_echo_peers_names) {
             if (peer_name == this->id) {
                 printf("Sent ECHO to %s.\n", this->id.c_str());
@@ -106,8 +106,8 @@ void StreamlinedBrachaHandler::handle_echo(MsgEcho &&msg,
     MsgKey key = {msg.payload.sender, msg.payload.message};
     received_echos[key].insert(msg.sender);
 
-    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_q_echo[key]) {
-        sent_q_echo[key] = true;
+    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_q_echo[msg.payload.sender]) {
+        sent_q_echo[msg.payload.sender] = true;
         MsgQEcho q_echo_message(id, msg.payload);
         for (auto const &peer_name : streamlined_q_echo_peers_names) {
             if (peer_name == this->id) {
@@ -135,8 +135,8 @@ void StreamlinedBrachaHandler::handle_q_echo(MsgQEcho &&msg,
     MsgKey key = {msg.payload.sender, msg.payload.message};
     received_q_echos[key].insert(msg.sender);
 
-    if (received_q_echos[key].size() >= f + 1 && !sent_ready[key]) {
-        sent_ready[key] = true;
+    if (received_q_echos[key].size() >= f + 1 && !sent_ready[msg.payload.sender]) {
+        sent_ready[msg.payload.sender] = true;
         MsgReady ready_message(id, msg.payload);
         for (auto const &peer_name : nodes_names) {
             if (peer_name == this->id) {
@@ -164,8 +164,8 @@ void StreamlinedBrachaHandler::handle_ready(MsgReady &&msg,
     MsgKey key = {msg.payload.sender, msg.payload.message};
     received_readys[key].insert(msg.sender);
 
-    if (received_readys[key].size() >= f + 1 && !sent_ready[key]) {
-        sent_ready[key] = true;
+    if (received_readys[key].size() >= f + 1 && !sent_ready[msg.payload.sender]) {
+        sent_ready[msg.payload.sender] = true;
         MsgReady ready_message(id, msg.payload);
         for (auto const &peer_name : nodes_names) {
             if (peer_name == this->id) {
