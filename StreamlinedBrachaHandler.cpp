@@ -75,6 +75,7 @@ void StreamlinedBrachaHandler::handle_send(MsgSend &&msg,
     fflush(stdout);
     MsgEcho echo_message(id, msg.payload);
 
+    // TODO: Based on the proof for consistency, I think the key should be based only on the sender. I think in this setup, per protocol instance, we only send one message.
     MsgKey key = {msg.payload.sender, msg.payload.message};
 
     if (!sent_echo[key]) {
