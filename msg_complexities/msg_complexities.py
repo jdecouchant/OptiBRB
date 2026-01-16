@@ -12,6 +12,9 @@ def generate_and_plot(f):
     col3_values = []
     crossover_n = None
 
+    print(f"{'N, f':<15} | {'New bracha':<15} | {'Streamlined':<15} | {'Optimistic Streamlined':<15}")
+    print("-" * 50)
+
     for n in range(start_n, end_n + 1):
         Q = math.ceil((n + f + 1) / 2)
         col1 = (Q + f) + (Q + f) * (3 * f + 1) + (3 * f + 1) * n
@@ -25,6 +28,9 @@ def generate_and_plot(f):
         
         if crossover_n is None and col2 < col1:
             crossover_n = n
+
+        row_label = f"N={n}, f={f}"
+        print(f"{row_label:<15} | {col1:<15} | {col2:<15} | {col3:<15}")
 
     plt.figure(figsize=(10, 6))
     plt.plot(n_values, col1_values, label='New Bracha')
