@@ -1,6 +1,6 @@
-import math
 import matplotlib.pyplot as plt
 import argparse
+from complexities import compute_complexity
 
 def generate_and_plot(f):
     start_n = 3 * f + 1
@@ -16,10 +16,7 @@ def generate_and_plot(f):
     print("-" * 50)
 
     for n in range(start_n, end_n + 1):
-        Q = math.ceil((n + f + 1) / 2)
-        col1 = (Q + f) + (Q + f) * (3 * f + 1) + (3 * f + 1) * n
-        col2 = (Q + f) + (Q + f) * (2 * f + 1) + (2 * f + 1) * (3 * f + 1) + (3 * f + 1) * n
-        col3 = (Q) + (Q) * (f + 1) + (f + 1) * (2 * f + 1) + (2 * f + 1) * n
+        col1, col2, col3 = compute_complexity(n, f)
 
         n_values.append(n)
         col1_values.append(col1)

@@ -29,9 +29,12 @@ COPY BrachaHandler.cpp /app/BrachaHandler.cpp
 COPY StreamlinedBrachaHandler.h /app/StreamlinedBrachaHandler.h
 COPY StreamlinedBrachaHandler.cpp /app/StreamlinedBrachaHandler.cpp
 
+COPY OptimisticBRB.h /app/OptimisticBRB.h
+COPY OptimisticBRB.cpp /app/OptimisticBRB.cpp
+
 COPY message.h /app/message.h
 
-RUN g++ -std=c++17 main.cpp StreamlinedBrachaHandler.cpp BrachaHandler.cpp handler.cpp -o main \
+RUN g++ -std=c++17 main.cpp OptimisticBRB.cpp StreamlinedBrachaHandler.cpp BrachaHandler.cpp handler.cpp -o main \
     -I/usr/local/include \
     -L/usr/local/lib \
     -lsalticidae -luv -lssl -lcrypto

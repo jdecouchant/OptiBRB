@@ -1,0 +1,32 @@
+#include <map>
+#include <set>
+
+#include "handler.h"
+#include "message.h"
+
+class OptimisticBRBHandler: public Handler {
+private:
+    std::set<MsgKey> delivered_messages;
+    std::map<MsgKey, std::set<std::string>> received_echos; // (payload, [sender_ids])
+    std::map<MsgKey, std::set<std::string>> received_q_echos;
+    std::map<MsgKey, std::set<std::string>> received_readys;
+
+    std::map<std::string, bool> sent_echo;
+    std::map<std::string, bool> sent_q_echo;
+    std::map<std::string, bool> sent_ready;
+
+    std::vector<std::string> streamlined_send_peers_names;
+    std::vector<std::string> streamlined_echo_peers_names;
+    std::vector<std::string> streamlined_q_echo_peers_names;
+
+    std::mutex delivery_mutex;
+
+    void handle_send(MsgSend &&msg, const PeerNet::conn_t &conn);
+    void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
+    void handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn);
+    void handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn);
+    void init_broadcast();
+
+public:
+    OptimisticBRBHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f);
+};

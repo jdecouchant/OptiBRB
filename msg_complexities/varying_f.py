@@ -1,5 +1,5 @@
-import math
 import matplotlib.pyplot as plt
+from complexities import compute_complexity
 
 def plot_varying_f():
     fixed_n = 150
@@ -15,10 +15,7 @@ def plot_varying_f():
     print("-" * 55)
 
     for f in range(start_f, end_f + 1):
-        Q = math.ceil((fixed_n + f + 1) / 2)
-        col1 = (Q + f) + (Q + f) * (3 * f + 1) + (3 * f + 1) * fixed_n
-        col2 = (Q + f) + (Q + f) * (2 * f + 1) + (2 * f + 1) * (3 * f + 1) + (3 * f + 1) * fixed_n
-        col3 = (Q) + (Q) * (f + 1) + (f + 1) * (2 * f + 1) + (2 * f + 1) * fixed_n
+        col1, col2, col3 = compute_complexity(fixed_n, f)
         
         f_values.append(f)
         col1_values.append(col1)
