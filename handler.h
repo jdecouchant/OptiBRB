@@ -55,7 +55,7 @@ class Handler {
         // 2. Send a different message to a subset of nodes (0 to N nodes).
         // Mostly applicable when the byzantine node is not the sender.
 		// Still have to decide when to choose which.
-		// TODO: move the logs for sending the message here.
+		// TODO - https://github.com/cristianciacu1/optimistic_bracha/issues/1: move the logs for sending the message here.
         if (!is_byzantine) {
             return this->pnet.send_msg(message, pid);
         }
