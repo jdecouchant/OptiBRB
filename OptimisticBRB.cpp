@@ -68,8 +68,6 @@ void OptimisticBRBHandler::handle_send(MsgSend &&msg,
                                            const PeerNet::conn_t &conn) {
     printf("Received <SEND, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
-
-    // TODO: Based on the proof for consistency, I think the key should be based only on the sender. I think in this setup, per protocol instance, we only send one message.
     MsgKey key = {msg.payload.sender, msg.payload.message};
 
     std::thread([this, key]() {
@@ -89,11 +87,14 @@ void OptimisticBRBHandler::handle_send(MsgSend &&msg,
         }
     }).detach();
 
-    // TODO: The byzantine behavior should let the node send messages even if they are not in the corresponding subset.
     if (std::find(streamlined_send_peers_names.begin(), streamlined_send_peers_names.end(), this->id) == streamlined_send_peers_names.end()) {
-        printf("I'm not part of S_SEND, so I'm not sending ECHO\n");
+        if (!dist(gen)) {
+            printf("I'm not part of S_SEND, so I'm not sending ECHO\n");
+            fflush(stdout);
+            return;
+        }
+        printf("I'm not part of S_SEND, but I'm byzantine so I'm sending ECHO\n");
         fflush(stdout);
-        return;
     }
 
     if (!sent_echo[msg.payload.sender]) {

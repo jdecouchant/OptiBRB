@@ -21,10 +21,6 @@ struct Peer {
 using MsgKey = std::pair<std::string, std::string>;
 
 class Handler {
-  private:
-    std::mt19937 gen{std::random_device{}()};
-    std::bernoulli_distribution dist{0.5};
-
   protected:
     std::string id;
 	std::string address;
@@ -46,6 +42,8 @@ class Handler {
 	salticidae::EventContext pec;
     PeerNet pnet;
 
+	std::mt19937 gen{std::random_device{}()};
+    std::bernoulli_distribution dist{0.5};
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
             std::vector<Peer> peers, bool is_byzantine, int f);
@@ -57,6 +55,7 @@ class Handler {
         // 2. Send a different message to a subset of nodes (0 to N nodes).
         // Mostly applicable when the byzantine node is not the sender.
 		// Still have to decide when to choose which.
+		// TODO: move the logs for sending the message here.
         if (!is_byzantine) {
             return this->pnet.send_msg(message, pid);
         }
