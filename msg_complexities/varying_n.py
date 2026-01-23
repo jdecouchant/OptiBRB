@@ -30,12 +30,12 @@ def generate_and_plot(f):
         print(f"{row_label:<15} | {col1:<15} | {col2:<15} | {col3:<15}")
 
     plt.figure(figsize=(10, 6))
-    plt.plot(n_values, col1_values, label='New Bracha')
+    plt.plot(n_values, col1_values, label='Bonomi et al., MBD.11')
     plt.plot(n_values, col2_values, label='Streamlined', linestyle='--')
     plt.plot(n_values, col3_values, label='Optimistic Streamlined', linestyle='-.')
 
     if crossover_n is not None:
-        plt.axvline(x=crossover_n, color='red', linestyle=':', label=f'Streamlined < New Bracha (N={crossover_n})')
+        plt.axvline(x=crossover_n, color='red', linestyle=':', label=f'Streamlined < Bonomi et al. MBD.11 (N={crossover_n})')
 
     plt.title(f'Message Complexity vs N (f={f})')
     plt.xlabel('Number of Nodes (N)')

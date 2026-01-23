@@ -4,3 +4,4 @@ build/
 main
 test/docker-compose.generated.yml
 test/runs
+msg_complexities/__pycache__/
