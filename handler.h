@@ -118,8 +118,7 @@ class Handler {
 				}
 			}
         }
-
-        if (success) {
+		if (success) {
             printf("Sent <%s, %s> to %s.\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
         } else {
             printf("Failed to send <%s, %s> to %s.\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
