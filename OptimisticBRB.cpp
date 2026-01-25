@@ -1,0 +1,366 @@
+#include "OptimisticBRB.h"
+#include "handler.h"
+#include "message.h"
+#include <algorithm>
+
+OptimisticBRB::OptimisticBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
+    this->pnet.reg_handler(salticidae::generic_bind(
+        &OptimisticBRB::handle_send, this, _1, _2));
+    this->pnet.reg_handler(salticidae::generic_bind(
+        &OptimisticBRB::handle_echo, this, _1, _2));
+    this->pnet.reg_handler(salticidae::generic_bind(
+        &OptimisticBRB::handle_q_echo, this, _1, _2));
+    this->pnet.reg_handler(salticidae::generic_bind(
+        &OptimisticBRB::handle_ready, this, _1, _2));
+    this->pnet.reg_handler(salticidae::generic_bind(
+        &OptimisticBRB::handle_delivered, this, _1, _2));
+    this->pnet.reg_handler(salticidae::generic_bind(
+        &OptimisticBRB::handle_recover, this, _1, _2));
+
+    const int Q = static_cast<int>(std::ceil((n + f + 1) / 2.0));
+    for (int i = 0; i < Q + f; ++i) {
+        if (i < Q) {
+            send_peers_names_optimistic.push_back(this->nodes_names[i]);
+        }
+        send_peers_names_recovery.push_back(this->nodes_names[i]);
+    }
+
+    const int q_echo_quorum = f + 1;
+    for (int i = 0; i < q_echo_quorum + f; ++i) {
+        if (i < q_echo_quorum) {
+            echo_peers_names_optimistic.push_back(this->nodes_names[i]);
+        }
+        echo_peers_names_recovery.push_back(this->nodes_names[i]);
+    }
+
+    const int ready_quorum = 2 * f + 1;
+    for (int i = 0; i < ready_quorum + f; ++i) {
+        if (i < ready_quorum) {
+            q_echo_peers_names_optimistic.push_back(this->nodes_names[i]);
+        }
+        q_echo_peers_names_recovery.push_back(this->nodes_names[i]);
+    }
+
+    this->received_send = false;
+
+    usleep(5000000);
+
+    // TODO: Maybe the broadcast node should be set in the config file.
+    if (id.find("node-0") != std::string::npos) {
+        init_broadcast();
+    }
+
+    auto shutdown = [&](int) { pec.stop(); };
+    salticidae::SigEvent ev_sigint(pec, shutdown);
+    salticidae::SigEvent ev_sigterm(pec, shutdown);
+    ev_sigint.add(SIGINT);
+    ev_sigterm.add(SIGTERM);
+
+    pec.dispatch();
+}
+
+void OptimisticBRB::init_broadcast() {
+    const std::string message = "My message.";
+    Payload payload(id, message);
+
+    MsgSendWithTag send_optimistic(id, payload, SendTag::OPTIMISTIC);
+    MsgSendWithTag send_recovery(id, payload, SendTag::RECOVERY);
+    MsgSendWithTag send_others(id, payload, SendTag::OTHERS);
+
+    for (auto const &peer_name : this->nodes_names) {
+        if (std::find(send_peers_names_optimistic.begin(), send_peers_names_optimistic.end(), peer_name) != send_peers_names_optimistic.end()) {
+            if (peer_name.compare(this->id) == 0) {
+                printf("Sent (SEND, Q) to %s.\n", peer_name.c_str());
+                fflush(stdout);
+                handle_send(std::move(send_optimistic), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(send_optimistic, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+        } else if (std::find(send_peers_names_recovery.begin(), send_peers_names_recovery.end(), peer_name) != send_peers_names_recovery.end()) {
+            if (peer_name.compare(this->id) == 0) {
+                printf("Sent (SEND, Q') to %s.\n", peer_name.c_str());
+                fflush(stdout);
+                handle_send(std::move(send_recovery), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(send_recovery, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+        } else {
+            if (peer_name.compare(this->id) == 0) {
+                printf("Sent (SEND, Π) to %s.\n", peer_name.c_str());
+                fflush(stdout);
+                handle_send(std::move(send_others), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(send_others, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+        }
+    }
+}
+
+void OptimisticBRB::handle_timeout(MsgKey key) {
+    this->recovery_mode = true;
+        
+    bool delivered = false;
+    {
+        std::lock_guard<std::mutex> lock(this->delivery_mutex); 
+        if (this->delivered_messages.find(key) != this->delivered_messages.end()) {
+            delivered = true;
+        }
+    }
+
+    if (!delivered) {
+        printf("Timed out and didn't deliver. Will send RECOVER to everybody.\n");
+        fflush(stdout);
+        MsgRecover recover_send(this->id, RecoverTag::SEND_SET);
+        MsgRecover recover_echo(this->id, RecoverTag::ECHO_SET);
+        MsgRecover recover_others(this->id, RecoverTag::OTHERS);
+        for (auto const &peer_name : this->nodes_names) {
+            bool sent_message = false;
+            if (std::find(send_peers_names_recovery.begin(), send_peers_names_recovery.end(), peer_name) != send_peers_names_recovery.end()) {
+                sent_message = true;
+                if (peer_name.compare(this->id) == 0) {
+                    printf("[RECOVERY] Sent <RECOVER, [SEND]> to %s.\n", peer_name.c_str());
+                    fflush(stdout);
+                    handle_recover(std::move(recover_send), PeerNet::conn_t{});
+                    continue;
+                }
+                this->SendMessage(recover_send, (salticidae::PeerId)name_to_peer[peer_name], peer_name, true);
+            }
+            if (std::find(echo_peers_names_recovery.begin(), echo_peers_names_recovery.end(), peer_name) != echo_peers_names_recovery.end()) {
+                sent_message = true;
+                if (peer_name.compare(this->id) == 0) {
+                    printf("[RECOVERY] Sent <RECOVER, [ECHO]> to %s.\n", peer_name.c_str());
+                    fflush(stdout);
+                    handle_recover(std::move(recover_echo), PeerNet::conn_t{});
+                    continue;
+                }
+                this->SendMessage(recover_echo, (salticidae::PeerId)name_to_peer[peer_name], peer_name, true);
+            }
+            if (!sent_message) {
+                if (peer_name.compare(this->id) == 0) {
+                    printf("[RECOVERY] Sent (RECOVER, Π) to %s.\n", peer_name.c_str());
+                    fflush(stdout);
+                    handle_recover(std::move(recover_others), PeerNet::conn_t{});
+                    continue;
+                }
+                this->SendMessage(recover_others, (salticidae::PeerId)name_to_peer[peer_name], peer_name, true);
+            }
+        }
+    } else {
+        printf("Timed out, but delivered a message.\n");
+        fflush(stdout);
+    }
+}
+
+void OptimisticBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
+    printf("Received <RECOVER, %s> from %s.\n", RecoverTagToString(msg.tag).c_str(), msg.sender.c_str());
+    fflush(stdout);
+
+    received_recover[msg.tag].insert(msg.sender);
+    bool delivered = false;
+    {
+        std::lock_guard<std::mutex> lock(this->delivery_mutex); 
+        if (this->delivered_messages.size() != 0) {
+            delivered = true;
+        }
+    }
+
+    if (delivered && sent_delivered.find(msg.sender) == sent_delivered.end()) {
+        sent_delivered.insert(msg.sender);
+        auto it = name_to_peer.find(msg.sender);
+        if (it != name_to_peer.end()) {
+            MsgKey delivered_message = *this->delivered_messages.begin();
+            Payload payload(delivered_message.first, delivered_message.second);
+            MsgDelivered response(this->id, payload);
+            this->SendMessage(response, it->second, it->first, true);
+        }
+    }
+
+    if (msg.tag == RecoverTag::SEND_SET && received_recover[RecoverTag::SEND_SET].size() == f + 1) {
+        printf("Received f+1 <RECOVER, SEND>.\n");
+        fflush(stdout);
+        if (!sent_echo) {
+            if (received_send) {
+                MsgEcho echo_message(this->id, received_send_payload);
+                for (auto const &peer_name : echo_peers_names_recovery) {
+                    if (peer_name.compare(this->id) == 0) {
+                        printf("[RECOVERY] Sent ECHO to %s.\n", peer_name.c_str());
+                        fflush(stdout);
+                        handle_echo(std::move(echo_message), PeerNet::conn_t{});
+                        continue;
+                    }
+                    this->SendMessage(echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name, true);
+                }
+            }
+        } else {
+            MsgEcho echo_message(this->id, echo_payload);
+            for (auto const &peer_name : echo_peers_names_recovery) {
+                if (std::find(echo_peers_names_optimistic.begin(), echo_peers_names_optimistic.end(), peer_name) != echo_peers_names_optimistic.end()) {
+                    continue;
+                }
+                if (peer_name.compare(this->id) == 0) {
+                    printf("[RECOVERY] Sent ECHO to %s.\n", peer_name.c_str());
+                    fflush(stdout);
+                    handle_echo(std::move(echo_message), PeerNet::conn_t{});
+                    continue;
+                }
+                this->SendMessage(echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name, true);
+            }
+        }
+    }
+
+    if (msg.tag == RecoverTag::ECHO_SET && received_recover[RecoverTag::ECHO_SET].size() == f + 1) {
+        printf("Received f+1 <RECOVER, ECHO>.\n");
+        fflush(stdout);
+        if (sent_q_echo) {
+            MsgQEcho q_echo_message(this->id, q_echo_payload);
+            for (auto const &peer_name : q_echo_peers_names_recovery) {
+                if (std::find(q_echo_peers_names_optimistic.begin(), q_echo_peers_names_optimistic.end(), peer_name) != q_echo_peers_names_optimistic.end()) {
+                    continue;
+                }
+                if (peer_name.compare(this->id) == 0) {
+                    printf("[RECOVERY] Sent Q-ECHO to %s.\n", peer_name.c_str());
+                    fflush(stdout);
+                    handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
+                    continue;
+                }
+                this->SendMessage(q_echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name, true);
+            }
+        }
+    }
+}
+
+void OptimisticBRB::handle_delivered(MsgDelivered &&msg, const PeerNet::conn_t &conn) {
+    printf("Received <DELIVERED, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
+    fflush(stdout);
+
+    MsgKey key = {msg.payload.sender, msg.payload.message};
+    received_delivered[key].insert(msg.sender);
+
+    if (received_delivered[key].size() >= f + 1 &&
+        delivered_messages.find(key) == delivered_messages.end()) {
+        printf("Message <%s, %s> was delivered.\n", msg.payload.sender.c_str(),
+               msg.payload.message.c_str());
+        fflush(stdout);
+        delivered_messages.insert(key);
+    }
+}
+
+void OptimisticBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
+    printf("Received <SEND, %s, %s> from %s.\n", SendTagToString(msg.tag).c_str(), msg.payload.message.c_str(), msg.sender.c_str());
+    fflush(stdout);
+
+    if (!this->received_send) {
+        this->received_send = true;
+        this->received_send_payload = msg.payload;
+    } else {
+        return;
+    }
+
+    MsgKey key = {msg.payload.sender, msg.payload.message};
+    std::thread([this, key]() {
+        std::this_thread::sleep_for(std::chrono::seconds(10));
+        handle_timeout(key);
+    }).detach();
+
+    if (msg.tag == SendTag::OPTIMISTIC && !sent_echo) {
+        sent_echo = true;
+        echo_payload = msg.payload;
+        MsgEcho echo_message(id, msg.payload);
+        for (auto const &peer_name : echo_peers_names_optimistic) {
+            if (peer_name.compare(this->id) == 0) {
+                printf("Sent <ECHO, %s> to %s.\n", msg.payload.message.c_str(), peer_name.c_str());
+                fflush(stdout);
+                handle_echo(std::move(echo_message), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+        }
+    }
+}
+
+void OptimisticBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
+    printf("Received <ECHO, %s, %s> from %s.\n", msg.payload.sender.c_str(), msg.payload.message.c_str(), msg.sender.c_str());
+    fflush(stdout);
+
+    MsgKey key = {msg.payload.sender, msg.payload.message};
+    received_echos[key].insert(msg.sender);
+
+    if (received_echos[key].size() >= static_cast<int>(std::ceil((n + f + 1) / 2.0)) && !sent_q_echo) {
+        q_echo_payload = msg.payload;
+        sent_q_echo = true;
+        MsgQEcho q_echo_message(id, msg.payload);
+        if (recovery_mode) {
+            for (auto const &peer_name : q_echo_peers_names_recovery) {
+                if (peer_name == this->id) {
+                    printf("[RECOVERY] Sent Q-ECHO to %s.\n", this->id.c_str());
+                    fflush(stdout);
+                    handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
+                    continue;
+                }
+                this->SendMessage(q_echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name, true);
+            }
+        } else {
+            for (auto const &peer_name : q_echo_peers_names_optimistic) {
+                if (peer_name == this->id) {
+                    printf("Sent Q-ECHO to %s.\n", this->id.c_str());
+                    fflush(stdout);
+                    handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
+                    continue;
+                }
+                this->SendMessage(q_echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+            }
+        }
+    }
+}
+
+void OptimisticBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
+    printf("Received <Q-ECHO, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
+    fflush(stdout);
+
+    MsgKey key = {msg.payload.sender, msg.payload.message};
+    received_q_echos[key].insert(msg.sender);
+
+    if (received_q_echos[key].size() >= f + 1 && !sent_ready) {
+        sent_ready = true;
+        MsgReady ready_message(id, msg.payload);
+        for (auto const &peer_name : nodes_names) {
+            if (peer_name == this->id) {
+                printf("Sent READY to %s.\n", this->id.c_str());
+                fflush(stdout);
+                handle_ready(std::move(ready_message), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(ready_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+        }
+    }
+}
+
+void OptimisticBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
+    printf("Received <READY, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
+    fflush(stdout);
+
+    MsgKey key = {msg.payload.sender, msg.payload.message};
+    received_readys[key].insert(msg.sender);
+
+    if (received_readys[key].size() >= f + 1 && !sent_ready) {
+        sent_ready = true;
+        MsgReady ready_message(id, msg.payload);
+        for (auto const &peer_name : nodes_names) {
+            if (peer_name == this->id) {
+                printf("Sent READY to %s.\n", this->id.c_str());
+                fflush(stdout);
+                handle_ready(std::move(ready_message), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(ready_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+        }
+    }
+
+    if (received_readys[key].size() >= 2 * f + 1 &&
+        delivered_messages.find(key) == delivered_messages.end()) {
+        printf("Message <%s, %s> was delivered.\n", msg.payload.sender.c_str(),
+               msg.payload.message.c_str());
+        fflush(stdout);
+        delivered_messages.insert(key);
+    }
+}

@@ -11,7 +11,14 @@ using salticidae::letoh;
 
 enum class SendTag : uint8_t {
   OPTIMISTIC = 0,
-  RECOVERY = 1
+  RECOVERY = 1,
+  OTHERS = 2
+};
+
+enum class RecoverTag : uint8_t {
+  SEND_SET = 0,
+  ECHO_SET = 1,
+  OTHERS = 2
 };
 
 struct Payload {
@@ -179,6 +186,29 @@ struct MsgDelivered {
     len = letoh(len);
     sender = std::string((const char *)s.get_data_inplace(len), len);
     payload.deserialize(s);
+  }
+};
+
+struct MsgRecover {
+  static const uint8_t opcode = 0x6;
+  DataStream serialized;
+  std::string sender;
+  RecoverTag tag;
+
+  MsgRecover(const std::string &sender, RecoverTag tag) : sender(sender), tag(tag) {
+    serialized << htole((uint32_t)sender.length());
+    serialized << sender;
+    serialized << static_cast<uint8_t>(tag);
+  }
+
+  MsgRecover(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+    uint8_t tag_val;
+    s >> tag_val;
+    tag = static_cast<RecoverTag>(tag_val);
   }
 };
 

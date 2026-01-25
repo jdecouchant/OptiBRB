@@ -36,6 +36,8 @@ class Handler {
 			return "SEND";  // Will be handled specially with tag info (see below)
 		} else if constexpr (std::is_same_v<T, MsgDelivered>) {
 			return "DELIVERED";
+		} else if constexpr (std::is_same_v<T, MsgRecover>) {
+			return "RECOVER";
 		} else {
 			return "UNKNOWN";
 		}
@@ -44,11 +46,40 @@ class Handler {
 	template <typename T>
     std::string format_message_tag(const T &message) const {
         if constexpr (std::is_same_v<T, MsgSendWithTag>) {
-            std::string tag_str = (message.tag == SendTag::OPTIMISTIC) ? "Q" : "Q'";
+			std::string tag_str = "";
+			switch (message.tag) {
+				case SendTag::OPTIMISTIC: {
+					tag_str = "Q";
+					break;
+				}
+				case SendTag::RECOVERY: {
+					tag_str = "Q'";
+					break;
+				}
+				default: {
+					tag_str = "Π";
+				}
+			}
             return std::string(get_message_type_name<T>()) + ", " + tag_str;
-        } else {
-            return std::string(get_message_type_name<T>());
-        }
+        } else if constexpr (std::is_same_v<T, MsgRecover>) {
+			std::string tag_str = "";
+			switch (message.tag) {
+				case RecoverTag::SEND_SET: {
+					tag_str = "SEND";
+					break;
+				}
+				case RecoverTag::ECHO_SET: {
+					tag_str = "ECHO";
+					break;
+				}
+				default: {
+					tag_str = "Π";
+				}
+			}
+            return std::string(get_message_type_name<T>()) + ", " + tag_str;
+		} else {
+			return std::string(get_message_type_name<T>());
+		}
     }
   protected:
     std::string id;
@@ -80,16 +111,34 @@ class Handler {
             std::vector<Peer> peers, bool is_byzantine, int f);
 
     template <typename T>
-    void SendMessage(const T &message, const salticidae::PeerId &pid, const std::string &peer_name) {
+    void SendMessage(const T &message, const salticidae::PeerId &pid, const std::string &peer_name, bool is_recovery = false) {
         // TODO: Improve byzantine behavior, which should contain the following:
         // 1. Send message only to a subset of nodes (0 to N nodes).
         // 2. Send a different message to a subset of nodes (0 to N nodes).
         // Mostly applicable when the byzantine node is not the sender.
 		// Still have to decide when to choose which.
 		std::string msg_type = format_message_tag(message);
-		std::string payload_message = message.payload.message;
+		bool success = false;
+		if constexpr (std::is_same<T, MsgRecover>::value) {
+			success = this->pnet.send_msg(message, pid);
+			std::string prefix = "";
+			if (is_recovery) {
+				prefix = "[RECOVERY]";
+			}
+			if (success) {
+				printf("%s Sent <%s, %s> to %s.\n", prefix.c_str(), msg_type.c_str(), "N/A", peer_name.c_str());
+			} else {
+				printf("%s Failed to send <%s, %s> to %s.\n", prefix.c_str(), msg_type.c_str(), "N/A", peer_name.c_str());
+			}
+			fflush(stdout);
+			return;
+		}
 
-        bool success = false;
+		std::string payload_message;
+		if constexpr (!std::is_same<T, MsgRecover>::value) {
+			payload_message = message.payload.message;
+		}
+
         if (!is_byzantine) {
             success = this->pnet.send_msg(message, pid);
         } else {
@@ -124,13 +173,20 @@ class Handler {
 				}
 			}
         }
+		std::string prefix = "";
+		if (is_recovery) {
+			prefix = "[RECOVERY] ";
+		}
 		if (success) {
-            printf("Sent <%s, %s> to %s.\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
+            printf("%sSent <%s, %s> to %s.\n", prefix.c_str(), msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
         } else {
-            printf("Failed to send <%s, %s> to %s.\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
+            printf("%s Failed to send <%s, %s> to %s.\n", prefix.c_str(), msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
         }
         fflush(stdout);
     }
+
+	std::string SendTagToString(SendTag st);
+	std::string RecoverTagToString(RecoverTag st);
 };
 
 #endif // HANDLER_H

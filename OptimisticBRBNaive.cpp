@@ -93,7 +93,7 @@ void OptimisticBRBHandlerNaive::init_broadcast() {
 
 void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     // TODO: imporve logging by specifically saying which tag this process received.
-    printf("Received <SEND, %d, %s> from %s.\n", msg.tag, msg.payload.message.c_str(), msg.sender.c_str());
+    printf("Received <SEND, %d, %s> from %s.\n", static_cast<int>(msg.tag), msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     if (!this->received_send) {

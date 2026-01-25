@@ -13,6 +13,7 @@ const uint8_t MsgReady::opcode;
 const uint8_t MsgQEcho::opcode;
 const uint8_t MsgSendWithTag::opcode;
 const uint8_t MsgDelivered::opcode;
+const uint8_t MsgRecover::opcode;
 
 Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : pnet(pec, pconf) {
     this->id = id;
@@ -20,7 +21,7 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
     this->port = port;
     this->is_byzantine = is_byzantine;
     this->f = f;
-    this->n = peers.size();
+    this->n = peers.size() + 1;
 
     this->pnet.start();
     const std::string full_address = this->address + ":" + std::to_string(this->port);
@@ -49,4 +50,32 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
         this->nodes_names.push_back(peers[i].id);
     }
     std::sort(this->nodes_names.begin(), this->nodes_names.end());
+}
+
+std::string Handler::SendTagToString(SendTag st) {
+    switch (st) {
+        case SendTag::OPTIMISTIC: {
+            return "Q";
+        }
+        case SendTag::RECOVERY: {
+            return "Q'";
+        }
+        default: {
+            return "Π";
+        }
+    }
+}
+
+std::string Handler::RecoverTagToString(RecoverTag rt) {
+    switch (rt) {
+        case RecoverTag::SEND_SET: {
+            return "SEND";
+        }
+        case RecoverTag::ECHO_SET: {
+            return "ECHO";
+        }
+        default: {
+            return "Π";
+        }
+    }
 }
