@@ -3,10 +3,16 @@
 
 #include "salticidae/stream.h"
 #include "salticidae/type.h"
+#include <cstdint>
 
 using salticidae::DataStream;
 using salticidae::htole;
 using salticidae::letoh;
+
+enum class SendTag : uint8_t {
+  OPTIMISTIC = 0,
+  RECOVERY = 1
+};
 
 struct Payload {
   std::string sender;
@@ -126,6 +132,32 @@ struct MsgQEcho {
     len = letoh(len);
     sender = std::string((const char *)s.get_data_inplace(len), len);
     payload.deserialize(s);
+  }
+};
+
+struct MsgSendWithTag {
+  static const uint8_t opcode = 0x4;
+  DataStream serialized;
+  std::string sender;
+  Payload payload;
+  SendTag tag;
+
+  MsgSendWithTag(const std::string &sender, const Payload &payload, SendTag tag) : sender(sender), payload(payload), tag(tag) {
+    serialized << htole((uint32_t)sender.length());
+    serialized << sender;
+    payload.serialize(serialized);
+    serialized << static_cast<uint8_t>(tag);
+  }
+
+  MsgSendWithTag(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+    payload.deserialize(s);
+    uint8_t tag_val;
+    s >> tag_val;
+    tag = static_cast<SendTag>(tag_val);
   }
 };
 

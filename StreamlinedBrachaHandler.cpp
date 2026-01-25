@@ -58,14 +58,7 @@ void StreamlinedBrachaHandler::init_broadcast() {
             handle_send(std::move(msg), PeerNet::conn_t{});
             continue;
         }
-        bool success =
-            this->SendMessage(msg, (salticidae::PeerId)name_to_peer[peer_name]);
-        if (success) {
-            printf("Sent SEND to %s.\n", peer_name.c_str());
-        } else {
-            printf("FAILED to send SEND to %s.\n", peer_name.c_str());
-        }
-        fflush(stdout);
+        this->SendMessage(msg, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
     }
 }
 
@@ -87,13 +80,7 @@ void StreamlinedBrachaHandler::handle_send(MsgSend &&msg,
                 handle_echo(std::move(echo_message), PeerNet::conn_t{});
                 continue;
             }
-            bool success = this->SendMessage(echo_message, (salticidae::PeerId)name_to_peer[peer_name]);
-            if (success) {
-                printf("Sent ECHO to %s.\n", peer_name.c_str());
-            } else {
-                printf("FAILED to send ECHO to %s.\n", peer_name.c_str());
-            }
-            fflush(stdout);
+            this->SendMessage(echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
         }
     }
 }
@@ -116,13 +103,7 @@ void StreamlinedBrachaHandler::handle_echo(MsgEcho &&msg,
                 handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
                 continue;
             }
-            bool success = this->SendMessage(q_echo_message, (salticidae::PeerId)name_to_peer[peer_name]);
-            if (success) {
-                printf("Sent Q-ECHO to %s.\n", peer_name.c_str());
-            } else {
-                printf("FAILED to send Q-ECHO to %s.\n", peer_name.c_str());
-            }
-            fflush(stdout);
+            this->SendMessage(q_echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
         }
     }
 }
@@ -145,13 +126,7 @@ void StreamlinedBrachaHandler::handle_q_echo(MsgQEcho &&msg,
                 handle_ready(std::move(ready_message), PeerNet::conn_t{});
                 continue;
             }
-            bool success = this->SendMessage(ready_message, (salticidae::PeerId)name_to_peer[peer_name]);
-            if (success) {
-                printf("Sent READY to %s.\n", peer_name.c_str());
-            } else {
-                printf("FAILED to send READY to %s.\n", peer_name.c_str());
-            }
-            fflush(stdout);
+            this->SendMessage(ready_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
         }
     }
 }
@@ -174,13 +149,7 @@ void StreamlinedBrachaHandler::handle_ready(MsgReady &&msg,
                 handle_ready(std::move(ready_message), PeerNet::conn_t{});
                 continue;
             }
-            bool success = this->SendMessage(ready_message, (salticidae::PeerId)name_to_peer[peer_name]);
-            if (success) {
-                printf("Sent READY to %s.\n", peer_name.c_str());
-            } else {
-                printf("FAILED to send READY to %s.\n", peer_name.c_str());
-            }
-            fflush(stdout);
+            this->SendMessage(ready_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
         }
     }
 

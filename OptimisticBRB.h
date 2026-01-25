@@ -15,13 +15,19 @@ private:
     std::map<std::string, bool> sent_q_echo;
     std::map<std::string, bool> sent_ready;
 
-    std::vector<std::string> streamlined_send_peers_names;
-    std::vector<std::string> streamlined_echo_peers_names;
-    std::vector<std::string> streamlined_q_echo_peers_names;
+    std::vector<std::string> send_peers_names_optimistic;
+    std::vector<std::string> send_peers_names_recovery;
+    std::vector<std::string> echo_peers_names_optimistic;
+    std::vector<std::string> echo_peers_names_recovery;
+    std::vector<std::string> q_echo_peers_names_optimistic;
+    std::vector<std::string> q_echo_peers_names_recovery;
 
     std::mutex delivery_mutex;
 
-    void handle_send(MsgSend &&msg, const PeerNet::conn_t &conn);
+    bool received_send;
+    std::string received_send_payload;
+
+    void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
     void handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn);
     void handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn);

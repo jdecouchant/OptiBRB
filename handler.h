@@ -21,6 +21,33 @@ struct Peer {
 using MsgKey = std::pair<std::string, std::string>;
 
 class Handler {
+  private:
+	template <typename T>
+	static constexpr const char* get_message_type_name() {
+		if constexpr (std::is_same_v<T, MsgSend>) {
+			return "SEND";
+		} else if constexpr (std::is_same_v<T, MsgEcho>) {
+			return "ECHO";
+		} else if constexpr (std::is_same_v<T, MsgReady>) {
+			return "READY";
+		} else if constexpr (std::is_same_v<T, MsgQEcho>) {
+			return "Q-ECHO";
+		} else if constexpr (std::is_same_v<T, MsgSendWithTag>) {
+			return "SEND";  // Will be handled specially with tag info (see below)
+		} else {
+			return "UNKNOWN";
+		}
+	}
+
+	template <typename T>
+    std::string format_message_tag(const T &message) const {
+        if constexpr (std::is_same_v<T, MsgSendWithTag>) {
+            std::string tag_str = (message.tag == SendTag::OPTIMISTIC) ? "Q" : "Q'";
+            return std::string(get_message_type_name<T>()) + ", " + tag_str;
+        } else {
+            return std::string(get_message_type_name<T>());
+        }
+    }
   protected:
     std::string id;
 	std::string address;
@@ -44,43 +71,60 @@ class Handler {
 
 	std::mt19937 gen{std::random_device{}()};
     std::bernoulli_distribution dist{0.5};
+
+	const std::string malicious_message = "ATTACK!";
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
             std::vector<Peer> peers, bool is_byzantine, int f);
 
     template <typename T>
-    bool SendMessage(const T &message, const salticidae::PeerId &pid) {
+    void SendMessage(const T &message, const salticidae::PeerId &pid, const std::string &peer_name) {
         // TODO: Improve byzantine behavior, which should contain the following:
         // 1. Send message only to a subset of nodes (0 to N nodes).
         // 2. Send a different message to a subset of nodes (0 to N nodes).
         // Mostly applicable when the byzantine node is not the sender.
 		// Still have to decide when to choose which.
-		// TODO - https://github.com/cristianciacu1/optimistic_bracha/issues/1: move the logs for sending the message here.
+		std::string msg_type = format_message_tag(message);
+		std::string payload_message = message.payload.message;
+
+        bool success = false;
         if (!is_byzantine) {
-            return this->pnet.send_msg(message, pid);
-        }
-        if (dist(gen)) {
-            return this->pnet.send_msg(message, pid);
+            success = this->pnet.send_msg(message, pid);
         } else {
-			if constexpr (std::is_same<T, MsgSend>::value) {
-				Payload current_payload(message.payload.sender, "ATTACK!");
-				MsgSend send_message(this->id, current_payload);
-				return this->pnet.send_msg(send_message, pid);
-			} else if constexpr (std::is_same<T, MsgEcho>::value) {
-				Payload current_payload(message.payload.sender, "ATTACK!");
-				MsgEcho echo_message(this->id, current_payload);
-				return this->pnet.send_msg(echo_message, pid);
-			} else if constexpr (std::is_same<T, MsgQEcho>::value) {
-				Payload current_payload(message.payload.sender, "ATTACK!");
-				MsgQEcho q_echo_message(this->id, current_payload);
-				return this->pnet.send_msg(q_echo_message, pid);
-			} else if constexpr (std::is_same<T, MsgReady>::value) {
-				Payload current_payload(message.payload.sender, "ATTACK!");
-				MsgReady ready_message(this->id, current_payload);
-				return this->pnet.send_msg(ready_message, pid);
+            if (dist(gen)) {
+                success = this->pnet.send_msg(message, pid);
+            } else {
+				payload_message = malicious_message;
+				if constexpr (std::is_same<T, MsgSend>::value) {
+					Payload current_payload(message.payload.sender, malicious_message);
+					MsgSend send_message(this->id, current_payload);
+					success = this->pnet.send_msg(send_message, pid);
+				} else if constexpr (std::is_same<T, MsgSendWithTag>::value) {
+					Payload current_payload(message.payload.sender, malicious_message);
+					MsgSendWithTag send_message_with_tag(this->id, current_payload, message.tag);
+					success = this->pnet.send_msg(send_message_with_tag, pid);
+				} else if constexpr (std::is_same<T, MsgEcho>::value) {
+					Payload current_payload(message.payload.sender, malicious_message);
+					MsgEcho echo_message(this->id, current_payload);
+					success = this->pnet.send_msg(echo_message, pid);
+				} else if constexpr (std::is_same<T, MsgQEcho>::value) {
+					Payload current_payload(message.payload.sender, malicious_message);
+					MsgQEcho q_echo_message(this->id, current_payload);
+					success = this->pnet.send_msg(q_echo_message, pid);
+				} else if constexpr (std::is_same<T, MsgReady>::value) {
+					Payload current_payload(message.payload.sender, malicious_message);
+					MsgReady ready_message(this->id, current_payload);
+					success = this->pnet.send_msg(ready_message, pid);
+				}
 			}
-		}
-        return false;
+        }
+
+        if (success) {
+            printf("Sent <%s, %s> to %s.\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
+        } else {
+            printf("Failed to send <%s, %s> to %s.\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
+        }
+        fflush(stdout);
     }
 };
 

@@ -30,14 +30,8 @@ void BrachaHandler::init_broadcast() {
     Payload payload(id, message);
     MsgSend msg(id, payload);
 
-    for (auto const& x : name_to_peer) {
-        bool success = this->SendMessage(msg, (salticidae::PeerId) x.second);
-        if (success) {
-            printf("Sent SEND to %s.\n", x.first.c_str());
-        } else {
-            printf("FAILED to send SEND to %s.\n", x.first.c_str());
-        }
-        fflush(stdout);
+    for (auto &x : name_to_peer) {
+        this->SendMessage(msg, (salticidae::PeerId) x.second, x.first);
     }
 
     handle_send(std::move(msg), PeerNet::conn_t{});
@@ -55,13 +49,7 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
     }
 
     for (auto const& x : name_to_peer) {
-        bool success = this->SendMessage(echo_message, x.second);
-        if (success) {
-            printf("Sent ECHO to %s.\n", x.first.c_str());
-        } else {
-            printf("FAILED to send ECHO to %s.\n", x.first.c_str());
-        }
-        fflush(stdout);
+        this->SendMessage(echo_message, x.second, x.first);
     }
 }
 
@@ -83,13 +71,7 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
         }
         MsgReady ready_message(id, msg.payload);
         for (auto const& x : name_to_peer) {
-            bool success = this->SendMessage(ready_message, x.second);
-            if (success) {
-                printf("Sent READY to %s.\n", x.first.c_str());
-            } else {
-                printf("FAILED to send READY to %s.\n", x.first.c_str());
-            }
-            fflush(stdout);
+            this->SendMessage(ready_message, x.second, x.first);
         }
     }
 }
@@ -112,13 +94,7 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         }
         MsgReady ready_message(id, msg.payload);
         for (auto const& x : name_to_peer) {
-            bool success = this->SendMessage(ready_message, x.second);
-            if (success) {
-                printf("Sent READY to %s.\n", x.first.c_str());
-            } else {
-                printf("FAILED to send READY to %s.\n", x.first.c_str());
-            }
-            fflush(stdout);
+            this->SendMessage(ready_message, x.second, x.first);
         }
     }
 
