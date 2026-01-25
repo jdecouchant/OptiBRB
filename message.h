@@ -129,25 +129,4 @@ struct MsgQEcho {
   }
 };
 
-struct MsgQReady {
-  static const uint8_t opcode = 0x4;
-  DataStream serialized;
-  std::string sender;
-  Payload payload;
-
-  MsgQReady(const std::string &sender, const Payload &payload) {
-    serialized << htole((uint32_t)sender.length());
-    serialized << sender;
-    payload.serialize(serialized);
-  }
-
-  MsgQReady(DataStream &&s) {
-    uint32_t len;
-    s >> len;
-    len = letoh(len);
-    sender = std::string((const char *)s.get_data_inplace(len), len);
-    payload.deserialize(s);
-  }
-};
-
 #endif // MESSAGE_H
