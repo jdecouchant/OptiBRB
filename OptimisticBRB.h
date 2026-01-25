@@ -10,6 +10,7 @@ private:
     std::map<MsgKey, std::set<std::string>> received_echos; // (payload, [sender_ids])
     std::map<MsgKey, std::set<std::string>> received_q_echos;
     std::map<MsgKey, std::set<std::string>> received_readys;
+    std::map<MsgKey, std::set<std::string>> received_delivered;
 
     std::map<std::string, bool> sent_echo;
     std::map<std::string, bool> sent_q_echo;
@@ -27,7 +28,10 @@ private:
     bool received_send;
     std::string received_send_payload;
 
+    bool recovery_mode = false;
+
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
+    void handle_delivered(MsgDelivered &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
     void handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn);
     void handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn);

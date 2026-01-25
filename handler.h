@@ -34,6 +34,8 @@ class Handler {
 			return "Q-ECHO";
 		} else if constexpr (std::is_same_v<T, MsgSendWithTag>) {
 			return "SEND";  // Will be handled specially with tag info (see below)
+		} else if constexpr (std::is_same_v<T, MsgDelivered>) {
+			return "DELIVERED";
 		} else {
 			return "UNKNOWN";
 		}
@@ -115,6 +117,10 @@ class Handler {
 					Payload current_payload(message.payload.sender, malicious_message);
 					MsgReady ready_message(this->id, current_payload);
 					success = this->pnet.send_msg(ready_message, pid);
+				} else if constexpr (std::is_same<T, MsgDelivered>::value) {
+					Payload current_payload(message.payload.sender, malicious_message);
+					MsgDelivered delivered_message(this->id, current_payload);
+					success = this->pnet.send_msg(delivered_message, pid);
 				}
 			}
         }

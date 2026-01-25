@@ -161,4 +161,25 @@ struct MsgSendWithTag {
   }
 };
 
+struct MsgDelivered {
+  static const uint8_t opcode = 0x5;
+  DataStream serialized;
+  std::string sender;
+  Payload payload;
+
+  MsgDelivered(const std::string &sender, const Payload &payload) : sender(sender), payload(payload) {
+    serialized << htole((uint32_t)sender.length());
+    serialized << sender;
+    payload.serialize(serialized);
+  }
+
+  MsgDelivered(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+    payload.deserialize(s);
+  }
+};
+
 #endif // MESSAGE_H
