@@ -4,7 +4,7 @@
 #include "handler.h"
 #include "message.h"
 
-class OptimisticBRBHandler: public Handler {
+class OptimisticBRBHandlerNaive: public Handler {
 private:
     std::set<MsgKey> delivered_messages;
     std::map<MsgKey, std::set<std::string>> received_echos; // (payload, [sender_ids])
@@ -38,5 +38,5 @@ private:
     void init_broadcast();
 
 public:
-    OptimisticBRBHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f);
+    OptimisticBRBHandlerNaive(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f);
 };

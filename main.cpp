@@ -3,7 +3,7 @@
 
 #include "BrachaHandler.h"
 #include "StreamlinedBrachaHandler.h"
-#include "OptimisticBRB.h"
+#include "OptimisticBRBNaive.h"
 
 #include "salticidae/network.h"
 
@@ -71,7 +71,7 @@ int main(int argc, char *argv[]) {
             break;
         }
         case mode::OptimisticBRB: {
-            OptimisticBRBHandler optimistic_brb(my_name, addr, port, pconfig, peers, is_byzantine, f);
+            OptimisticBRBHandlerNaive optimistic_brb(my_name, addr, port, pconfig, peers, is_byzantine, f);
             break;
         }
         default: {

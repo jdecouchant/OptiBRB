@@ -1,19 +1,19 @@
-#include "OptimisticBRB.h"
+#include "OptimisticBRBNaive.h"
 #include "handler.h"
 #include "message.h"
 #include <algorithm>
 
-OptimisticBRBHandler::OptimisticBRBHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
+OptimisticBRBHandlerNaive::OptimisticBRBHandlerNaive(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
     this->pnet.reg_handler(salticidae::generic_bind(
-        &OptimisticBRBHandler::handle_send, this, _1, _2));
+        &OptimisticBRBHandlerNaive::handle_send, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(
-        &OptimisticBRBHandler::handle_echo, this, _1, _2));
+        &OptimisticBRBHandlerNaive::handle_echo, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(
-        &OptimisticBRBHandler::handle_q_echo, this, _1, _2));
+        &OptimisticBRBHandlerNaive::handle_q_echo, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(
-        &OptimisticBRBHandler::handle_ready, this, _1, _2));
+        &OptimisticBRBHandlerNaive::handle_ready, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(
-        &OptimisticBRBHandler::handle_delivered, this, _1, _2));
+        &OptimisticBRBHandlerNaive::handle_delivered, this, _1, _2));
 
     const int Q = static_cast<int>(std::ceil((n + f + 1) / 2.0));
     for (int i = 0; i < Q + f; ++i) {
@@ -57,7 +57,7 @@ OptimisticBRBHandler::OptimisticBRBHandler(std::string &id, std::string addr, in
     pec.dispatch();
 }
 
-void OptimisticBRBHandler::init_broadcast() {
+void OptimisticBRBHandlerNaive::init_broadcast() {
     const std::string message = "My message.";
     Payload payload(id, message);
 
@@ -91,7 +91,7 @@ void OptimisticBRBHandler::init_broadcast() {
     }
 }
 
-void OptimisticBRBHandler::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
+void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     // TODO: imporve logging by specifically saying which tag this process received.
     printf("Received <SEND, %d, %s> from %s.\n", msg.tag, msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
@@ -195,7 +195,7 @@ void OptimisticBRBHandler::handle_send(MsgSendWithTag &&msg, const PeerNet::conn
     }
 }
 
-void OptimisticBRBHandler::handle_delivered(MsgDelivered &&msg, const PeerNet::conn_t &conn) {
+void OptimisticBRBHandlerNaive::handle_delivered(MsgDelivered &&msg, const PeerNet::conn_t &conn) {
     printf("Received <DELIVERED, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
@@ -211,7 +211,7 @@ void OptimisticBRBHandler::handle_delivered(MsgDelivered &&msg, const PeerNet::c
     }
 }
 
-void OptimisticBRBHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
+void OptimisticBRBHandlerNaive::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     printf("Received <ECHO, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
@@ -245,7 +245,7 @@ void OptimisticBRBHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &con
     }
 }
 
-void OptimisticBRBHandler::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
+void OptimisticBRBHandlerNaive::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     printf("Received <Q-ECHO, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
@@ -267,7 +267,7 @@ void OptimisticBRBHandler::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &
     }
 }
 
-void OptimisticBRBHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
+void OptimisticBRBHandlerNaive::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     printf("Received <READY, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 

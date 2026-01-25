@@ -29,8 +29,8 @@ COPY BrachaHandler.cpp /app/BrachaHandler.cpp
 COPY StreamlinedBrachaHandler.h /app/StreamlinedBrachaHandler.h
 COPY StreamlinedBrachaHandler.cpp /app/StreamlinedBrachaHandler.cpp
 
-COPY OptimisticBRB.h /app/OptimisticBRB.h
-COPY OptimisticBRB.cpp /app/OptimisticBRB.cpp
+COPY OptimisticBRBNaive.h /app/OptimisticBRBNaive.h
+COPY OptimisticBRBNaive.cpp /app/OptimisticBRBNaive.cpp
 
 COPY message.h /app/message.h
 
