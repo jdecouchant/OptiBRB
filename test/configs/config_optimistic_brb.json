@@ -1,5 +1,5 @@
 {
-    "number_of_nodes": 4,
+    "number_of_nodes": 6,
     "f": 1,
     "mode": 4,
     "byzantine_nodes": [1]

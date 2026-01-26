@@ -121,14 +121,10 @@ class Handler {
 		bool success = false;
 		if constexpr (std::is_same<T, MsgRecover>::value) {
 			success = this->pnet.send_msg(message, pid);
-			std::string prefix = "";
-			if (is_recovery) {
-				prefix = "[RECOVERY]";
-			}
 			if (success) {
-				printf("%s Sent <%s, %s> to %s.\n", prefix.c_str(), msg_type.c_str(), "N/A", peer_name.c_str());
+				printf("Sent <%s, %s> to %s.\n", msg_type.c_str(), "N/A", peer_name.c_str());
 			} else {
-				printf("%s Failed to send <%s, %s> to %s.\n", prefix.c_str(), msg_type.c_str(), "N/A", peer_name.c_str());
+				printf("Failed to send <%s, %s> to %s.\n", msg_type.c_str(), "N/A", peer_name.c_str());
 			}
 			fflush(stdout);
 			return;
@@ -173,14 +169,10 @@ class Handler {
 				}
 			}
         }
-		std::string prefix = "";
-		if (is_recovery) {
-			prefix = "[RECOVERY] ";
-		}
 		if (success) {
-            printf("%sSent <%s, %s> to %s.\n", prefix.c_str(), msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
+            printf("Sent <%s, %s> to %s.\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
         } else {
-            printf("%s Failed to send <%s, %s> to %s.\n", prefix.c_str(), msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
+            printf("Failed to send <%s, %s> to %s.\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
         }
         fflush(stdout);
     }

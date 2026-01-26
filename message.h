@@ -21,6 +21,9 @@ enum class RecoverTag : uint8_t {
   OTHERS = 2
 };
 
+#define KGREEN "\e[0;92m"
+#define KRESET "\e[0m"
+
 struct Payload {
   std::string sender;
   std::string message;

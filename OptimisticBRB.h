@@ -1,4 +1,5 @@
 #include <map>
+#include <queue>
 #include <set>
 
 #include "handler.h"
@@ -31,7 +32,9 @@ private:
 
     std::mutex delivery_mutex;
 
+    std::queue<MsgRecover> recover_queue;
     bool recovery_mode = false;
+    std::mutex recover_queue_mutex;
 
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
     void handle_delivered(MsgDelivered &&msg, const PeerNet::conn_t &conn);
@@ -40,6 +43,8 @@ private:
     void handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn);
     void handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn);
     void init_broadcast();
+    void process_recover_queue();
+    void process_recover_message(MsgRecover &&msg);
 
     void handle_timeout(MsgKey key);
 

@@ -287,7 +287,7 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 		return err
 	}
 
-	filePath := filepath.Join(dir, fmt.Sprintf("test_%d.log", testID))
+	filePath := filepath.Join(dir, fmt.Sprintf("test_%d.ans", testID))
 	f, err := os.Create(filePath)
 	if err != nil {
 		return err
