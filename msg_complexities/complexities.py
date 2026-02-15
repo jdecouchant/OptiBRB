@@ -10,7 +10,7 @@ def compute_complexity(n: int, f: int):
     streamlined_brb = (Q + f) + (Q + f) * (2 * f + 1) + (2 * f + 1) * (3 * f + 1) + (3 * f + 1) * n
     
     # Our work
-    optimistic_streamlined_brb = (Q + f) + (Q) * (f + 1) + (f + 1) * (2 * f + 1) + (2 * f + 1) * n
+    optimistic_streamlined_brb = n + (Q) * (f + 1) + (f + 1) * (2 * f + 1) + (2 * f + 1) * n
     
     # 1987 Bracha
     bracha = n + n * n + n * n
@@ -23,6 +23,6 @@ def compute_complexity(n: int, f: int):
     shrestha_et_al = propose + echoes + votes + readies
 
     # Optimistic Bonomi et al., MBD.11
-    optimistic_mbd11 = (Q + f) + Q * (2 * f + 1) + (2 * f + 1) * n
+    optimistic_mbd11 = n + Q * (2 * f + 1) + (2 * f + 1) * n
 
     return mbd_11, streamlined_brb, optimistic_streamlined_brb, bracha, shrestha_et_al, optimistic_mbd11

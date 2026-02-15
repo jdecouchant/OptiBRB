@@ -21,7 +21,6 @@ private:
     bool sent_q_echo = false;
     Payload q_echo_payload;
     bool sent_ready = false;
-    std::set<std::string> sent_delivered;
 
     std::vector<std::string> send_peers_names_optimistic;
     std::vector<std::string> send_peers_names_recovery;
@@ -37,7 +36,6 @@ private:
     std::mutex recover_queue_mutex;
 
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
-    void handle_delivered(MsgDelivered &&msg, const PeerNet::conn_t &conn);
     void handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
     void handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn);

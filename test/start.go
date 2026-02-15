@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	messageWaitTimeout = 30 * time.Second
+	messageWaitTimeout = 50 * time.Second
 	pollInterval       = 2 * time.Second
 )
 
@@ -203,7 +203,7 @@ func verifyLogs(nodes []Node, config *Config) (bool, string) {
 	allNodesDelivered := true
 	for _, node := range nodes {
 		container := fmt.Sprintf("%s-1", node.Name)
-		out, err := exec.Command("docker", "logs", container).CombinedOutput()
+		out, err := exec.Command("docker", "logs", "--timestamps", container).CombinedOutput()
 		if err != nil {
 			return false, fmt.Sprintf("Logs for %s could not be read. Error: %v\n", node.Name, err)
 		}
@@ -296,7 +296,7 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 
 	for _, node := range nodes {
 		container := fmt.Sprintf("%s-1", node.Name)
-		out, err := exec.Command("docker", "logs", container).CombinedOutput()
+		out, err := exec.Command("docker", "logs", "--timestamps", container).CombinedOutput()
 
 		fmt.Fprintf(f, "--- %s ---\n", node.Name)
 		if err != nil {

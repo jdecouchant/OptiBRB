@@ -110,6 +110,12 @@ class Handler {
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
             std::vector<Peer> peers, bool is_byzantine, int f);
 
+	template <typename T>
+	void LogSend(const T &&msg) {
+		printf("Sent <%s, %s> to %s.\n", get_message_type_name<T>(), msg.payload.message.c_str(), this->id.c_str());
+		fflush(stdout);
+	}
+
     template <typename T>
     void SendMessage(const T &message, const salticidae::PeerId &pid, const std::string &peer_name, bool is_recovery = false) {
         // TODO: Improve byzantine behavior, which should contain the following:

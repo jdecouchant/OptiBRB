@@ -9,12 +9,7 @@ from typing import Dict, List, Tuple, Literal, Any
 #   - linestyle: matplotlib linestyle
 #   - linewidth: line width for the plot
 PROTOCOL_CONFIG: Dict[str, Dict[str, Any]] = {
-    'mbd_11': {
-        'index': 0,
-        'label': 'Bonomi et al., MBD.11',
-        'linestyle': '-',
-        'linewidth': 2
-    },
+    # Our work
     'streamlined_brb': {
         'index': 1,
         'label': 'Streamlined',
@@ -27,23 +22,33 @@ PROTOCOL_CONFIG: Dict[str, Dict[str, Any]] = {
         'linestyle': '-.',
         'linewidth': 2
     },
+
+    # Bracha
+    'mbd_11': {
+        'index': 0,
+        'label': 'Bonomi et al., MBD.11',
+        'linestyle': '-',
+        'linewidth': 2
+    },
     'bracha': {
         'index': 3,
         'label': '1987 Bracha',
         'linestyle': ':',
         'linewidth': 2
     },
+     'optimistic_mbd_11': {
+        'index': 5,
+        'label': 'Optimistic MBD.11',
+        'linestyle': '-.',
+        'linewidth': 2
+    },
+
+    # Optimistic, signature-free reliable broadcast, shrestha et al.
     'shrestha_et_al': {
         'index': 4,
         'label': 'Shrestha et al., 2025',
         'linestyle': '-',
         'linewidth': 1.5
-    },
-    'optimistic_mbd_11': {
-        'index': 5,
-        'label': 'Optimistic MBD.11',
-        'linestyle': '-.',
-        'linewidth': 2
     }
 }
 
