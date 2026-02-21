@@ -14,13 +14,13 @@ PROTOCOL_CONFIG: Dict[str, Dict[str, Any]] = {
         'index': 1,
         'label': 'Streamlined',
         'linestyle': '--',
-        'linewidth': 2
+        'linewidth': 3.5
     },
     'optimistic_streamlined_brb': {
         'index': 2,
-        'label': 'Optimistic Streamlined',
+        'label': 'OptiBRB (Our Work)',
         'linestyle': '-.',
-        'linewidth': 2
+        'linewidth': 3.5
     },
 
     # Bracha
@@ -28,19 +28,19 @@ PROTOCOL_CONFIG: Dict[str, Dict[str, Any]] = {
         'index': 0,
         'label': 'Bonomi et al., MBD.11',
         'linestyle': '-',
-        'linewidth': 2
+        'linewidth': 3.5
     },
     'bracha': {
         'index': 3,
         'label': '1987 Bracha',
         'linestyle': ':',
-        'linewidth': 2
+        'linewidth': 3.5
     },
      'optimistic_mbd_11': {
         'index': 5,
-        'label': 'Optimistic MBD.11',
+        'label': 'Bonomi et al., Optimistic MBD.11',
         'linestyle': '-.',
-        'linewidth': 2
+        'linewidth': 3.5
     },
 
     # Optimistic, signature-free reliable broadcast, shrestha et al.
@@ -48,13 +48,15 @@ PROTOCOL_CONFIG: Dict[str, Dict[str, Any]] = {
         'index': 4,
         'label': 'Shrestha et al., 2025',
         'linestyle': '-',
-        'linewidth': 1.5
+        'linewidth': 3.5
     }
 }
 
 PROTOCOLS_TO_PLOT = [
     'optimistic_streamlined_brb',
-    'optimistic_mbd_11'
+    'optimistic_mbd_11',
+    'bracha',
+    'mbd_11'
 ]
 
 def generate_plots(plot_type: Literal['varying_n', 'varying_f'], 
@@ -124,10 +126,11 @@ def _plot_varying_f(fixed_n: int, start_f: int, end_f: int):
                 linestyle=config['linestyle'],
                 linewidth=config['linewidth'])
     
-    plt.title(f'Message Complexity vs Fault Tolerance f (N={fixed_n})')
-    plt.xlabel('Fault Tolerance (f)')
-    plt.ylabel('Message Complexity')
-    plt.legend()
+    plt.title(f'Message Complexity vs Fault Tolerance f (N={fixed_n})', fontsize=18, fontweight='bold')
+    plt.xlabel('Fault Tolerance (f)', fontsize=18, fontweight='bold')
+    plt.ylabel('Message Complexity', fontsize=18, fontweight='bold')
+    plt.legend(fontsize=18, prop={'weight': 'bold'})
+    plt.tick_params(labelsize=18)
     plt.grid(True, alpha=0.3)
     plt.tight_layout()
     plt.show()
@@ -179,12 +182,14 @@ def _plot_varying_n(fixed_f: int, start_n: int, end_n: int, show_crossover: bool
     
     if show_crossover and crossover_n is not None:
         plt.axvline(x=crossover_n, color='red', linestyle=':', 
+                   linewidth=3.5,
                    label=f'Streamlined < Bonomi et al. MBD.11 (N={crossover_n})')
     
-    plt.title(f'Message Complexity vs N (f={fixed_f})')
-    plt.xlabel('Number of Nodes (N)')
-    plt.ylabel('Message Complexity')
-    plt.legend()
+    plt.title(f'Message Complexity vs N (f={fixed_f})', fontsize=18, fontweight='bold')
+    plt.xlabel('Number of Nodes (N)', fontsize=18, fontweight='bold')
+    plt.ylabel('Message Complexity', fontsize=18, fontweight='bold')
+    plt.legend(fontsize=18, prop={'weight': 'bold'})
+    plt.tick_params(labelsize=18)
     plt.grid(True)
     plt.tight_layout()
     plt.show()
