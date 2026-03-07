@@ -36,6 +36,9 @@ void BrachaHandler::init_broadcast() {
         this->SendMessage(msg, (salticidae::PeerId) x.second, x.first);
     }
 
+    const std::string msg_type = "SEND";
+    printf("[SEND] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), payload.message.c_str(), payload.broadcast_id.c_str(), this->id.c_str());
+    fflush(stdout);
     handle_send(std::move(msg), PeerNet::conn_t{});
 }
 
@@ -48,6 +51,9 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
         this->SendMessage(echo_message, x.second, x.first);
     }
 
+    const std::string msg_type = "ECHO";
+    printf("[SEND] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), this->id.c_str());
+    fflush(stdout);
     handle_echo(std::move(echo_message), PeerNet::conn_t{});
 }
 
@@ -67,6 +73,9 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
         for (auto const& x : name_to_peer) {
             this->SendMessage(ready_message, x.second, x.first);
         }
+        const std::string msg_type = "READY";
+        printf("[SEND] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), this->id.c_str());
+        fflush(stdout);
         handle_ready(std::move(ready_message), PeerNet::conn_t{});
     }
 }
@@ -87,6 +96,9 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         for (auto const& x : name_to_peer) {
             this->SendMessage(ready_message, x.second, x.first);
         }
+        const std::string msg_type = "READY";
+        printf("[SEND] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), this->id.c_str());
+        fflush(stdout);
         handle_ready(std::move(ready_message), PeerNet::conn_t{});
     }
 
