@@ -202,5 +202,5 @@ def _plot_varying_n(fixed_f: int, start_n: int, end_n: int, show_crossover: bool
     plt.tick_params(labelsize=22)
     plt.grid(True)
     plt.tight_layout()
-    plt.savefig('message_complexity_vs_n.svg', format='svg')
+    plt.savefig('plots/message_complexity_vs_n.svg', format='svg')
     plt.close()
