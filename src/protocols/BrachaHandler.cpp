@@ -28,7 +28,8 @@ BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNe
 
 void BrachaHandler::init_broadcast() {
     const std::string message = "My message.";
-    Payload payload(id, message);
+    std::string broadcast_id = id + ":" + std::to_string(broadcast_counter++);
+    Payload payload(id, message, broadcast_id);
     MsgSend msg(id, payload);
 
     for (auto &x : name_to_peer) {
@@ -39,7 +40,7 @@ void BrachaHandler::init_broadcast() {
 }
 
 void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <SEND, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <SEND, \"%s\", bid=%s> from %s\n", msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
     MsgEcho echo_message(id, msg.payload);
 
@@ -51,17 +52,17 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
 }
 
 void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <ECHO, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <ECHO, \"%s\", bid=%s> from %s\n", msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
 
-    MsgKey key = {msg.payload.sender, msg.payload.message};
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     {
         std::lock_guard<std::mutex> lock(state_mtx);
         received_echos[key].insert(msg.sender);
     }
 
-    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_ready[msg.payload.sender]) {
-        sent_ready[msg.payload.sender] = true;
+    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_ready[msg.payload.broadcast_id]) {
+        sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
         for (auto const& x : name_to_peer) {
             this->SendMessage(ready_message, x.second, x.first);
@@ -71,17 +72,17 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 }
 
 void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <READY, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <READY, \"%s\", bid=%s> from %s\n", msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
 
-    MsgKey key = {msg.payload.sender, msg.payload.message};
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     {
         std::lock_guard<std::mutex> lock(state_mtx);
         received_readys[key].insert(msg.sender);
     }
-    
-    if (received_readys[key].size() >= f + 1 && !sent_ready[msg.payload.sender]) {
-        sent_ready[msg.payload.sender] = true;
+
+    if (received_readys[key].size() >= f + 1 && !sent_ready[msg.payload.broadcast_id]) {
+        sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
         for (auto const& x : name_to_peer) {
             this->SendMessage(ready_message, x.second, x.first);
@@ -90,7 +91,7 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     }
 
     if (received_readys[key].size() >= 2 * f + 1 && delivered_messages.find(key) == delivered_messages.end()) {
-        printf("%sMessage <%s, \"%s\"> was delivered.%s\n", KGREEN, msg.payload.sender.c_str(), msg.payload.message.c_str(), KRESET);
+        printf("%sMessage <%s, \"%s\", bid=%s> was delivered.%s\n", KGREEN, msg.payload.sender.c_str(), msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), KRESET);
         fflush(stdout);
         {
             std::lock_guard<std::mutex> lock(state_mtx);

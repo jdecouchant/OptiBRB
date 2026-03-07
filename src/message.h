@@ -27,19 +27,23 @@ enum class RecoverTag : uint8_t {
 struct Payload {
   std::string sender;
   std::string message;
+  std::string broadcast_id;
 
   Payload() {};
 
-  Payload(const std::string &sender, const std::string &message) {
-    this->sender = sender;
-    this->message = message;
-  }
+  Payload(const std::string &sender, const std::string &message)
+    : sender(sender), message(message) {}
+
+  Payload(const std::string &sender, const std::string &message, const std::string &broadcast_id)
+    : sender(sender), message(message), broadcast_id(broadcast_id) {}
 
   void serialize(DataStream &s) const {
     s << htole((uint32_t)sender.length());
     s << sender;
     s << htole((uint32_t)message.length());
     s << message;
+    s << htole((uint32_t)broadcast_id.length());
+    s << broadcast_id;
   }
 
   void deserialize(DataStream &s) {
@@ -51,9 +55,16 @@ struct Payload {
     s >> len;
     len = letoh(len);
     message = std::string((const char *)s.get_data_inplace(len), len);
+
+    s >> len;
+    len = letoh(len);
+    broadcast_id = std::string((const char *)s.get_data_inplace(len), len);
   }
 
   bool operator<(const Payload &other) const {
+    if (this->broadcast_id != other.broadcast_id) {
+      return this->broadcast_id < other.broadcast_id;
+    }
     if (this->sender != other.sender) {
       return this->sender < other.sender;
     }
@@ -196,11 +207,14 @@ struct MsgRecover {
   static const uint8_t opcode = 0x6;
   DataStream serialized;
   std::string sender;
+  std::string broadcast_id;
   RecoverTag tag;
 
-  MsgRecover(const std::string &sender, RecoverTag tag) : sender(sender), tag(tag) {
+  MsgRecover(const std::string &sender, const std::string &broadcast_id, RecoverTag tag) : sender(sender), broadcast_id(broadcast_id), tag(tag) {
     serialized << htole((uint32_t)sender.length());
     serialized << sender;
+    serialized << htole((uint32_t)broadcast_id.length());
+    serialized << broadcast_id;
     serialized << static_cast<uint8_t>(tag);
   }
 
@@ -209,6 +223,9 @@ struct MsgRecover {
     s >> len;
     len = letoh(len);
     sender = std::string((const char *)s.get_data_inplace(len), len);
+    s >> len;
+    len = letoh(len);
+    broadcast_id = std::string((const char *)s.get_data_inplace(len), len);
     uint8_t tag_val;
     s >> tag_val;
     tag = static_cast<RecoverTag>(tag_val);

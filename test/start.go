@@ -393,11 +393,11 @@ type logEntry struct {
 var (
 	// Matches lines like: [SEND] <ECHO, "My message."> to t0-node-1
 	//                  or: [RECV] <SEND, "My message."> from t0-node-0
-	msgRegex = regexp.MustCompile(`\[(SEND|RECV)\] <(SEND|ECHO|READY), "(.*?)"> (to|from) (\S+)`)
+	msgRegex = regexp.MustCompile(`\[(SEND|RECV)\] <(SEND|ECHO|READY), "(.*?)", bid=(\S+?)> (to|from) (\S+)`)
 
 	// Matches delivery lines (with optional ANSI codes):
 	// Message <t0-node-0, "My message."> was delivered.
-	deliveryRegex = regexp.MustCompile(`Message <(.+?), "(.*?)"> was delivered`)
+	deliveryRegex = regexp.MustCompile(`Message <(.+?), "(.*?)", bid=(\S+?)> was delivered`)
 
 	// Strip ANSI escape codes
 	ansiRegex = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -445,8 +445,9 @@ func formatLogs(rawLogs string, testID int) string {
 			dir := m[1]   // SEND or RECV (from the [SEND]/[RECV] prefix)
 			phase := m[2] // SEND, ECHO, or READY (from <PHASE, ...>)
 			msg := m[3]   // message content
-			_ = m[4]      // "to" or "from"
-			peer := m[5]  // peer node name
+			_ = m[4]      // broadcast id
+			_ = m[5]      // "to" or "from"
+			peer := m[6]  // peer node name
 
 			// Normalize direction: [SEND] in logs means the node sent it.
 			displayDir := "SENT"

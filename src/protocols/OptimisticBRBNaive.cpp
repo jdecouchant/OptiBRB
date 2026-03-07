@@ -59,14 +59,15 @@ OptimisticBRBHandlerNaive::OptimisticBRBHandlerNaive(std::string &id, std::strin
 
 void OptimisticBRBHandlerNaive::init_broadcast() {
     const std::string message = "My message.";
-    Payload payload(id, message);
+    std::string broadcast_id = id + ":" + std::to_string(broadcast_counter++);
+    Payload payload(id, message, broadcast_id);
 
     MsgSendWithTag send_optimistic(id, payload, SendTag::OPTIMISTIC);
     MsgSendWithTag send_recovery(id, payload, SendTag::RECOVERY);
 
     for (auto const &peer_name : send_peers_names_optimistic) {
         if (peer_name.compare(this->id) == 0) {
-            printf("[SEND] <SEND, Q, \"%s\"> to %s\n", message.c_str(), peer_name.c_str());
+            printf("[SEND] <SEND, Q, \"%s\", bid=%s> to %s\n", message.c_str(), broadcast_id.c_str(), peer_name.c_str());
             fflush(stdout);
             handle_send(std::move(send_optimistic), PeerNet::conn_t{});
             continue;
@@ -81,7 +82,7 @@ void OptimisticBRBHandlerNaive::init_broadcast() {
             continue;
         }
         if (peer_name.compare(this->id) == 0) {
-            printf("[SEND] <SEND, Q', \"%s\"> to %s\n", message.c_str(), peer_name.c_str());
+            printf("[SEND] <SEND, Q', \"%s\", bid=%s> to %s\n", message.c_str(), broadcast_id.c_str(), peer_name.c_str());
             fflush(stdout);
             handle_send(std::move(send_recovery), PeerNet::conn_t{});
             continue;
@@ -92,7 +93,7 @@ void OptimisticBRBHandlerNaive::init_broadcast() {
 }
 
 void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <SEND, %s, \"%s\"> from %s\n", SendTagToString(msg.tag).c_str(), msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <SEND, %s, \"%s\", bid=%s> from %s\n", SendTagToString(msg.tag).c_str(), msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     if (!this->received_send) {
@@ -100,7 +101,7 @@ void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet:
         this->received_send_payload = msg.payload.message;
     }
 
-    MsgKey key = {msg.payload.sender, msg.payload.message};
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     std::thread([this, key]() {
         std::this_thread::sleep_for(std::chrono::seconds(10));
 
@@ -118,7 +119,7 @@ void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet:
             printf("[INFO] Delivered a message. Informing others about that.\n");
             fflush(stdout);
             MsgKey delivered_message_key = *delivered_messages.begin();
-            Payload payload(delivered_message_key.first, delivered_message_key.second);
+            Payload payload(std::get<1>(delivered_message_key), std::get<2>(delivered_message_key), std::get<0>(delivered_message_key));
             MsgDelivered delivered_message(id, payload);
             for (auto const &peer_name : nodes_names) {
                 if (peer_name == this->id) {
@@ -132,13 +133,13 @@ void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet:
         }
 
         // ECHO phase
-        Payload payload(key.first, key.second);
+        Payload payload(std::get<1>(key), std::get<2>(key), std::get<0>(key));
         MsgEcho echo_message(id, payload);
-        if (!sent_echo[key.first]) {
-            sent_echo[key.first] = true;
+        if (!sent_echo[std::get<0>(key)]) {
+            sent_echo[std::get<0>(key)] = true;
             for (auto const &peer_name : echo_peers_names_recovery) {
                 if (peer_name.compare(this->id) == 0) {
-                    printf("[SEND] <ECHO, \"%s\"> to %s\n", echo_message.payload.message.c_str(), peer_name.c_str());
+                    printf("[SEND] <ECHO, \"%s\", bid=%s> to %s\n", echo_message.payload.message.c_str(), echo_message.payload.broadcast_id.c_str(), peer_name.c_str());
                     fflush(stdout);
                     handle_echo(std::move(echo_message), PeerNet::conn_t{});
                     continue;
@@ -151,7 +152,7 @@ void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet:
                     continue;
                 }
                 if (peer_name.compare(this->id) == 0) {
-                    printf("[SEND] <ECHO, \"%s\"> to %s\n", echo_message.payload.message.c_str(), peer_name.c_str());
+                    printf("[SEND] <ECHO, \"%s\", bid=%s> to %s\n", echo_message.payload.message.c_str(), echo_message.payload.broadcast_id.c_str(), peer_name.c_str());
                     fflush(stdout);
                     handle_echo(std::move(echo_message), PeerNet::conn_t{});
                     continue;
@@ -161,15 +162,15 @@ void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet:
         }
 
         // Q-ECHO Phase
-        if (sent_q_echo[key.first]) {
-            Payload payload(key.first, key.second);
+        if (sent_q_echo[std::get<0>(key)]) {
+            Payload payload(std::get<1>(key), std::get<2>(key), std::get<0>(key));
             MsgQEcho q_echo_message(id, payload);
             for (auto const &peer_name : echo_peers_names_recovery) {
                 if (find(echo_peers_names_optimistic.begin(), echo_peers_names_optimistic.end(), peer_name) != echo_peers_names_optimistic.end()) {
                     continue;
                 }
                 if (peer_name == this->id) {
-                    printf("[SEND] <Q-ECHO, \"%s\"> to %s\n", q_echo_message.payload.message.c_str(), this->id.c_str());
+                    printf("[SEND] <Q-ECHO, \"%s\", bid=%s> to %s\n", q_echo_message.payload.message.c_str(), q_echo_message.payload.broadcast_id.c_str(), this->id.c_str());
                     fflush(stdout);
                     handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
                     continue;
@@ -179,12 +180,12 @@ void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet:
         }
     }).detach();
 
-    if (msg.tag == SendTag::OPTIMISTIC && !sent_echo[msg.payload.sender]) {
-        sent_echo[msg.payload.sender] = true;
+    if (msg.tag == SendTag::OPTIMISTIC && !sent_echo[msg.payload.broadcast_id]) {
+        sent_echo[msg.payload.broadcast_id] = true;
         MsgEcho echo_message(id, msg.payload);
         for (auto const &peer_name : echo_peers_names_optimistic) {
             if (peer_name.compare(this->id) == 0) {
-                printf("[SEND] <ECHO, \"%s\"> to %s\n", echo_message.payload.message.c_str(), peer_name.c_str());
+                printf("[SEND] <ECHO, \"%s\", bid=%s> to %s\n", echo_message.payload.message.c_str(), echo_message.payload.broadcast_id.c_str(), peer_name.c_str());
                 fflush(stdout);
                 handle_echo(std::move(echo_message), PeerNet::conn_t{});
                 continue;
@@ -195,35 +196,35 @@ void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet:
 }
 
 void OptimisticBRBHandlerNaive::handle_delivered(MsgDelivered &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <DELIVERED, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <DELIVERED, \"%s\", bid=%s> from %s\n", msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
 
-    MsgKey key = {msg.payload.sender, msg.payload.message};
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     received_delivered[key].insert(msg.sender);
 
     if (received_delivered[key].size() >= f + 1 &&
         delivered_messages.find(key) == delivered_messages.end()) {
-        printf("%sMessage <%s, \"%s\"> was delivered.%s\n", KGREEN, msg.payload.sender.c_str(),
-               msg.payload.message.c_str(), KRESET);
+        printf("%sMessage <%s, \"%s\", bid=%s> was delivered.%s\n", KGREEN, msg.payload.sender.c_str(),
+               msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), KRESET);
         fflush(stdout);
         delivered_messages.insert(key);
     }
 }
 
 void OptimisticBRBHandlerNaive::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <ECHO, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <ECHO, \"%s\", bid=%s> from %s\n", msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
 
-    MsgKey key = {msg.payload.sender, msg.payload.message};
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     received_echos[key].insert(msg.sender);
 
-    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_q_echo[msg.payload.sender]) {
-        sent_q_echo[msg.payload.sender] = true;
+    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_q_echo[msg.payload.broadcast_id]) {
+        sent_q_echo[msg.payload.broadcast_id] = true;
         MsgQEcho q_echo_message(id, msg.payload);
         if (recovery_mode) {
             for (auto const &peer_name : q_echo_peers_names_recovery) {
                 if (peer_name == this->id) {
-                    printf("[SEND] <Q-ECHO, \"%s\"> to %s\n", q_echo_message.payload.message.c_str(), this->id.c_str());
+                    printf("[SEND] <Q-ECHO, \"%s\", bid=%s> to %s\n", q_echo_message.payload.message.c_str(), q_echo_message.payload.broadcast_id.c_str(), this->id.c_str());
                     fflush(stdout);
                     handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
                     continue;
@@ -233,7 +234,7 @@ void OptimisticBRBHandlerNaive::handle_echo(MsgEcho &&msg, const PeerNet::conn_t
         } else {
             for (auto const &peer_name : q_echo_peers_names_optimistic) {
                 if (peer_name == this->id) {
-                    printf("[SEND] <Q-ECHO, \"%s\"> to %s\n", q_echo_message.payload.message.c_str(), this->id.c_str());
+                    printf("[SEND] <Q-ECHO, \"%s\", bid=%s> to %s\n", q_echo_message.payload.message.c_str(), q_echo_message.payload.broadcast_id.c_str(), this->id.c_str());
                     fflush(stdout);
                     handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
                     continue;
@@ -245,18 +246,18 @@ void OptimisticBRBHandlerNaive::handle_echo(MsgEcho &&msg, const PeerNet::conn_t
 }
 
 void OptimisticBRBHandlerNaive::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <Q-ECHO, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <Q-ECHO, \"%s\", bid=%s> from %s\n", msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
 
-    MsgKey key = {msg.payload.sender, msg.payload.message};
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     received_q_echos[key].insert(msg.sender);
 
-    if (received_q_echos[key].size() >= f + 1 && !sent_ready[msg.payload.sender]) {
-        sent_ready[msg.payload.sender] = true;
+    if (received_q_echos[key].size() >= f + 1 && !sent_ready[msg.payload.broadcast_id]) {
+        sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
         for (auto const &peer_name : nodes_names) {
             if (peer_name == this->id) {
-                printf("[SEND] <READY, \"%s\"> to %s\n", ready_message.payload.message.c_str(), this->id.c_str());
+                printf("[SEND] <READY, \"%s\", bid=%s> to %s\n", ready_message.payload.message.c_str(), ready_message.payload.broadcast_id.c_str(), this->id.c_str());
                 fflush(stdout);
                 handle_ready(std::move(ready_message), PeerNet::conn_t{});
                 continue;
@@ -267,18 +268,18 @@ void OptimisticBRBHandlerNaive::handle_q_echo(MsgQEcho &&msg, const PeerNet::con
 }
 
 void OptimisticBRBHandlerNaive::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <READY, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <READY, \"%s\", bid=%s> from %s\n", msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
 
-    MsgKey key = {msg.payload.sender, msg.payload.message};
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     received_readys[key].insert(msg.sender);
 
-    if (received_readys[key].size() >= f + 1 && !sent_ready[msg.payload.sender]) {
-        sent_ready[msg.payload.sender] = true;
+    if (received_readys[key].size() >= f + 1 && !sent_ready[msg.payload.broadcast_id]) {
+        sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
         for (auto const &peer_name : nodes_names) {
             if (peer_name == this->id) {
-                printf("[SEND] <READY, \"%s\"> to %s\n", ready_message.payload.message.c_str(), this->id.c_str());
+                printf("[SEND] <READY, \"%s\", bid=%s> to %s\n", ready_message.payload.message.c_str(), ready_message.payload.broadcast_id.c_str(), this->id.c_str());
                 fflush(stdout);
                 handle_ready(std::move(ready_message), PeerNet::conn_t{});
                 continue;
@@ -289,8 +290,8 @@ void OptimisticBRBHandlerNaive::handle_ready(MsgReady &&msg, const PeerNet::conn
 
     if (received_readys[key].size() >= 2 * f + 1 &&
         delivered_messages.find(key) == delivered_messages.end()) {
-        printf("%sMessage <%s, \"%s\"> was delivered.%s\n", KGREEN, msg.payload.sender.c_str(),
-               msg.payload.message.c_str(), KRESET);
+        printf("%sMessage <%s, \"%s\", bid=%s> was delivered.%s\n", KGREEN, msg.payload.sender.c_str(),
+               msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), KRESET);
         fflush(stdout);
         delivered_messages.insert(key);
     }

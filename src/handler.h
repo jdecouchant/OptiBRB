@@ -3,6 +3,7 @@
 
 #include <map>
 #include <random>
+#include <tuple>
 
 #include "message.h"
 #include "salticidae/network.h"
@@ -18,7 +19,7 @@ struct Peer {
 	int port;
 };
 
-using MsgKey = std::pair<std::string, std::string>;
+using MsgKey = std::tuple<std::string, std::string, std::string>;
 
 class Handler {
   private:
@@ -97,10 +98,11 @@ class Handler {
 	std::vector<std::string> nodes_names;
     
 	bool is_byzantine;
-    int f, n;
-    
+	int f, n;
+	uint64_t broadcast_counter = 0;
+
 	salticidae::EventContext pec;
-    PeerNet pnet;
+	PeerNet pnet;
 
 	std::mt19937 gen{std::random_device{}()};
     std::bernoulli_distribution dist{0.5};
@@ -122,17 +124,19 @@ class Handler {
 		if constexpr (std::is_same<T, MsgRecover>::value) {
 			success = this->pnet.send_msg(message, pid);
 			if (success) {
-				printf("[SEND] <%s, \"N/A\"> to %s\n", msg_type.c_str(), peer_name.c_str());
+				printf("[SEND] <%s, bid=%s> to %s\n", msg_type.c_str(), message.broadcast_id.c_str(), peer_name.c_str());
 			} else {
-				printf("[FAIL] <%s, \"N/A\"> to %s\n", msg_type.c_str(), peer_name.c_str());
+				printf("[FAIL] <%s, bid=%s> to %s\n", msg_type.c_str(), message.broadcast_id.c_str(), peer_name.c_str());
 			}
 			fflush(stdout);
 			return;
 		}
 
 		std::string payload_message;
+		std::string payload_broadcast_id;
 		if constexpr (!std::is_same<T, MsgRecover>::value) {
 			payload_message = message.payload.message;
+			payload_broadcast_id = message.payload.broadcast_id;
 		}
 
         if (!is_byzantine) {
@@ -143,36 +147,36 @@ class Handler {
             } else {
 				payload_message = malicious_message;
 				if constexpr (std::is_same<T, MsgSend>::value) {
-					Payload current_payload(message.payload.sender, malicious_message);
+					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
 					MsgSend send_message(this->id, current_payload);
 					success = this->pnet.send_msg(send_message, pid);
 				} else if constexpr (std::is_same<T, MsgSendWithTag>::value) {
-					Payload current_payload(message.payload.sender, malicious_message);
+					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
 					MsgSendWithTag send_message_with_tag(this->id, current_payload, message.tag);
 					success = this->pnet.send_msg(send_message_with_tag, pid);
 				} else if constexpr (std::is_same<T, MsgEcho>::value) {
-					Payload current_payload(message.payload.sender, malicious_message);
+					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
 					MsgEcho echo_message(this->id, current_payload);
 					success = this->pnet.send_msg(echo_message, pid);
 				} else if constexpr (std::is_same<T, MsgQEcho>::value) {
-					Payload current_payload(message.payload.sender, malicious_message);
+					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
 					MsgQEcho q_echo_message(this->id, current_payload);
 					success = this->pnet.send_msg(q_echo_message, pid);
 				} else if constexpr (std::is_same<T, MsgReady>::value) {
-					Payload current_payload(message.payload.sender, malicious_message);
+					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
 					MsgReady ready_message(this->id, current_payload);
 					success = this->pnet.send_msg(ready_message, pid);
 				} else if constexpr (std::is_same<T, MsgDelivered>::value) {
-					Payload current_payload(message.payload.sender, malicious_message);
+					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
 					MsgDelivered delivered_message(this->id, current_payload);
 					success = this->pnet.send_msg(delivered_message, pid);
 				}
 			}
         }
 		if (success) {
-            printf("[SEND] <%s, \"%s\"> to %s\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
+            printf("[SEND] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), payload_message.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());
         } else {
-            printf("[FAIL] <%s, \"%s\"> to %s\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
+            printf("[FAIL] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), payload_message.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());
         }
         fflush(stdout);
     }
