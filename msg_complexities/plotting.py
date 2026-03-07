@@ -9,7 +9,7 @@ from typing import Dict, List, Tuple, Literal, Any
 #   - linestyle: matplotlib linestyle
 #   - linewidth: line width for the plot
 PROTOCOL_CONFIG: Dict[str, Dict[str, Any]] = {
-    # Our work
+    # OptiBRB - Our work
     'streamlined_brb': {
         'index': 1,
         'label': 'Streamlined',
@@ -19,7 +19,13 @@ PROTOCOL_CONFIG: Dict[str, Dict[str, Any]] = {
     'optimistic_streamlined_brb': {
         'index': 2,
         'label': 'OptiBRB (Our Work)',
-        'linestyle': '-.',
+        'linestyle': '--',
+        'linewidth': 3.5
+    },
+    'optibrb_with_recovery': {
+        'index': 6,
+        'label': 'OptiBRB With Recovery (Our Work)',
+        'linestyle': 'dotted',
         'linewidth': 3.5
     },
 
@@ -54,9 +60,9 @@ PROTOCOL_CONFIG: Dict[str, Dict[str, Any]] = {
 
 PROTOCOLS_TO_PLOT = [
     'optimistic_streamlined_brb',
-    'optimistic_mbd_11',
-    'bracha',
-    'mbd_11'
+    'optibrb_with_recovery',
+    'mbd_11',
+    'bracha'
 ]
 
 def generate_plots(plot_type: Literal['varying_n', 'varying_f'], 
@@ -129,8 +135,9 @@ def _plot_varying_f(fixed_n: int, start_f: int, end_f: int):
     plt.title(f'Message Complexity vs Fault Tolerance f (N={fixed_n})', fontsize=18, fontweight='bold')
     plt.xlabel('Fault Tolerance (f)', fontsize=18, fontweight='bold')
     plt.ylabel('Message Complexity', fontsize=18, fontweight='bold')
-    plt.legend(fontsize=18, prop={'weight': 'bold'})
-    plt.tick_params(labelsize=18)
+    plt.ylim(top=12000)
+    plt.legend(fontsize=50, prop={'weight': 'bold'})
+    plt.tick_params(labelsize=22)
     plt.grid(True, alpha=0.3)
     plt.tight_layout()
     plt.show()
@@ -138,7 +145,8 @@ def _plot_varying_f(fixed_n: int, start_f: int, end_f: int):
 
 def _plot_varying_n(fixed_f: int, start_n: int, end_n: int, show_crossover: bool):
     """Internal function to plot when varying n."""
-    n_values = []
+    target_n_values = [31, 60, 90, 120, 150]
+    n_values = [n for n in target_n_values if start_n <= n <= end_n]
     protocol_values = {key: [] for key in PROTOCOLS_TO_PLOT}
     crossover_n = None
     
@@ -149,9 +157,8 @@ def _plot_varying_n(fixed_f: int, start_n: int, end_n: int, show_crossover: bool
     print(header)
     print("-" * len(header))
     
-    for n in range(start_n, end_n + 1):
+    for n in n_values:
         complexity_results = compute_complexity(n, fixed_f)
-        n_values.append(n)
         
         for key in PROTOCOLS_TO_PLOT:
             idx = PROTOCOL_CONFIG[key]['index']
@@ -172,7 +179,7 @@ def _plot_varying_n(fixed_f: int, start_n: int, end_n: int, show_crossover: bool
         row = ' | '.join(f"{part:<15}" for part in row_parts)
         print(row)
     
-    plt.figure(figsize=(10, 6))
+    plt.figure(figsize=(12, 8))
     for key in PROTOCOLS_TO_PLOT:
         config = PROTOCOL_CONFIG[key]
         plt.plot(n_values, protocol_values[key],
@@ -185,11 +192,15 @@ def _plot_varying_n(fixed_f: int, start_n: int, end_n: int, show_crossover: bool
                    linewidth=3.5,
                    label=f'Streamlined < Bonomi et al. MBD.11 (N={crossover_n})')
     
-    plt.title(f'Message Complexity vs N (f={fixed_f})', fontsize=18, fontweight='bold')
-    plt.xlabel('Number of Nodes (N)', fontsize=18, fontweight='bold')
-    plt.ylabel('Message Complexity', fontsize=18, fontweight='bold')
-    plt.legend(fontsize=18, prop={'weight': 'bold'})
-    plt.tick_params(labelsize=18)
+    plt.xlabel('Number of Nodes (N)', fontsize=22, fontweight='bold')
+    plt.ylabel('Message Complexity', fontsize=22, fontweight='bold')
+    plt.ylim(top=32000)
+    legend = plt.legend(prop={'weight': 'bold'})
+    for text in legend.get_texts():
+        text.set_fontsize(18)
+    plt.xticks(n_values)
+    plt.tick_params(labelsize=22)
     plt.grid(True)
     plt.tight_layout()
-    plt.show()
+    plt.savefig('message_complexity_vs_n.svg', format='svg')
+    plt.close()

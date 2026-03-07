@@ -5,3 +5,4 @@ main
 test/docker-compose.generated.yml
 test/runs
 msg_complexities/__pycache__/
+.DS_Store
