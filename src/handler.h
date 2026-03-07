@@ -182,6 +182,14 @@ class Handler {
         fflush(stdout);
     }
 
+	void log_recv(const char* type, const Payload& p, const std::string& from);
+	void log_recv(const char* type, const std::string& tag, const Payload& p, const std::string& from);
+	void log_recv_recover(const std::string& tag, const std::string& bid, const std::string& from);
+	void log_send_self(const char* type, const Payload& p, const std::string& to);
+	void log_send_self(const char* type, const std::string& tag, const Payload& p, const std::string& to);
+	void log_send_self_recover(const std::string& tag, const std::string& bid, const std::string& to);
+	void log_deliver(const Payload& p);
+
 	std::string SendTagToString(SendTag st);
 	std::string RecoverTagToString(RecoverTag st);
 };

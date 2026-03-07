@@ -55,8 +55,7 @@ void StreamlinedBrachaHandler::init_broadcast() {
     // Send SEND message to the subset of nodes.
     for (auto const &peer_name : send_peers) {
         if (peer_name.compare(this->id) == 0) {
-            printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::SEND_TYPE, message.c_str(), broadcast_id.c_str(), peer_name.c_str());
-            fflush(stdout);
+            log_send_self(constants::msg_type::SEND_TYPE, payload, peer_name);
             handle_send(std::move(msg), PeerNet::conn_t{});
             continue;
         }
@@ -66,8 +65,7 @@ void StreamlinedBrachaHandler::init_broadcast() {
 
 void StreamlinedBrachaHandler::handle_send(MsgSend &&msg,
                                            const PeerNet::conn_t &conn) {
-    printf("%s <%s, \"%s\", bid=%s> from %s\n", constants::log::RECV_LOG, constants::msg_type::SEND_TYPE, msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
-    fflush(stdout);
+    log_recv(constants::msg_type::SEND_TYPE, msg.payload, msg.sender);
     MsgEcho echo_message(id, msg.payload);
 
     std::string bid = msg.payload.broadcast_id;
@@ -75,8 +73,7 @@ void StreamlinedBrachaHandler::handle_send(MsgSend &&msg,
         sent_echo[bid] = true;
         for (auto const &peer_name : streamlined_echo_peers_names) {
             if (peer_name == this->id) {
-                printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::ECHO_TYPE, echo_message.payload.message.c_str(), bid.c_str(), this->id.c_str());
-                fflush(stdout);
+                log_send_self(constants::msg_type::ECHO_TYPE, echo_message.payload, this->id);
                 handle_echo(std::move(echo_message), PeerNet::conn_t{});
                 continue;
             }
@@ -87,8 +84,7 @@ void StreamlinedBrachaHandler::handle_send(MsgSend &&msg,
 
 void StreamlinedBrachaHandler::handle_echo(MsgEcho &&msg,
                                            const PeerNet::conn_t &conn) {
-    printf("%s <%s, \"%s\", bid=%s> from %s\n", constants::log::RECV_LOG, constants::msg_type::ECHO_TYPE, msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
-    fflush(stdout);
+    log_recv(constants::msg_type::ECHO_TYPE, msg.payload, msg.sender);
 
     std::string bid = msg.payload.broadcast_id;
     MsgKey key = std::make_tuple(bid, msg.payload.sender, msg.payload.message);
@@ -99,8 +95,7 @@ void StreamlinedBrachaHandler::handle_echo(MsgEcho &&msg,
         MsgQEcho q_echo_message(id, msg.payload);
         for (auto const &peer_name : streamlined_q_echo_peers_names) {
             if (peer_name == this->id) {
-                printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::Q_ECHO_TYPE, q_echo_message.payload.message.c_str(), bid.c_str(), this->id.c_str());
-                fflush(stdout);
+                log_send_self(constants::msg_type::Q_ECHO_TYPE, q_echo_message.payload, this->id);
                 handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
                 continue;
             }
@@ -111,8 +106,7 @@ void StreamlinedBrachaHandler::handle_echo(MsgEcho &&msg,
 
 void StreamlinedBrachaHandler::handle_q_echo(MsgQEcho &&msg,
                                              const PeerNet::conn_t &conn) {
-    printf("%s <%s, \"%s\", bid=%s> from %s\n", constants::log::RECV_LOG, constants::msg_type::Q_ECHO_TYPE, msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
-    fflush(stdout);
+    log_recv(constants::msg_type::Q_ECHO_TYPE, msg.payload, msg.sender);
 
     std::string bid = msg.payload.broadcast_id;
     MsgKey key = std::make_tuple(bid, msg.payload.sender, msg.payload.message);
@@ -123,8 +117,7 @@ void StreamlinedBrachaHandler::handle_q_echo(MsgQEcho &&msg,
         MsgReady ready_message(id, msg.payload);
         for (auto const &peer_name : nodes_names) {
             if (peer_name == this->id) {
-                printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::READY_TYPE, ready_message.payload.message.c_str(), bid.c_str(), this->id.c_str());
-                fflush(stdout);
+                log_send_self(constants::msg_type::READY_TYPE, ready_message.payload, this->id);
                 handle_ready(std::move(ready_message), PeerNet::conn_t{});
                 continue;
             }
@@ -135,8 +128,7 @@ void StreamlinedBrachaHandler::handle_q_echo(MsgQEcho &&msg,
 
 void StreamlinedBrachaHandler::handle_ready(MsgReady &&msg,
                                             const PeerNet::conn_t &conn) {
-    printf("%s <%s, \"%s\", bid=%s> from %s\n", constants::log::RECV_LOG, constants::msg_type::READY_TYPE, msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
-    fflush(stdout);
+    log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
 
     std::string bid = msg.payload.broadcast_id;
     MsgKey key = std::make_tuple(bid, msg.payload.sender, msg.payload.message);
@@ -147,8 +139,7 @@ void StreamlinedBrachaHandler::handle_ready(MsgReady &&msg,
         MsgReady ready_message(id, msg.payload);
         for (auto const &peer_name : nodes_names) {
             if (peer_name == this->id) {
-                printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::READY_TYPE, ready_message.payload.message.c_str(), bid.c_str(), this->id.c_str());
-                fflush(stdout);
+                log_send_self(constants::msg_type::READY_TYPE, ready_message.payload, this->id);
                 handle_ready(std::move(ready_message), PeerNet::conn_t{});
                 continue;
             }
@@ -158,9 +149,7 @@ void StreamlinedBrachaHandler::handle_ready(MsgReady &&msg,
 
     if (received_readys[key].size() >= 2 * f + 1 &&
         delivered_messages.find(key) == delivered_messages.end()) {
-        printf("%sMessage <%s, \"%s\", bid=%s> was delivered.%s\n", constants::K_GREEN, msg.payload.sender.c_str(),
-               msg.payload.message.c_str(), bid.c_str(), constants::K_RESET);
-        fflush(stdout);
+        log_deliver(msg.payload);
         delivered_messages.insert(key);
     }
 }
