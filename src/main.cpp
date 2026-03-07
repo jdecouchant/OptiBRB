@@ -1,10 +1,10 @@
 #include <cstdio>
 #include <string>
 
-#include "BrachaHandler.h"
-#include "StreamlinedBrachaHandler.h"
-#include "OptimisticBRBNaive.h"
-#include "OptimisticBRB.h"
+#include "protocols/BrachaHandler.h"
+#include "protocols/StreamlinedBrachaHandler.h"
+#include "protocols/OptimisticBRBNaive.h"
+#include "protocols/OptimisticBRB.h"
 
 #include "salticidae/network.h"
 

@@ -110,12 +110,6 @@ class Handler {
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
             std::vector<Peer> peers, bool is_byzantine, int f);
 
-	template <typename T>
-	void LogSend(const T &&msg) {
-		printf("Sent <%s, %s> to %s.\n", get_message_type_name<T>(), msg.payload.message.c_str(), this->id.c_str());
-		fflush(stdout);
-	}
-
     template <typename T>
     void SendMessage(const T &message, const salticidae::PeerId &pid, const std::string &peer_name, bool is_recovery = false) {
         // TODO: Improve byzantine behavior, which should contain the following:
@@ -128,9 +122,9 @@ class Handler {
 		if constexpr (std::is_same<T, MsgRecover>::value) {
 			success = this->pnet.send_msg(message, pid);
 			if (success) {
-				printf("Sent <%s, %s> to %s.\n", msg_type.c_str(), "N/A", peer_name.c_str());
+				printf("[SEND] <%s, \"N/A\"> to %s\n", msg_type.c_str(), peer_name.c_str());
 			} else {
-				printf("Failed to send <%s, %s> to %s.\n", msg_type.c_str(), "N/A", peer_name.c_str());
+				printf("[FAIL] <%s, \"N/A\"> to %s\n", msg_type.c_str(), peer_name.c_str());
 			}
 			fflush(stdout);
 			return;
@@ -176,9 +170,9 @@ class Handler {
 			}
         }
 		if (success) {
-            printf("Sent <%s, %s> to %s.\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
+            printf("[SEND] <%s, \"%s\"> to %s\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
         } else {
-            printf("Failed to send <%s, %s> to %s.\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
+            printf("[FAIL] <%s, \"%s\"> to %s\n", msg_type.c_str(), payload_message.c_str(), peer_name.c_str());
         }
         fflush(stdout);
     }

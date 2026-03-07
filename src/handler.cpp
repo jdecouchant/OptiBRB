@@ -1,6 +1,6 @@
 #include "handler.h"
 #include "message.h"
-#include "salticidae/include/salticidae/netaddr.h"
+#include "salticidae/netaddr.h"
 #include "salticidae/network.h"
 #include <cstdio>
 #include <string>

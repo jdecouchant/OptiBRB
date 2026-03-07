@@ -1,8 +1,8 @@
 #include <map>
 #include <set>
 
-#include "handler.h"
-#include "message.h"
+#include "../handler.h"
+#include "../message.h"
 
 class BrachaHandler: public Handler {
 private:

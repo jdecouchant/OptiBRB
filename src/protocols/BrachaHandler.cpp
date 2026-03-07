@@ -1,5 +1,5 @@
 #include "BrachaHandler.h"
-#include "salticidae/include/salticidae/network.h"
+#include "salticidae/network.h"
 
 #include <cstdio>
 #include <cmath>
@@ -38,7 +38,7 @@ void BrachaHandler::init_broadcast() {
 }
 
 void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
-    printf("Received <SEND, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <SEND, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
     MsgEcho echo_message(id, msg.payload);
 
@@ -54,7 +54,7 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
 }
 
 void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
-    printf("Received <ECHO, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <ECHO, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     MsgKey key = {msg.payload.sender, msg.payload.message};
@@ -77,7 +77,7 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 }
 
 void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
-    printf("Received <READY, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <READY, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     MsgKey key = {msg.payload.sender, msg.payload.message};
@@ -99,7 +99,7 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     }
 
     if (received_readys[key].size() >= 2 * f + 1 && delivered_messages.find(key) == delivered_messages.end()) {
-        printf("Message <%s, %s> was delivered.\n", msg.payload.sender.c_str(), msg.payload.message.c_str());
+        printf("%sMessage <%s, \"%s\"> was delivered.%s\n", KGREEN, msg.payload.sender.c_str(), msg.payload.message.c_str(), KRESET);
         fflush(stdout);
         {
             std::lock_guard<std::mutex> lock(state_mtx);

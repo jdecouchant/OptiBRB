@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +17,7 @@ import (
 )
 
 const (
-	messageWaitTimeout = 50 * time.Second
+	messageWaitTimeout = 30 * time.Second
 	pollInterval       = 2 * time.Second
 )
 
@@ -33,6 +34,19 @@ type Node struct {
 	Port        int
 	FullAddr    string
 	IsByzantine int
+}
+
+// testInstance holds the state for a single test run across phases.
+type testInstance struct {
+	testID      int
+	nodes       []Node
+	composeFile string
+	projectName string
+	config      *Config
+	ctx         context.Context
+	cancel      context.CancelFunc
+	initErr     error // set if initialization (docker-compose up) failed
+	result      string
 }
 
 func main() {
@@ -53,55 +67,142 @@ func main() {
 	}
 
 	timestamp := time.Now().Format("2006-01-02_15-04-05")
-	var wg sync.WaitGroup
 
-	fmt.Printf("🚀 Starting %d test runs\n", *numRuns)
+	fmt.Printf("🚀 Starting %d test(s)\n", *numRuns)
+
+	// --- Phase 1: Initialize all tests (docker-compose up) in parallel ---
+	fmt.Println("⏳ Initializing...")
+
+	tests := make([]*testInstance, *numRuns)
+	var initWg sync.WaitGroup
 
 	for i := 0; i < *numRuns; i++ {
-		wg.Add(1)
-		go func(testID int) {
-			defer wg.Done()
-			runTest(testID, config, *outputDir, timestamp)
-		}(i)
+		initWg.Add(1)
+		tests[i] = &testInstance{
+			testID: i,
+			config: config,
+		}
+		go func(t *testInstance) {
+			defer initWg.Done()
+			initTest(t)
+		}(tests[i])
 	}
 
-	wg.Wait()
-	fmt.Println("🏁 All tests completed")
+	initWg.Wait()
+
+	// Check how many initialized successfully.
+	initOK := 0
+	for _, t := range tests {
+		if t.initErr == nil {
+			initOK++
+		}
+	}
+	if initOK == *numRuns {
+		fmt.Printf("✅ All %d test(s) initialized.\n", *numRuns)
+	} else {
+		fmt.Printf("⚠️  %d/%d test(s) initialized successfully.\n", initOK, *numRuns)
+	}
+
+	// --- Phase 2: Countdown + wait for messages in parallel ---
+	var resultsWg sync.WaitGroup
+	done := make(chan struct{})
+
+	for _, t := range tests {
+		resultsWg.Add(1)
+		go func(t *testInstance) {
+			defer resultsWg.Done()
+			if t.initErr != nil {
+				return
+			}
+			runTestPhase(t)
+		}(t)
+	}
+
+	// Signal when all test goroutines are done.
+	go func() {
+		resultsWg.Wait()
+		close(done)
+	}()
+
+	// Countdown timer (ticks every second until all tests finish or timeout).
+	remaining := int(messageWaitTimeout.Seconds())
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	fmt.Printf("⏳ Waiting for results... %ds remaining\r", remaining)
+countdown:
+	for {
+		select {
+		case <-done:
+			break countdown
+		case <-ticker.C:
+			remaining--
+			if remaining < 0 {
+				remaining = 0
+			}
+			fmt.Printf("⏳ Waiting for results... %ds remaining   \r", remaining)
+		}
+	}
+	// Clear the countdown line.
+	fmt.Print("                                            \r")
+
+	// --- Phase 3: Print results and save logs ---
+	fmt.Println("📊 Results:")
+	for _, t := range tests {
+		fmt.Printf("  %s\n", t.result)
+	}
+
+	for _, t := range tests {
+		if t.initErr != nil {
+			continue
+		}
+		if err := saveLogs(t.nodes, *outputDir, timestamp, t.testID); err != nil {
+			fmt.Printf("  [Test %d] ⚠️ Failed to save logs: %v\n", t.testID, err)
+		}
+	}
+
+	// Cleanup: docker-compose down + remove compose files.
+	for _, t := range tests {
+		if t.cancel != nil {
+			t.cancel()
+		}
+		if t.initErr == nil {
+			dockerComposeDown(t.projectName, t.composeFile)
+		}
+		os.Remove(t.composeFile)
+	}
+
+	fmt.Println("🏁 All tests completed.")
 }
 
-func runTest(testID int, config *Config, outputDir, timestamp string) {
-	prefix := fmt.Sprintf("[Test %d]", testID)
-	fmt.Printf("%s Initializing\n", prefix)
+// initTest generates the compose file and runs docker-compose up.
+func initTest(t *testInstance) {
+	t.nodes = createNodes(*t.config, t.testID)
+	t.composeFile = fmt.Sprintf("docker-compose.t%d.yml", t.testID)
+	t.projectName = fmt.Sprintf("test-run-%d", t.testID)
+	subnet := fmt.Sprintf("172.%d.0.0/16", 20+t.testID)
 
-	nodes := createNodes(*config, testID)
-
-	composeFile := fmt.Sprintf("docker-compose.t%d.yml", testID)
-	projectName := fmt.Sprintf("test-run-%d", testID)
-	subnet := fmt.Sprintf("172.%d.0.0/16", 20+testID)
-
-	if err := generateDockerCompose(nodes, config.Mode, composeFile, subnet, testID, config); err != nil {
-		fmt.Printf("%s ❌ %v\n", prefix, err)
+	if err := generateDockerCompose(t.nodes, t.config.Mode, t.composeFile, subnet, t.testID, t.config); err != nil {
+		t.initErr = err
+		t.result = fmt.Sprintf("[Test %d] ❌ Init failed: %v", t.testID, err)
 		return
 	}
-	defer os.Remove(composeFile)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	t.ctx, t.cancel = context.WithTimeout(context.Background(), 2*time.Minute)
 
-	if err := dockerComposeUp(ctx, projectName, composeFile); err != nil {
-		fmt.Printf("%s ❌ %v\n", prefix, err)
+	if err := dockerComposeUp(t.ctx, t.projectName, t.composeFile); err != nil {
+		t.initErr = err
+		t.result = fmt.Sprintf("[Test %d] ❌ Init failed: %v", t.testID, err)
 		return
 	}
-	defer dockerComposeDown(projectName, composeFile)
+}
 
-	if reason, err := waitForMessages(ctx, nodes, config); err != nil {
-		fmt.Printf("%s ❌ FAILED: %v\n", prefix, err)
+// runTestPhase waits for messages and records the result.
+func runTestPhase(t *testInstance) {
+	if reason, err := waitForMessages(t.ctx, t.nodes, t.config); err != nil {
+		t.result = fmt.Sprintf("[Test %d] ❌ FAILED: %v", t.testID, err)
 	} else {
-		fmt.Printf("%s ✅ PASSED: %s\n", prefix, reason)
-	}
-
-	if err := saveLogs(nodes, outputDir, timestamp, testID); err != nil {
-		fmt.Printf("%s ⚠️ Failed to save logs: %v\n", prefix, err)
+		t.result = fmt.Sprintf("[Test %d] ✅ PASSED: %s", t.testID, reason)
 	}
 }
 
@@ -281,6 +382,162 @@ func verifyLogs(nodes []Node, config *Config) (bool, string) {
 	return true, fmt.Sprintf("All nodes delivered the same message ('%s').", deliveredMessage)
 }
 
+type logEntry struct {
+	timestamp string // "HH:MM:SS.mmm"
+	direction string // "RECV" or "SENT"
+	phase     string // "SEND", "ECHO", "READY"
+	peer      string
+	message   string
+}
+
+var (
+	// Matches lines like: [SEND] <ECHO, "My message."> to t0-node-1
+	//                  or: [RECV] <SEND, "My message."> from t0-node-0
+	msgRegex = regexp.MustCompile(`\[(SEND|RECV)\] <(SEND|ECHO|READY), "(.*?)"> (to|from) (\S+)`)
+
+	// Matches delivery lines (with optional ANSI codes):
+	// Message <t0-node-0, "My message."> was delivered.
+	deliveryRegex = regexp.MustCompile(`Message <(.+?), "(.*?)"> was delivered`)
+
+	// Strip ANSI escape codes
+	ansiRegex = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+	// Extracts the timestamp prefix from docker log lines.
+	// e.g. "2026-03-07T12:34:13.258881844Z"
+	timestampRegex = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z)\s`)
+)
+
+// formatTimestamp converts "2026-03-07T12:34:13.258881844Z" to "12:34:13.258".
+func formatTimestamp(raw string) string {
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return raw
+	}
+	return t.Format("15:04:05.000")
+}
+
+// extractTimestamp returns a formatted timestamp from a docker log line, or "" if not found.
+func extractTimestamp(line string) string {
+	if m := timestampRegex.FindStringSubmatch(line); m != nil {
+		return formatTimestamp(m[1])
+	}
+	return ""
+}
+
+func formatLogs(rawLogs string, testID int) string {
+	// Strip the test-specific "tX-" prefix from node names so logs are uniform across runs.
+	testPrefix := fmt.Sprintf("t%d-", testID)
+	rawLogs = strings.ReplaceAll(rawLogs, testPrefix, "")
+
+	lines := strings.Split(rawLogs, "\n")
+
+	// Collect entries grouped by phase, and delivery lines separately.
+	phaseEntries := make(map[string][]logEntry)
+	var deliveries []string
+
+	for _, line := range lines {
+		ts := extractTimestamp(line)
+
+		// Strip ANSI codes for matching.
+		clean := ansiRegex.ReplaceAllString(line, "")
+
+		if m := msgRegex.FindStringSubmatch(clean); m != nil {
+			dir := m[1]   // SEND or RECV (from the [SEND]/[RECV] prefix)
+			phase := m[2] // SEND, ECHO, or READY (from <PHASE, ...>)
+			msg := m[3]   // message content
+			_ = m[4]      // "to" or "from"
+			peer := m[5]  // peer node name
+
+			// Normalize direction: [SEND] in logs means the node sent it.
+			displayDir := "SENT"
+			if dir == "RECV" {
+				displayDir = "RECV"
+			}
+
+			phaseEntries[phase] = append(phaseEntries[phase], logEntry{
+				timestamp: ts,
+				direction: displayDir,
+				phase:     phase,
+				peer:      peer,
+				message:   msg,
+			})
+		} else if m := deliveryRegex.FindStringSubmatch(clean); m != nil {
+			sender := m[1]
+			msg := m[2]
+			deliveries = append(deliveries, fmt.Sprintf("  [%s] Delivered <%s, \"%s\">", ts, sender, msg))
+		}
+	}
+
+	// Helper to filter entries by phase and direction.
+	filter := func(phase, dir string) []logEntry {
+		var result []logEntry
+		for _, e := range phaseEntries[phase] {
+			if e.direction == dir {
+				result = append(result, e)
+			}
+		}
+		return result
+	}
+
+	// Helper to write a subheader and its entries.
+	writeSection := func(sb *strings.Builder, header string, entries []logEntry) {
+		if len(entries) == 0 {
+			return
+		}
+		sb.WriteString(fmt.Sprintf("  [%s]\n", header))
+		for _, e := range entries {
+			preposition := "from"
+			if e.direction == "SENT" {
+				preposition = "to"
+			}
+			sb.WriteString(fmt.Sprintf("    [%s] <%s, \"%s\"> %s %s\n", e.timestamp, e.phase, e.message, preposition, e.peer))
+		}
+	}
+
+	var sb strings.Builder
+
+	// SEND phase: only sent SEND messages (no prior phase).
+	sentSend := filter("SEND", "SENT")
+	if len(sentSend) > 0 {
+		sb.WriteString("-- SEND phase --\n")
+		writeSection(&sb, "SENT", sentSend)
+		sb.WriteString("\n")
+	}
+
+	// ECHO phase: received SEND messages (trigger) + sent ECHO messages (reaction).
+	recvSend := filter("SEND", "RECV")
+	sentEcho := filter("ECHO", "SENT")
+	if len(recvSend) > 0 || len(sentEcho) > 0 {
+		sb.WriteString("-- ECHO phase --\n")
+		writeSection(&sb, "RECV", recvSend)
+		writeSection(&sb, "SENT", sentEcho)
+		sb.WriteString("\n")
+	}
+
+	// READY phase: received ECHO messages (trigger) + sent READY messages (reaction).
+	recvEcho := filter("ECHO", "RECV")
+	sentReady := filter("READY", "SENT")
+	if len(recvEcho) > 0 || len(sentReady) > 0 {
+		sb.WriteString("-- READY phase --\n")
+		writeSection(&sb, "RECV", recvEcho)
+		writeSection(&sb, "SENT", sentReady)
+		sb.WriteString("\n")
+	}
+
+	// DELIVERY: received READY messages (trigger) + delivery line.
+	recvReady := filter("READY", "RECV")
+	if len(recvReady) > 0 || len(deliveries) > 0 {
+		sb.WriteString("-- DELIVERY --\n")
+		writeSection(&sb, "RECV", recvReady)
+		for _, d := range deliveries {
+			sb.WriteString(d + "\n")
+		}
+		sb.WriteString("\n")
+	}
+
+	return sb.String()
+}
+
 func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 	dir := filepath.Join(outputDir, timestamp)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -298,12 +555,14 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 		container := fmt.Sprintf("%s-1", node.Name)
 		out, err := exec.Command("docker", "logs", "--timestamps", container).CombinedOutput()
 
-		fmt.Fprintf(f, "--- %s ---\n", node.Name)
+		// Strip the "tX-" prefix from the node header as well.
+		displayName := strings.TrimPrefix(node.Name, fmt.Sprintf("t%d-", testID))
+		fmt.Fprintf(f, "=== %s ===\n\n", displayName)
 		if err != nil {
 			fmt.Fprintf(f, "ERROR: %v\n%s\n\n", err, out)
 		} else {
-			f.Write(out)
-			f.WriteString("\n\n")
+			f.WriteString(formatLogs(string(out), testID))
+			f.WriteString("\n")
 		}
 	}
 	return nil
@@ -315,7 +574,7 @@ func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, test
 
 	for i, node := range nodes {
 		sb.WriteString(fmt.Sprintf("  %s:\n", node.Name))
-		sb.WriteString("    build: ..\n")
+		sb.WriteString("    build:\n      context: ..\n      dockerfile: docker/Dockerfile\n")
 		sb.WriteString(fmt.Sprintf("    container_name: %s-1\n", node.Name))
 
 		cmd := fmt.Sprintf("    command: ./main %s %d %d %s %d %d",

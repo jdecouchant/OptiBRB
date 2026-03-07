@@ -1,5 +1,5 @@
 #include "StreamlinedBrachaHandler.h"
-#include "message.h"
+#include "../message.h"
 
 StreamlinedBrachaHandler::StreamlinedBrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
     this->pnet.reg_handler(salticidae::generic_bind(
@@ -53,7 +53,7 @@ void StreamlinedBrachaHandler::init_broadcast() {
     // Send SEND message to the subset of nodes.
     for (auto const &peer_name : send_peers) {
         if (peer_name.compare(this->id) == 0) {
-            printf("Sent SEND to %s.\n", peer_name.c_str());
+            printf("[SEND] <SEND, \"%s\"> to %s\n", message.c_str(), peer_name.c_str());
             fflush(stdout);
             handle_send(std::move(msg), PeerNet::conn_t{});
             continue;
@@ -64,7 +64,7 @@ void StreamlinedBrachaHandler::init_broadcast() {
 
 void StreamlinedBrachaHandler::handle_send(MsgSend &&msg,
                                            const PeerNet::conn_t &conn) {
-    printf("Received <SEND, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <SEND, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
     MsgEcho echo_message(id, msg.payload);
 
@@ -75,7 +75,7 @@ void StreamlinedBrachaHandler::handle_send(MsgSend &&msg,
         sent_echo[msg.payload.sender] = true;
         for (auto const &peer_name : streamlined_echo_peers_names) {
             if (peer_name == this->id) {
-                printf("Sent ECHO to %s.\n", this->id.c_str());
+                printf("[SEND] <ECHO, \"%s\"> to %s\n", echo_message.payload.message.c_str(), this->id.c_str());
                 fflush(stdout);
                 handle_echo(std::move(echo_message), PeerNet::conn_t{});
                 continue;
@@ -87,7 +87,7 @@ void StreamlinedBrachaHandler::handle_send(MsgSend &&msg,
 
 void StreamlinedBrachaHandler::handle_echo(MsgEcho &&msg,
                                            const PeerNet::conn_t &conn) {
-    printf("Received <ECHO, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <ECHO, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     MsgKey key = {msg.payload.sender, msg.payload.message};
@@ -98,7 +98,7 @@ void StreamlinedBrachaHandler::handle_echo(MsgEcho &&msg,
         MsgQEcho q_echo_message(id, msg.payload);
         for (auto const &peer_name : streamlined_q_echo_peers_names) {
             if (peer_name == this->id) {
-                printf("Sent Q-ECHO to %s.\n", this->id.c_str());
+                printf("[SEND] <Q-ECHO, \"%s\"> to %s\n", q_echo_message.payload.message.c_str(), this->id.c_str());
                 fflush(stdout);
                 handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
                 continue;
@@ -110,7 +110,7 @@ void StreamlinedBrachaHandler::handle_echo(MsgEcho &&msg,
 
 void StreamlinedBrachaHandler::handle_q_echo(MsgQEcho &&msg,
                                              const PeerNet::conn_t &conn) {
-    printf("Received <Q-ECHO, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <Q-ECHO, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     MsgKey key = {msg.payload.sender, msg.payload.message};
@@ -121,7 +121,7 @@ void StreamlinedBrachaHandler::handle_q_echo(MsgQEcho &&msg,
         MsgReady ready_message(id, msg.payload);
         for (auto const &peer_name : nodes_names) {
             if (peer_name == this->id) {
-                printf("Sent READY to %s.\n", this->id.c_str());
+                printf("[SEND] <READY, \"%s\"> to %s\n", ready_message.payload.message.c_str(), this->id.c_str());
                 fflush(stdout);
                 handle_ready(std::move(ready_message), PeerNet::conn_t{});
                 continue;
@@ -133,7 +133,7 @@ void StreamlinedBrachaHandler::handle_q_echo(MsgQEcho &&msg,
 
 void StreamlinedBrachaHandler::handle_ready(MsgReady &&msg,
                                             const PeerNet::conn_t &conn) {
-    printf("Received <READY, %s> from %s.\n", msg.payload.message.c_str(), msg.sender.c_str());
+    printf("[RECV] <READY, \"%s\"> from %s\n", msg.payload.message.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     MsgKey key = {msg.payload.sender, msg.payload.message};
@@ -144,7 +144,7 @@ void StreamlinedBrachaHandler::handle_ready(MsgReady &&msg,
         MsgReady ready_message(id, msg.payload);
         for (auto const &peer_name : nodes_names) {
             if (peer_name == this->id) {
-                printf("Sent READY to %s.\n", this->id.c_str());
+                printf("[SEND] <READY, \"%s\"> to %s\n", ready_message.payload.message.c_str(), this->id.c_str());
                 fflush(stdout);
                 handle_ready(std::move(ready_message), PeerNet::conn_t{});
                 continue;
@@ -155,8 +155,8 @@ void StreamlinedBrachaHandler::handle_ready(MsgReady &&msg,
 
     if (received_readys[key].size() >= 2 * f + 1 &&
         delivered_messages.find(key) == delivered_messages.end()) {
-        printf("Message <%s, %s> was delivered.\n", msg.payload.sender.c_str(),
-               msg.payload.message.c_str());
+        printf("%sMessage <%s, \"%s\"> was delivered.%s\n", KGREEN, msg.payload.sender.c_str(),
+               msg.payload.message.c_str(), KRESET);
         fflush(stdout);
         delivered_messages.insert(key);
     }
