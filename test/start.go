@@ -383,11 +383,12 @@ func verifyLogs(nodes []Node, config *Config) (bool, string) {
 }
 
 type logEntry struct {
-	timestamp string // "HH:MM:SS.mmm"
-	direction string // "RECV" or "SENT"
-	phase     string // "SEND", "ECHO", "READY"
-	peer      string
-	message   string
+	timestamp   string // "HH:MM:SS.mmm"
+	direction   string // "RECV" or "SENT"
+	phase       string // "SEND", "ECHO", "READY"
+	peer        string
+	message     string
+	broadcastID string
 }
 
 var (
@@ -424,6 +425,13 @@ func extractTimestamp(line string) string {
 	return ""
 }
 
+type deliveryEntry struct {
+	timestamp   string
+	sender      string
+	message     string
+	broadcastID string
+}
+
 func formatLogs(rawLogs string, testID int) string {
 	// Strip the test-specific "tX-" prefix from node names so logs are uniform across runs.
 	testPrefix := fmt.Sprintf("t%d-", testID)
@@ -431,9 +439,11 @@ func formatLogs(rawLogs string, testID int) string {
 
 	lines := strings.Split(rawLogs, "\n")
 
-	// Collect entries grouped by phase, and delivery lines separately.
-	phaseEntries := make(map[string][]logEntry)
-	var deliveries []string
+	// Collect entries grouped by broadcast ID.
+	bidEntries := make(map[string][]logEntry)
+	bidDeliveries := make(map[string][]deliveryEntry)
+	var bidOrder []string
+	seenBID := make(map[string]bool)
 
 	for _, line := range lines {
 		ts := extractTimestamp(line)
@@ -445,7 +455,7 @@ func formatLogs(rawLogs string, testID int) string {
 			dir := m[1]   // SEND or RECV (from the [SEND]/[RECV] prefix)
 			phase := m[2] // SEND, ECHO, or READY (from <PHASE, ...>)
 			msg := m[3]   // message content
-			_ = m[4]      // broadcast id
+			bid := m[4]   // broadcast id
 			_ = m[5]      // "to" or "from"
 			peer := m[6]  // peer node name
 
@@ -455,25 +465,43 @@ func formatLogs(rawLogs string, testID int) string {
 				displayDir = "RECV"
 			}
 
-			phaseEntries[phase] = append(phaseEntries[phase], logEntry{
-				timestamp: ts,
-				direction: displayDir,
-				phase:     phase,
-				peer:      peer,
-				message:   msg,
+			if !seenBID[bid] {
+				seenBID[bid] = true
+				bidOrder = append(bidOrder, bid)
+			}
+
+			bidEntries[bid] = append(bidEntries[bid], logEntry{
+				timestamp:   ts,
+				direction:   displayDir,
+				phase:       phase,
+				peer:        peer,
+				message:     msg,
+				broadcastID: bid,
 			})
 		} else if m := deliveryRegex.FindStringSubmatch(clean); m != nil {
 			sender := m[1]
 			msg := m[2]
-			deliveries = append(deliveries, fmt.Sprintf("  [%s] Delivered <%s, \"%s\">", ts, sender, msg))
+			bid := m[3]
+
+			if !seenBID[bid] {
+				seenBID[bid] = true
+				bidOrder = append(bidOrder, bid)
+			}
+
+			bidDeliveries[bid] = append(bidDeliveries[bid], deliveryEntry{
+				timestamp:   ts,
+				sender:      sender,
+				message:     msg,
+				broadcastID: bid,
+			})
 		}
 	}
 
 	// Helper to filter entries by phase and direction.
-	filter := func(phase, dir string) []logEntry {
+	filter := func(entries []logEntry, phase, dir string) []logEntry {
 		var result []logEntry
-		for _, e := range phaseEntries[phase] {
-			if e.direction == dir {
+		for _, e := range entries {
+			if e.phase == phase && e.direction == dir {
 				result = append(result, e)
 			}
 		}
@@ -485,54 +513,59 @@ func formatLogs(rawLogs string, testID int) string {
 		if len(entries) == 0 {
 			return
 		}
-		sb.WriteString(fmt.Sprintf("  [%s]\n", header))
+		sb.WriteString(fmt.Sprintf("    [%s]\n", header))
 		for _, e := range entries {
 			preposition := "from"
 			if e.direction == "SENT" {
 				preposition = "to"
 			}
-			sb.WriteString(fmt.Sprintf("    [%s] <%s, \"%s\"> %s %s\n", e.timestamp, e.phase, e.message, preposition, e.peer))
+			sb.WriteString(fmt.Sprintf("      [%s] <%s, \"%s\"> %s %s\n", e.timestamp, e.phase, e.message, preposition, e.peer))
 		}
 	}
 
 	var sb strings.Builder
 
-	// SEND phase: only sent SEND messages (no prior phase).
-	sentSend := filter("SEND", "SENT")
-	if len(sentSend) > 0 {
-		sb.WriteString("-- SEND phase --\n")
-		writeSection(&sb, "SENT", sentSend)
-		sb.WriteString("\n")
-	}
+	for _, bid := range bidOrder {
+		entries := bidEntries[bid]
+		deliveries := bidDeliveries[bid]
 
-	// ECHO phase: received SEND messages (trigger) + sent ECHO messages (reaction).
-	recvSend := filter("SEND", "RECV")
-	sentEcho := filter("ECHO", "SENT")
-	if len(recvSend) > 0 || len(sentEcho) > 0 {
-		sb.WriteString("-- ECHO phase --\n")
-		writeSection(&sb, "RECV", recvSend)
-		writeSection(&sb, "SENT", sentEcho)
-		sb.WriteString("\n")
-	}
+		sb.WriteString(fmt.Sprintf("== Broadcast %s ==\n", bid))
 
-	// READY phase: received ECHO messages (trigger) + sent READY messages (reaction).
-	recvEcho := filter("ECHO", "RECV")
-	sentReady := filter("READY", "SENT")
-	if len(recvEcho) > 0 || len(sentReady) > 0 {
-		sb.WriteString("-- READY phase --\n")
-		writeSection(&sb, "RECV", recvEcho)
-		writeSection(&sb, "SENT", sentReady)
-		sb.WriteString("\n")
-	}
-
-	// DELIVERY: received READY messages (trigger) + delivery line.
-	recvReady := filter("READY", "RECV")
-	if len(recvReady) > 0 || len(deliveries) > 0 {
-		sb.WriteString("-- DELIVERY --\n")
-		writeSection(&sb, "RECV", recvReady)
-		for _, d := range deliveries {
-			sb.WriteString(d + "\n")
+		// SEND phase: only sent SEND messages (no prior phase).
+		sentSend := filter(entries, "SEND", "SENT")
+		if len(sentSend) > 0 {
+			sb.WriteString("  -- SEND phase --\n")
+			writeSection(&sb, "SENT", sentSend)
 		}
+
+		// ECHO phase: received SEND messages (trigger) + sent ECHO messages (reaction).
+		recvSend := filter(entries, "SEND", "RECV")
+		sentEcho := filter(entries, "ECHO", "SENT")
+		if len(recvSend) > 0 || len(sentEcho) > 0 {
+			sb.WriteString("  -- ECHO phase --\n")
+			writeSection(&sb, "RECV", recvSend)
+			writeSection(&sb, "SENT", sentEcho)
+		}
+
+		// READY phase: received ECHO messages (trigger) + sent READY messages (reaction).
+		recvEcho := filter(entries, "ECHO", "RECV")
+		sentReady := filter(entries, "READY", "SENT")
+		if len(recvEcho) > 0 || len(sentReady) > 0 {
+			sb.WriteString("  -- READY phase --\n")
+			writeSection(&sb, "RECV", recvEcho)
+			writeSection(&sb, "SENT", sentReady)
+		}
+
+		// DELIVERY: received READY messages (trigger) + delivery line.
+		recvReady := filter(entries, "READY", "RECV")
+		if len(recvReady) > 0 || len(deliveries) > 0 {
+			sb.WriteString("  -- DELIVERY --\n")
+			writeSection(&sb, "RECV", recvReady)
+			for _, d := range deliveries {
+				sb.WriteString(fmt.Sprintf("    [%s] Delivered <%s, \"%s\">\n", d.timestamp, d.sender, d.message))
+			}
+		}
+
 		sb.WriteString("\n")
 	}
 
