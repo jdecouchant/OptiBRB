@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cmath>
+#include <utility>
 
 BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_send, this, _1, _2));
@@ -42,15 +43,11 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
     fflush(stdout);
     MsgEcho echo_message(id, msg.payload);
 
-    MsgKey key = {msg.payload.sender, msg.payload.message};
-    {
-        std::lock_guard<std::mutex> lock(state_mtx);
-        received_echos[key].insert(id);
-    }
-
     for (auto const& x : name_to_peer) {
         this->SendMessage(echo_message, x.second, x.first);
     }
+
+    handle_echo(std::move(echo_message), PeerNet::conn_t{});
 }
 
 void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
@@ -65,14 +62,11 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 
     if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_ready[msg.payload.sender]) {
         sent_ready[msg.payload.sender] = true;
-        {
-            std::lock_guard<std::mutex> lock(state_mtx);
-            received_readys[key].insert(id);
-        }
         MsgReady ready_message(id, msg.payload);
         for (auto const& x : name_to_peer) {
             this->SendMessage(ready_message, x.second, x.first);
         }
+        handle_ready(std::move(ready_message), PeerNet::conn_t{});
     }
 }
 
@@ -88,14 +82,11 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     
     if (received_readys[key].size() >= f + 1 && !sent_ready[msg.payload.sender]) {
         sent_ready[msg.payload.sender] = true;
-        {
-            std::lock_guard<std::mutex> lock(state_mtx);
-            received_readys[key].insert(id);
-        }
         MsgReady ready_message(id, msg.payload);
         for (auto const& x : name_to_peer) {
             this->SendMessage(ready_message, x.second, x.first);
         }
+        handle_ready(std::move(ready_message), PeerNet::conn_t{});
     }
 
     if (received_readys[key].size() >= 2 * f + 1 && delivered_messages.find(key) == delivered_messages.end()) {
