@@ -1,4 +1,5 @@
 #include "BrachaHandler.h"
+#include "../constants.h"
 #include "salticidae/network.h"
 
 #include <cstdio>
@@ -10,10 +11,10 @@ BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNe
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_echo, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_ready, this, _1, _2));
 
-    usleep(5000000);
+    usleep(constants::STARTUP_DELAY_US);
 
     // TODO: Maybe the broadcast node should be set in the config file.
-    if (id.find("node-0") != std::string::npos) {
+    if (id.find(constants::BROADCASTER_NODE_ID) != std::string::npos) {
         init_broadcast();
     }
 
@@ -27,7 +28,7 @@ BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNe
 }
 
 void BrachaHandler::init_broadcast() {
-    const std::string message = "My message.";
+    const std::string message = constants::DEFAULT_MESSAGE;
     std::string broadcast_id = id + ":" + std::to_string(broadcast_counter++);
     Payload payload(id, message, broadcast_id);
     MsgSend msg(id, payload);
@@ -36,14 +37,13 @@ void BrachaHandler::init_broadcast() {
         this->SendMessage(msg, (salticidae::PeerId) x.second, x.first);
     }
 
-    const std::string msg_type = "SEND";
-    printf("[SEND] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), payload.message.c_str(), payload.broadcast_id.c_str(), this->id.c_str());
+    printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::SEND_TYPE, payload.message.c_str(), payload.broadcast_id.c_str(), this->id.c_str());
     fflush(stdout);
     handle_send(std::move(msg), PeerNet::conn_t{});
 }
 
 void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <SEND, \"%s\", bid=%s> from %s\n", msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
+    printf("%s <%s, \"%s\", bid=%s> from %s\n", constants::log::RECV_LOG, constants::msg_type::SEND_TYPE, msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
     MsgEcho echo_message(id, msg.payload);
 
@@ -51,14 +51,13 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
         this->SendMessage(echo_message, x.second, x.first);
     }
 
-    const std::string msg_type = "ECHO";
-    printf("[SEND] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), this->id.c_str());
+    printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::ECHO_TYPE, msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), this->id.c_str());
     fflush(stdout);
     handle_echo(std::move(echo_message), PeerNet::conn_t{});
 }
 
 void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <ECHO, \"%s\", bid=%s> from %s\n", msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
+    printf("%s <%s, \"%s\", bid=%s> from %s\n", constants::log::RECV_LOG, constants::msg_type::ECHO_TYPE, msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
@@ -73,15 +72,14 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
         for (auto const& x : name_to_peer) {
             this->SendMessage(ready_message, x.second, x.first);
         }
-        const std::string msg_type = "READY";
-        printf("[SEND] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), this->id.c_str());
+        printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::READY_TYPE, msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), this->id.c_str());
         fflush(stdout);
         handle_ready(std::move(ready_message), PeerNet::conn_t{});
     }
 }
 
 void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
-    printf("[RECV] <READY, \"%s\", bid=%s> from %s\n", msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
+    printf("%s <%s, \"%s\", bid=%s> from %s\n", constants::log::RECV_LOG, constants::msg_type::READY_TYPE, msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), msg.sender.c_str());
     fflush(stdout);
 
     MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
@@ -96,14 +94,13 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         for (auto const& x : name_to_peer) {
             this->SendMessage(ready_message, x.second, x.first);
         }
-        const std::string msg_type = "READY";
-        printf("[SEND] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), this->id.c_str());
+        printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::READY_TYPE, msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), this->id.c_str());
         fflush(stdout);
         handle_ready(std::move(ready_message), PeerNet::conn_t{});
     }
 
     if (received_readys[key].size() >= 2 * f + 1 && delivered_messages.find(key) == delivered_messages.end()) {
-        printf("%sMessage <%s, \"%s\", bid=%s> was delivered.%s\n", KGREEN, msg.payload.sender.c_str(), msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), KRESET);
+        printf("%sMessage <%s, \"%s\", bid=%s> was delivered.%s\n", constants::K_GREEN, msg.payload.sender.c_str(), msg.payload.message.c_str(), msg.payload.broadcast_id.c_str(), constants::K_RESET);
         fflush(stdout);
         {
             std::lock_guard<std::mutex> lock(state_mtx);

@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <string>
 
+#include "constants.h"
 #include "protocols/BrachaHandler.h"
 #include "protocols/StreamlinedBrachaHandler.h"
 #include "protocols/OptimisticBRBNaive.h"
@@ -15,11 +16,8 @@ enum Mode { Bracha = 1, StreamlinedBracha = 2, OptimisticBRBNaive = 3, Optimisti
 }
 
 int main(int argc, char *argv[]) {
-    const int argument_threshold = 7;
-    if (argc < argument_threshold) {
-        printf("Usage: ./main <name> <mode> <is_byzantine> <f> <listen_addr> <listen_port> "
-               "<peer1_addr> "
-               "<peer2_addr> ...\n");
+    if (argc < constants::ARGUMENT_THRESHOLD) {
+        printf("%s", constants::USAGE_STRING);
         return 1;
     }
 
@@ -29,12 +27,12 @@ int main(int argc, char *argv[]) {
     std::string addr = argv[4];
     int port = atoi(argv[5]);
     int f = atoi(argv[6]);
-    const int number_of_peers = argc - argument_threshold;
+    const int number_of_peers = argc - constants::ARGUMENT_THRESHOLD;
 
     std::vector<Peer> peers;
     peers.resize(number_of_peers);
     for (int i = 0; i < peers.size(); ++i) {
-        const std::string raw_peer = argv[argument_threshold + i];
+        const std::string raw_peer = argv[constants::ARGUMENT_THRESHOLD + i];
         Peer current;
         size_t first_comma = raw_peer.find(',');
         size_t colon = raw_peer.find(':', first_comma + 1);

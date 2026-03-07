@@ -5,6 +5,7 @@
 #include <random>
 #include <tuple>
 
+#include "constants.h"
 #include "message.h"
 #include "salticidae/network.h"
 
@@ -26,21 +27,21 @@ class Handler {
 	template <typename T>
 	static constexpr const char* get_message_type_name() {
 		if constexpr (std::is_same_v<T, MsgSend>) {
-			return "SEND";
+			return constants::msg_type::SEND_TYPE;
 		} else if constexpr (std::is_same_v<T, MsgEcho>) {
-			return "ECHO";
+			return constants::msg_type::ECHO_TYPE;
 		} else if constexpr (std::is_same_v<T, MsgReady>) {
-			return "READY";
+			return constants::msg_type::READY_TYPE;
 		} else if constexpr (std::is_same_v<T, MsgQEcho>) {
-			return "Q-ECHO";
+			return constants::msg_type::Q_ECHO_TYPE;
 		} else if constexpr (std::is_same_v<T, MsgSendWithTag>) {
-			return "SEND";  // Will be handled specially with tag info (see below)
+			return constants::msg_type::SEND_TYPE;  // Will be handled specially with tag info (see below)
 		} else if constexpr (std::is_same_v<T, MsgDelivered>) {
-			return "DELIVERED";
+			return constants::msg_type::DELIVERED_TYPE;
 		} else if constexpr (std::is_same_v<T, MsgRecover>) {
-			return "RECOVER";
+			return constants::msg_type::RECOVER_TYPE;
 		} else {
-			return "UNKNOWN";
+			return constants::msg_type::UNKNOWN_TYPE;
 		}
 	}
 
@@ -50,15 +51,15 @@ class Handler {
 			std::string tag_str = "";
 			switch (message.tag) {
 				case SendTag::OPTIMISTIC: {
-					tag_str = "Q";
+					tag_str = constants::TAG_OPTIMISTIC;
 					break;
 				}
 				case SendTag::RECOVERY: {
-					tag_str = "Q'";
+					tag_str = constants::TAG_RECOVERY;
 					break;
 				}
 				default: {
-					tag_str = "Π";
+					tag_str = constants::TAG_OTHERS;
 				}
 			}
             return std::string(get_message_type_name<T>()) + ", " + tag_str;
@@ -66,15 +67,15 @@ class Handler {
 			std::string tag_str = "";
 			switch (message.tag) {
 				case RecoverTag::SEND_SET: {
-					tag_str = "SEND";
+					tag_str = constants::msg_type::SEND_TYPE;
 					break;
 				}
 				case RecoverTag::ECHO_SET: {
-					tag_str = "ECHO";
+					tag_str = constants::msg_type::ECHO_TYPE;
 					break;
 				}
 				default: {
-					tag_str = "Π";
+					tag_str = constants::TAG_OTHERS;
 				}
 			}
             return std::string(get_message_type_name<T>()) + ", " + tag_str;
@@ -107,7 +108,7 @@ class Handler {
 	std::mt19937 gen{std::random_device{}()};
     std::bernoulli_distribution dist{0.5};
 
-	const std::string malicious_message = "ATTACK!";
+	const std::string malicious_message = constants::MALICIOUS_MESSAGE;
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
             std::vector<Peer> peers, bool is_byzantine, int f);
@@ -124,9 +125,9 @@ class Handler {
 		if constexpr (std::is_same<T, MsgRecover>::value) {
 			success = this->pnet.send_msg(message, pid);
 			if (success) {
-				printf("[SEND] <%s, bid=%s> to %s\n", msg_type.c_str(), message.broadcast_id.c_str(), peer_name.c_str());
+				printf("%s <%s, bid=%s> to %s\n", constants::log::SEND_LOG, msg_type.c_str(), message.broadcast_id.c_str(), peer_name.c_str());
 			} else {
-				printf("[FAIL] <%s, bid=%s> to %s\n", msg_type.c_str(), message.broadcast_id.c_str(), peer_name.c_str());
+				printf("%s <%s, bid=%s> to %s\n", constants::log::FAIL_LOG, msg_type.c_str(), message.broadcast_id.c_str(), peer_name.c_str());
 			}
 			fflush(stdout);
 			return;
@@ -174,9 +175,9 @@ class Handler {
 			}
         }
 		if (success) {
-            printf("[SEND] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), payload_message.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());
+            printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, msg_type.c_str(), payload_message.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());
         } else {
-            printf("[FAIL] <%s, \"%s\", bid=%s> to %s\n", msg_type.c_str(), payload_message.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());
+            printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::FAIL_LOG, msg_type.c_str(), payload_message.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());
         }
         fflush(stdout);
     }

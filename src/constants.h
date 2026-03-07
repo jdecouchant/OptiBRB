@@ -1,0 +1,51 @@
+#ifndef CONSTANTS_H
+#define CONSTANTS_H
+
+#include <string>
+
+namespace constants {
+
+    // --- UI and Logging ---
+    constexpr const char* K_GREEN = "\e[0;92m";
+    constexpr const char* K_RESET = "\e[0m";
+    
+    namespace log {
+        constexpr const char* SEND_LOG = "[SEND]";
+        constexpr const char* RECV_LOG = "[RECV]";
+        constexpr const char* FAIL_LOG = "[FAIL]";
+        constexpr const char* INFO_LOG = "[INFO]";
+    }
+
+    // --- Protocol Defaults ---
+    constexpr const char* DEFAULT_MESSAGE = "My message.";
+    constexpr const char* MALICIOUS_MESSAGE = "ATTACK!";
+    constexpr const char* BROADCASTER_NODE_ID = "node-0";
+
+    // --- Timing (in seconds/microseconds) ---
+    constexpr int STARTUP_DELAY_US = 5000000;
+    constexpr int RECOVERY_TIMEOUT_S = 10;
+
+    // --- Tags and Symbols ---
+    constexpr const char* TAG_OPTIMISTIC = "Q";
+    constexpr const char* TAG_RECOVERY = "Q'";
+    constexpr const char* TAG_OTHERS = "Π";
+
+    // --- Message Type Names ---
+    namespace msg_type {
+        constexpr const char* SEND_TYPE = "SEND";
+        constexpr const char* ECHO_TYPE = "ECHO";
+        constexpr const char* READY_TYPE = "READY";
+        constexpr const char* Q_ECHO_TYPE = "Q-ECHO";
+        constexpr const char* DELIVERED_TYPE = "DELIVERED";
+        constexpr const char* RECOVER_TYPE = "RECOVER";
+        constexpr const char* UNKNOWN_TYPE = "UNKNOWN";
+    }
+
+    // --- CLI and Usage ---
+    constexpr int ARGUMENT_THRESHOLD = 7;
+    constexpr const char* USAGE_STRING = "Usage: ./main <name> <mode> <is_byzantine> <f> <listen_addr> <listen_port> "
+                                        "<peer1_addr> "
+                                        "<peer2_addr> ...\n";
+}
+
+#endif // CONSTANTS_H

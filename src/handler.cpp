@@ -1,5 +1,6 @@
 #include "handler.h"
 #include "message.h"
+#include "constants.h"
 #include "salticidae/netaddr.h"
 #include "salticidae/network.h"
 #include <cstdio>
@@ -30,7 +31,7 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
     printf("Started listening.\n");
     fflush(stdout);
 
-    usleep(5000000);
+    usleep(constants::STARTUP_DELAY_US);
 
     this->name_to_address[this->id] = std::make_pair(this->address, this->port);
     this->address_to_name[this->address] = this->id;
@@ -55,13 +56,13 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
 std::string Handler::SendTagToString(SendTag st) {
     switch (st) {
         case SendTag::OPTIMISTIC: {
-            return "Q";
+            return constants::TAG_OPTIMISTIC;
         }
         case SendTag::RECOVERY: {
-            return "Q'";
+            return constants::TAG_RECOVERY;
         }
         default: {
-            return "Π";
+            return constants::TAG_OTHERS;
         }
     }
 }
@@ -69,13 +70,13 @@ std::string Handler::SendTagToString(SendTag st) {
 std::string Handler::RecoverTagToString(RecoverTag rt) {
     switch (rt) {
         case RecoverTag::SEND_SET: {
-            return "SEND";
+            return constants::msg_type::SEND_TYPE;
         }
         case RecoverTag::ECHO_SET: {
-            return "ECHO";
+            return constants::msg_type::ECHO_TYPE;
         }
         default: {
-            return "Π";
+            return constants::TAG_OTHERS;
         }
     }
 }
