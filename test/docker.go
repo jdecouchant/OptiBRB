@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"text/template"
+)
+
+var composeTemplate = template.Must(template.New("compose").Funcs(template.FuncMap{
+	"peers": func(nodes []Node, excludeIdx int) string {
+		var parts []string
+		for j, other := range nodes {
+			if j != excludeIdx {
+				parts = append(parts, fmt.Sprintf("%s,%s", other.Name, other.FullAddr))
+			}
+		}
+		return strings.Join(parts, " ")
+	},
+}).Parse(`version: '3.8'
+services:
+{{- range $i, $node := .Nodes }}
+  {{ $node.Name }}:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: {{ $node.Name }}-1
+    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.IsByzantine }} {{ $node.IP }} {{ $node.Port }} {{ $.F }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
+    networks:
+      salt_net_t{{ $.TestID }}:
+        ipv4_address: {{ $node.IP }}
+{{- end }}
+
+networks:
+  salt_net_t{{ .TestID }}:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: {{ .Subnet }}
+`))
+
+type composeData struct {
+	Nodes  []Node
+	Mode   int
+	F      int
+	TestID int
+	Subnet string
+}
+
+func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, testID int, config *Config) error {
+	data := composeData{
+		Nodes:  nodes,
+		Mode:   mode,
+		F:      config.F,
+		TestID: testID,
+		Subnet: subnet,
+	}
+
+	var buf bytes.Buffer
+	if err := composeTemplate.Execute(&buf, data); err != nil {
+		return fmt.Errorf("rendering compose template: %w", err)
+	}
+
+	return os.WriteFile(fileName, buf.Bytes(), 0644)
+}
+
+func dockerComposeUp(ctx context.Context, project, file string) error {
+	cmd := exec.CommandContext(ctx, "docker-compose", "-p", project, "-f", file, "up", "--build", "-d")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("docker-compose up failed: %w\n%s", err, out)
+	}
+	return nil
+}
+
+func dockerComposeDown(project, file string) {
+	_ = exec.Command("docker-compose", "-p", project, "-f", file, "down").Run()
+}
