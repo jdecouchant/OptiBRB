@@ -12,7 +12,7 @@ private:
     std::map<MsgKey, std::set<std::string>> received_q_echos;
     std::map<MsgKey, std::set<std::string>> received_readys;
     std::map<MsgKey, std::set<std::string>> received_delivered;
-    std::map<RecoverTag, std::set<std::string>> received_recover;
+    std::map<RecoverTag_DEPRECATED, std::set<std::string>> received_recover;
 
     bool received_send = false;
     Payload received_send_payload;
@@ -31,18 +31,18 @@ private:
 
     std::mutex delivery_mutex;
 
-    std::queue<MsgRecover> recover_queue;
+    std::queue<MsgRecover_DEPRECATED> recover_queue;
     bool recovery_mode = false;
     std::mutex recover_queue_mutex;
 
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
-    void handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn);
+    void handle_recover(MsgRecover_DEPRECATED &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
     void handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn);
     void handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn);
     void init_broadcast();
     void process_recover_queue();
-    void process_recover_message(MsgRecover &&msg);
+    void process_recover_message(MsgRecover_DEPRECATED &&msg);
 
     void handle_timeout(MsgKey key);
 

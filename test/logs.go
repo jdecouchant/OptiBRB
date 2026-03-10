@@ -30,20 +30,28 @@ type deliveryEntry struct {
 
 // broadcastGroup holds parsed log data for a single broadcast ID.
 type broadcastGroup struct {
-	BroadcastID string
-	SentSend    []logEntry
-	RecvSend    []logEntry
-	SentEcho    []logEntry
-	RecvEcho    []logEntry
-	SentReady   []logEntry
-	RecvReady   []logEntry
-	Deliveries  []deliveryEntry
+	BroadcastID   string
+	SentSend      []logEntry
+	RecvSend      []logEntry
+	SentEcho      []logEntry
+	RecvEcho      []logEntry
+	SentQEcho     []logEntry
+	RecvQEcho     []logEntry
+	SentReady     []logEntry
+	RecvReady     []logEntry
+	SentRecover   []logEntry
+	RecvRecover   []logEntry
+	SentDelivered []logEntry
+	RecvDelivered []logEntry
+	Deliveries    []deliveryEntry
 }
 
 var (
-	// Matches lines like: [SEND] <ECHO, "My message."> to t0-node-1
-	//                  or: [RECV] <SEND, "My message."> from t0-node-0
-	msgRegex = regexp.MustCompile(`\[(SEND|RECV)\] <(SEND|ECHO|READY), "(.*?)", bid=(\S+?)> (to|from) (\S+)`)
+	// Matches lines like: [SEND] <ECHO, "My message.", bid=X> to t0-node-1
+	//                  or: [RECV] <SEND, "My message.", bid=X> from t0-node-0
+	//                  or: [SEND] <SEND, Q, "My message.", bid=X> to t0-node-1  (with tag)
+	//                  or: [RECV] <RECOVER, Q', "My message.", bid=X> from t0-node-0  (with tag)
+	msgRegex = regexp.MustCompile(`\[(SEND|RECV)\] <(SEND|ECHO|Q-ECHO|READY|RECOVER|DELIVERED)(?:, ([^"]*?))?, "(.*?)", bid=(\S+?)> (to|from) (\S+)`)
 
 	// Matches delivery lines (with optional ANSI codes):
 	// Message <t0-node-0, "My message."> was delivered.
@@ -71,9 +79,17 @@ var logTemplate = template.Must(template.New("logs").Parse(
 {{ range .SentEcho }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> to {{ .Peer }}
 {{ end }}{{ end -}}
 {{ end -}}
-{{ if or .RecvEcho .SentReady }}  -- READY phase --
+{{ if or .RecvEcho .SentQEcho }}  -- Q-ECHO phase --
 {{ if .RecvEcho }}    [RECV]
 {{ range .RecvEcho }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> from {{ .Peer }}
+{{ end }}{{ end -}}
+{{ if .SentQEcho }}    [SENT]
+{{ range .SentQEcho }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> to {{ .Peer }}
+{{ end }}{{ end -}}
+{{ end -}}
+{{ if or .RecvQEcho .SentReady }}  -- READY phase --
+{{ if .RecvQEcho }}    [RECV]
+{{ range .RecvQEcho }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> from {{ .Peer }}
 {{ end }}{{ end -}}
 {{ if .SentReady }}    [SENT]
 {{ range .SentReady }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> to {{ .Peer }}
@@ -84,7 +100,23 @@ var logTemplate = template.Must(template.New("logs").Parse(
 {{ range .RecvReady }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> from {{ .Peer }}
 {{ end }}{{ end -}}
 {{ range .Deliveries }}    [{{ .Timestamp }}] Delivered <{{ .Sender }}, "{{ .Message }}">
-{{ end }}{{ end }}
+{{ end }}{{ end -}}
+{{ if or .SentRecover .RecvRecover }}  -- RECOVER phase --
+{{ if .SentRecover }}    [SENT]
+{{ range .SentRecover }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> to {{ .Peer }}
+{{ end }}{{ end -}}
+{{ if .RecvRecover }}    [RECV]
+{{ range .RecvRecover }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> from {{ .Peer }}
+{{ end }}{{ end -}}
+{{ end -}}
+{{ if or .SentDelivered .RecvDelivered }}  -- DELIVERED phase --
+{{ if .SentDelivered }}    [SENT]
+{{ range .SentDelivered }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> to {{ .Peer }}
+{{ end }}{{ end -}}
+{{ if .RecvDelivered }}    [RECV]
+{{ range .RecvDelivered }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> from {{ .Peer }}
+{{ end }}{{ end -}}
+{{ end }}
 {{ end }}`,
 ))
 
@@ -124,9 +156,10 @@ func parseLogs(rawLogs string, testID int) []broadcastGroup {
 		if m := msgRegex.FindStringSubmatch(clean); m != nil {
 			dir := m[1]
 			phase := m[2]
-			msg := m[3]
-			bid := m[4]
-			peer := m[6]
+			// m[3] is the optional tag (e.g. "Q", "Q'", "Pi")
+			msg := m[4]
+			bid := m[5]
+			peer := m[7]
 
 			displayDir := "SENT"
 			if dir == "RECV" {
@@ -179,14 +212,20 @@ func parseLogs(rawLogs string, testID int) []broadcastGroup {
 	for _, bid := range bidOrder {
 		entries := bidEntries[bid]
 		groups = append(groups, broadcastGroup{
-			BroadcastID: bid,
-			SentSend:    filter(entries, "SEND", "SENT"),
-			RecvSend:    filter(entries, "SEND", "RECV"),
-			SentEcho:    filter(entries, "ECHO", "SENT"),
-			RecvEcho:    filter(entries, "ECHO", "RECV"),
-			SentReady:   filter(entries, "READY", "SENT"),
-			RecvReady:   filter(entries, "READY", "RECV"),
-			Deliveries:  bidDeliveries[bid],
+			BroadcastID:   bid,
+			SentSend:      filter(entries, "SEND", "SENT"),
+			RecvSend:      filter(entries, "SEND", "RECV"),
+			SentEcho:      filter(entries, "ECHO", "SENT"),
+			RecvEcho:      filter(entries, "ECHO", "RECV"),
+			SentQEcho:     filter(entries, "Q-ECHO", "SENT"),
+			RecvQEcho:     filter(entries, "Q-ECHO", "RECV"),
+			SentReady:     filter(entries, "READY", "SENT"),
+			RecvReady:     filter(entries, "READY", "RECV"),
+			SentRecover:   filter(entries, "RECOVER", "SENT"),
+			RecvRecover:   filter(entries, "RECOVER", "RECV"),
+			SentDelivered: filter(entries, "DELIVERED", "SENT"),
+			RecvDelivered: filter(entries, "DELIVERED", "RECV"),
+			Deliveries:    bidDeliveries[bid],
 		})
 	}
 
@@ -209,6 +248,11 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 		return err
 	}
 
+	rawDir := filepath.Join(dir, fmt.Sprintf("test_%d_raw", testID))
+	if err := os.MkdirAll(rawDir, 0755); err != nil {
+		return err
+	}
+
 	filePath := filepath.Join(dir, fmt.Sprintf("test_%d.ans", testID))
 	f, err := os.Create(filePath)
 	if err != nil {
@@ -228,6 +272,12 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 		} else {
 			f.WriteString(formatLogs(string(out), testID))
 			f.WriteString("\n")
+		}
+
+		// Save raw logs per process.
+		rawPath := filepath.Join(rawDir, fmt.Sprintf("%s.log", displayName))
+		if writeErr := os.WriteFile(rawPath, out, 0644); writeErr != nil {
+			fmt.Printf("  [Test %d] warning: failed to save raw logs for %s: %v\n", testID, displayName, writeErr)
 		}
 	}
 	return nil

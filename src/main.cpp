@@ -4,15 +4,14 @@
 #include "constants.h"
 #include "protocols/BrachaHandler.h"
 #include "protocols/StreamlinedBrachaHandler.h"
-#include "protocols/OptimisticBRBNaive.h"
-#include "protocols/OptimisticBRB.h"
+#include "protocols/OptiBRB.h"
 
 #include "salticidae/network.h"
 
 using Net = salticidae::PeerNetwork<uint8_t>;
 
 namespace mode {
-enum Mode { Bracha = 1, StreamlinedBracha = 2, OptimisticBRBNaive = 3, OptimisticBRB = 4 };
+enum Mode { Bracha = 1, StreamlinedBracha = 2, OptiBRB = 3 };
 }
 
 int main(int argc, char *argv[]) {
@@ -69,12 +68,8 @@ int main(int argc, char *argv[]) {
                 my_name, addr, port, pconfig, peers, is_byzantine, f);
             break;
         }
-        case mode::OptimisticBRBNaive: {
-            OptimisticBRBHandlerNaive optimistic_brb_naive(my_name, addr, port, pconfig, peers, is_byzantine, f);
-            break;
-        }
-        case mode::OptimisticBRB: {
-            OptimisticBRB optimistic_brb(my_name, addr, port, pconfig, peers, is_byzantine, f);
+        case mode::OptiBRB: {
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, is_byzantine, f);
             break;
         }
         default: {

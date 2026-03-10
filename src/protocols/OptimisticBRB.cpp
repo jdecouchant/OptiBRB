@@ -111,9 +111,9 @@ void OptimisticBRB::handle_timeout(MsgKey key) {
         process_recover_queue();
 
         std::string bid = std::get<0>(key);
-        MsgRecover recover_send(this->id, bid, RecoverTag::SEND_SET);
-        MsgRecover recover_echo(this->id, bid, RecoverTag::ECHO_SET);
-        MsgRecover recover_others(this->id, bid, RecoverTag::OTHERS);
+        MsgRecover_DEPRECATED recover_send(this->id, bid, RecoverTag_DEPRECATED::SEND_SET);
+        MsgRecover_DEPRECATED recover_echo(this->id, bid, RecoverTag_DEPRECATED::ECHO_SET);
+        MsgRecover_DEPRECATED recover_others(this->id, bid, RecoverTag_DEPRECATED::OTHERS);
         for (auto const &peer_name : this->nodes_names) {
             bool sent_message = false;
             if (std::find(send_peers_names_recovery.begin(), send_peers_names_recovery.end(), peer_name) != send_peers_names_recovery.end()) {
@@ -146,8 +146,8 @@ void OptimisticBRB::handle_timeout(MsgKey key) {
     }
 }
 
-void OptimisticBRB::process_recover_message(MsgRecover &&msg) {
-    log_recv_recover(RecoverTagToString(msg.tag), msg.broadcast_id, msg.sender);
+void OptimisticBRB::process_recover_message(MsgRecover_DEPRECATED &&msg) {
+    log_recv_recover(RecoverTag_DEPRECATEDToString(msg.tag), msg.broadcast_id, msg.sender);
 
     received_recover[msg.tag].insert(msg.sender);
     bool delivered = false;
@@ -158,7 +158,7 @@ void OptimisticBRB::process_recover_message(MsgRecover &&msg) {
         }
     }
 
-    if (msg.tag == RecoverTag::SEND_SET && received_recover[RecoverTag::SEND_SET].size() == f + 1) {
+    if (msg.tag == RecoverTag_DEPRECATED::SEND_SET && received_recover[RecoverTag_DEPRECATED::SEND_SET].size() == f + 1) {
         printf("%s Received f+1 <RECOVER, SEND>.\n", constants::log::INFO_LOG);
         fflush(stdout);
         if (!sent_echo) {
@@ -189,7 +189,7 @@ void OptimisticBRB::process_recover_message(MsgRecover &&msg) {
         }
     }
 
-    if (msg.tag == RecoverTag::ECHO_SET && received_recover[RecoverTag::ECHO_SET].size() == f + 1) {
+    if (msg.tag == RecoverTag_DEPRECATED::ECHO_SET && received_recover[RecoverTag_DEPRECATED::ECHO_SET].size() == f + 1) {
         printf("%s Received f+1 <RECOVER, ECHO>.\n", constants::log::INFO_LOG);
         fflush(stdout);
         if (sent_q_echo) {
@@ -209,8 +209,8 @@ void OptimisticBRB::process_recover_message(MsgRecover &&msg) {
     }
 }
 
-void OptimisticBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
-    const RecoverTag msg_rt = msg.tag;
+void OptimisticBRB::handle_recover(MsgRecover_DEPRECATED &&msg, const PeerNet::conn_t &conn) {
+    const RecoverTag_DEPRECATED msg_rt = msg.tag;
     const std::string msg_sender = msg.sender;
     {
         std::lock_guard<std::mutex> lock(recover_queue_mutex);
@@ -348,7 +348,7 @@ void OptimisticBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 void OptimisticBRB::process_recover_queue() {
     std::lock_guard<std::mutex> lock(recover_queue_mutex);
     while (!recover_queue.empty()) {
-        MsgRecover msg = std::move(recover_queue.front());
+        MsgRecover_DEPRECATED msg = std::move(recover_queue.front());
         recover_queue.pop();
         process_recover_message(std::move(msg));
     }

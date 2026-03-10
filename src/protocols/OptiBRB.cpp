@@ -1,0 +1,481 @@
+#include "OptiBRB.h"
+#include <algorithm>
+#include <tuple>
+
+OptiBRB::OptiBRB(std::string &id,
+                 std::string addr,
+                 int port,
+                 PeerNet::Config pconf,
+                 std::vector<Peer> peers,
+                 bool is_byzantine,
+                 int f)
+    : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
+    this->pnet.reg_handler(
+        salticidae::generic_bind(&OptiBRB::handle_send, this, _1, _2));
+    this->pnet.reg_handler(
+        salticidae::generic_bind(&OptiBRB::handle_echo, this, _1, _2));
+    this->pnet.reg_handler(
+        salticidae::generic_bind(&OptiBRB::handle_q_echo, this, _1, _2));
+    this->pnet.reg_handler(
+        salticidae::generic_bind(&OptiBRB::handle_ready, this, _1, _2));
+    this->pnet.reg_handler(
+        salticidae::generic_bind(&OptiBRB::handle_recover, this, _1, _2));
+    this->pnet.reg_handler(
+        salticidae::generic_bind(&OptiBRB::handle_delivered, this, _1, _2));
+
+    const int Q = static_cast<int>(std::ceil((n + f + 1) / 2.0));
+    for (int i = 0; i < Q + f; ++i) {
+        if (i < Q) {
+            send_peers_names_optimistic.push_back(this->nodes_names[i]);
+        }
+        send_peers_names_recovery.push_back(this->nodes_names[i]);
+    }
+
+    // We need f + 1 q-echoes to send readies.
+    const int q_echo_quorum = f + 1;
+    for (int i = 0; i < q_echo_quorum + f; ++i) {
+        if (i < q_echo_quorum) {
+            echo_peers_names_optimistic.push_back(this->nodes_names[i]);
+        }
+        echo_peers_names_recovery.push_back(this->nodes_names[i]);
+    }
+
+    // We need 2f+1 readies to deliver.
+    const int ready_quorum = 2 * f + 1;
+    for (int i = 0; i < ready_quorum + f; ++i) {
+        if (i < ready_quorum) {
+            q_echo_peers_names_optimistic.push_back(this->nodes_names[i]);
+        }
+        q_echo_peers_names_recovery.push_back(this->nodes_names[i]);
+    }
+
+    usleep(constants::STARTUP_DELAY_US);
+
+    if (id.find(constants::BROADCASTER_NODE_ID) != std::string::npos) {
+        init_broadcast();
+    }
+
+    auto shutdown = [&](int) { pec.stop(); };
+    salticidae::SigEvent ev_sigint(pec, shutdown);
+    salticidae::SigEvent ev_sigterm(pec, shutdown);
+    ev_sigint.add(SIGINT);
+    ev_sigterm.add(SIGTERM);
+
+    pec.dispatch();
+}
+
+void OptiBRB::init_broadcast() {
+    const std::string message = constants::DEFAULT_MESSAGE;
+    std::string broadcast_id = id + ":" + std::to_string(broadcast_counter++);
+    Payload payload(id, message, broadcast_id);
+
+    MsgSendWithTag send_optimistic(id, payload, SendTag::OPTIMISTIC);
+    MsgSendWithTag send_recovery(id, payload, SendTag::RECOVERY);
+
+    // Send [SEND, Q] to the peers in S_SEND.
+    for (auto const &peer_name : send_peers_names_optimistic) {
+        if (peer_name.compare(this->id) == 0) {
+            log_send_self(constants::msg_type::SEND_TYPE,
+                          constants::TAG_OPTIMISTIC,
+                          payload,
+                          peer_name);
+            handle_send(std::move(send_optimistic), PeerNet::conn_t{});
+            continue;
+        }
+        this->SendMessage(send_optimistic,
+                          (salticidae::PeerId)name_to_peer[peer_name],
+                          peer_name);
+    }
+
+    // Send [SEND, Pi] to the peers not in S_SEND.
+    // Compute set difference between Pi and S_SEND. The following logic
+    // requires both sets to be sorted.
+    std::vector<std::string> pi_minus_S_SEND;
+    std::set_difference(
+        this->nodes_names.begin(),
+        this->nodes_names.end(),
+        send_peers_names_optimistic.begin(),
+        send_peers_names_optimistic.end(),
+        std::inserter(pi_minus_S_SEND, pi_minus_S_SEND.begin()));
+
+    for (auto const &peer_name : pi_minus_S_SEND) {
+        if (peer_name.compare(this->id) == 0) {
+            log_send_self(constants::msg_type::SEND_TYPE,
+                          constants::TAG_OTHERS,
+                          payload,
+                          peer_name);
+            handle_send(std::move(send_recovery), PeerNet::conn_t{});
+            continue;
+        }
+        this->SendMessage(send_recovery,
+                          (salticidae::PeerId)name_to_peer[peer_name],
+                          peer_name);
+    }
+}
+
+void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
+    log_recv(constants::msg_type::SEND_TYPE,
+             SendTagToString(msg.tag),
+             msg.payload,
+             msg.sender);
+
+    const MsgKey key = std::make_tuple(
+        msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+
+    // Store the first SEND message received per broadcast instance. This is
+    // going to be used during recovery (if needed).
+    if (this->first_received_send_per_bid.find(msg.payload.broadcast_id) ==
+        this->first_received_send_per_bid.end()) {
+        this->first_received_send_per_bid[msg.payload.broadcast_id] = key;
+    }
+
+    const Payload payload(
+        msg.payload.sender, msg.payload.message, msg.payload.broadcast_id);
+
+    this->recovery_enabled[key] = false;
+
+    std::thread([this, key, payload]() {
+        std::this_thread::sleep_for(
+            std::chrono::seconds(constants::RECOVERY_TIMEOUT_S));
+        this->handle_timeout(key, payload);
+    }).detach();
+
+    if (msg.tag == SendTag::OPTIMISTIC && !sent_echo[msg.payload.broadcast_id]) {
+
+        sent_echo[msg.payload.broadcast_id] = true;
+        MsgEcho echo_message(id, msg.payload);
+        for (auto const &peer_name : echo_peers_names_optimistic) {
+            if (peer_name.compare(this->id) == 0) {
+                log_send_self(constants::msg_type::ECHO_TYPE,
+                              echo_message.payload,
+                              peer_name);
+                handle_echo(std::move(echo_message), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(echo_message,
+                              (salticidae::PeerId)name_to_peer[peer_name],
+                              peer_name);
+        }
+    }
+}
+
+void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
+    
+    MsgKey key = std::make_tuple(
+        msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    
+    // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
+    const bool sender_is_in_S_SEND = std::find(send_peers_names_optimistic.begin(), send_peers_names_optimistic.end(), msg.sender) != send_peers_names_optimistic.end();
+    if (!this->recovery_enabled[key] && !sender_is_in_S_SEND) {
+        this->messages_received_prior_recovery.push(MsgEcho(msg.sender, msg.payload));
+        return;
+    }
+        
+    log_recv(constants::msg_type::ECHO_TYPE, msg.payload, msg.sender);
+    received_echos[key].insert(msg.sender);
+
+    const double Q = ceil((n + f + 1) / 2.0);
+
+    if (received_echos[key].size() >= Q) {
+        MsgQEcho q_echo_message(id, msg.payload);
+        if (recovery_enabled[key]) {
+            if (!sent_q_echoes_in_recovery[msg.payload.broadcast_id]) {
+                sent_q_echoes_in_recovery[msg.payload.broadcast_id] = true;
+                if (!sent_q_echo[msg.payload.broadcast_id]) {
+                    sent_q_echo[msg.payload.broadcast_id] = true;
+
+                    for (auto const &peer_name : q_echo_peers_names_recovery) {
+                        if (peer_name == this->id) {
+                            log_send_self(constants::msg_type::Q_ECHO_TYPE,
+                                          q_echo_message.payload,
+                                          this->id);
+                            handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
+                            continue;
+                        }
+                        this->SendMessage(q_echo_message,
+                                          (salticidae::PeerId)name_to_peer[peer_name],
+                                          peer_name);
+                    }
+                } else {
+                    std::vector<std::string> S_Q_ECHO_REC_minus_S_Q_ECHO;
+                    std::set_difference(this->q_echo_peers_names_recovery.begin(),
+                                        this->q_echo_peers_names_recovery.end(),
+                                        q_echo_peers_names_optimistic.begin(),
+                                        q_echo_peers_names_optimistic.end(),
+                                        std::inserter(S_Q_ECHO_REC_minus_S_Q_ECHO,
+                                            S_Q_ECHO_REC_minus_S_Q_ECHO.begin()));
+
+                    for (auto const &peer_name : S_Q_ECHO_REC_minus_S_Q_ECHO) {
+                        if (peer_name == this->id) {
+                            log_send_self(constants::msg_type::Q_ECHO_TYPE,
+                                            q_echo_message.payload,
+                                            this->id);
+                            handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
+                            continue;
+                        }
+                        this->SendMessage(q_echo_message,
+                                            (salticidae::PeerId)name_to_peer[peer_name],
+                                            peer_name);
+                    }
+                }
+            }
+        } else {
+            if (!sent_q_echo[msg.payload.broadcast_id]) {
+                sent_q_echo[msg.payload.broadcast_id] = true;
+        
+                for (auto const &peer_name : q_echo_peers_names_optimistic) {
+                    if (peer_name == this->id) {
+                        log_send_self(constants::msg_type::Q_ECHO_TYPE,
+                                      q_echo_message.payload,
+                                      this->id);
+                        handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
+                        continue;
+                    }
+                    this->SendMessage(q_echo_message,
+                                      (salticidae::PeerId)name_to_peer[peer_name],
+                                      peer_name);
+                }
+            }
+        }
+    }
+}
+
+void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
+    log_recv(constants::msg_type::Q_ECHO_TYPE, msg.payload, msg.sender);
+
+    MsgKey key = std::make_tuple(
+        msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    received_q_echos[key].insert(msg.sender);
+
+    if (received_q_echos[key].size() >= f + 1 &&
+        !sent_ready[msg.payload.broadcast_id]) {
+        sent_ready[msg.payload.broadcast_id] = true;
+        MsgReady ready_message(id, msg.payload);
+
+        for (auto const &peer_name : nodes_names) {
+            if (peer_name == this->id) {
+                log_send_self(constants::msg_type::READY_TYPE,
+                              ready_message.payload,
+                              this->id);
+                handle_ready(std::move(ready_message), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(ready_message,
+                              (salticidae::PeerId)name_to_peer[peer_name],
+                              peer_name);
+        }
+    }
+}
+
+void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
+    log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
+    MsgKey key = std::make_tuple(
+        msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    received_readies[key].insert(msg.sender);
+
+    // Idea/Optimization: if we get f+1 readies before going into recovery mode, we can keep track of that and once this process enters recovery mode, it first sends out readies.
+    if (this->recovery_enabled[key] && received_readies[key].size() >= f + 1 && !sent_ready[msg.payload.broadcast_id]) {
+        sent_ready[msg.payload.broadcast_id] = true;
+        MsgReady ready_message(id, msg.payload);
+        
+        for (auto const &peer_name : nodes_names) {
+            if (peer_name == this->id) {
+                log_send_self(constants::msg_type::READY_TYPE,
+                              ready_message.payload,
+                              this->id);
+                handle_ready(std::move(ready_message), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(ready_message,
+                              (salticidae::PeerId)name_to_peer[peer_name],
+                              peer_name);
+        }
+    }
+
+    if (received_readies[key].size() >= 2 * f + 1 &&
+        delivered_messages.find(key) == delivered_messages.end()) {
+        log_deliver(msg.payload);
+        delivered_messages.insert(key);
+        delivered_payload_by_bid[msg.payload.broadcast_id] = msg.payload;
+    }
+}
+
+void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
+    log_recv(constants::msg_type::RECOVER_TYPE,
+             RecoverTagToString(msg.tag),
+             msg.payload,
+             msg.sender);
+    MsgKey key = std::make_tuple(
+        msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+
+    received_recoveries[key].insert(msg.sender);
+    switch (msg.tag) {
+    case RecoverTag::RECOVERY: {
+        this->received_recoveries_with_recovery_tag[key].insert(msg.sender);
+    }
+    default: {
+    }
+    }
+
+    // Send DELIVERED logic.
+    bool delivered_message_for_current_broadcast_id =
+    (delivered_payload_by_bid.find(msg.payload.broadcast_id) !=
+    delivered_payload_by_bid.end());
+    bool sent_delivered_to_sender_process = sent_delivered[msg.payload.broadcast_id][msg.sender];
+    const std::string &recover_sender = msg.sender;
+    if (delivered_message_for_current_broadcast_id &&
+        !sent_delivered_to_sender_process) {
+        if (sent_delivered.find(msg.payload.broadcast_id) == sent_delivered.end()) {
+            sent_delivered[msg.payload.broadcast_id] = std::map<std::string, bool>();
+        }
+        sent_delivered[msg.payload.broadcast_id][msg.sender] = true;
+
+        MsgDelivered msg_delivered(this->id, msg.payload);
+        this->SendMessage(msg_delivered,
+                          (salticidae::PeerId)name_to_peer[recover_sender],
+                          recover_sender);
+    }
+
+    // TODO: Is the delivered_message_for_current_broadcast_id required here? What happens if a process times-out later than other processes but it still does not deliver before timing out? Shouldn't be able to process messages sent by the other processes in the meantime?
+    if (received_recoveries[key].size() >= f + 1) {
+        this->recovery_enabled[key] = true;
+        // In this case, this process should start consuming the messages sent
+        // in recovery by the other processes (e.g., processes in S_ECHO_REC
+        // sending their echoes).
+        this->process_messages_received_prior_recovery();
+    }
+
+    if (this->recovery_enabled[key] && received_recoveries_with_recovery_tag[key].size() >= (f + 1) &&
+        !sent_echoes_in_recovery[msg.payload.broadcast_id]) {
+        
+        sent_echoes_in_recovery[msg.payload.broadcast_id] = true;
+        
+        const MsgKey current_key =
+            first_received_send_per_bid[msg.payload.broadcast_id];
+        Payload payload(std::get<1>(current_key),
+                        std::get<2>(current_key),
+                        std::get<0>(current_key));
+        MsgEcho echo_message(this->id, payload);
+
+        if (!sent_echo[msg.payload.broadcast_id]) {
+            sent_echo[msg.payload.broadcast_id] = true;
+            // It could happen that this process never received <SEND>. In
+            // original Bracha, if one process BRB-delivers, then all other
+            // (correct) processes will BRB-deliver due to the READY
+            // AMPLIFICATION even if some of those processes never received
+            // <SEND> message. However, we also have READY amplification in this
+            // protocol (only during recovery though), so we technically have
+            // the same behavior as the original Bracha.
+            if (first_received_send_per_bid.find(msg.payload.broadcast_id) !=
+                first_received_send_per_bid.end()) {
+                // Send ECHO to all peers in S_ECHO_RECOVERY.
+                for (const auto &peer_name : echo_peers_names_recovery) {
+                    if (peer_name.compare(this->id) == 0) {
+                        log_send_self(constants::msg_type::ECHO_TYPE,
+                                      echo_message.payload,
+                                      peer_name);
+                        handle_echo(std::move(echo_message), PeerNet::conn_t{});
+                        continue;
+                    }
+                    this->SendMessage(
+                        echo_message,
+                        (salticidae::PeerId)name_to_peer[peer_name],
+                        peer_name);
+                }
+            }
+        } else {
+            std::vector<std::string> S_ECHO_REC_minus_S_ECHO;
+            std::set_difference(this->echo_peers_names_recovery.begin(),
+                                this->echo_peers_names_recovery.end(),
+                                this->echo_peers_names_optimistic.begin(),
+                                this->echo_peers_names_optimistic.end(),
+                                std::inserter(S_ECHO_REC_minus_S_ECHO,
+                                              S_ECHO_REC_minus_S_ECHO.begin()));
+
+            for (const auto &peer_name : S_ECHO_REC_minus_S_ECHO) {
+                if (peer_name.compare(this->id) == 0) {
+                    log_send_self(constants::msg_type::ECHO_TYPE,
+                                  echo_message.payload,
+                                  peer_name);
+                    handle_echo(std::move(echo_message), PeerNet::conn_t{});
+                    continue;
+                }
+                this->SendMessage(echo_message,
+                                  (salticidae::PeerId)name_to_peer[peer_name],
+                                  peer_name);
+            }
+        }
+    }
+}
+
+void OptiBRB::handle_delivered(MsgDelivered &&msg,
+                               const PeerNet::conn_t &conn) {
+    log_recv(constants::msg_type::DELIVERED_TYPE, msg.payload, msg.sender);
+    MsgKey key = std::make_tuple(
+        msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    received_deliveries[key].insert(msg.sender);
+
+    bool delivered_message_for_current_broadcast_id =
+        (delivered_payload_by_bid.find(msg.payload.broadcast_id) !=
+         delivered_payload_by_bid.end());
+    if (received_deliveries[key].size() >= f + 1 &&
+        !delivered_message_for_current_broadcast_id) {
+        log_deliver(msg.payload);
+        delivered_messages.insert(key);
+        delivered_payload_by_bid[msg.payload.broadcast_id] = msg.payload;
+    }
+}
+
+void OptiBRB::handle_timeout(const MsgKey &key, const Payload &payload) {
+    if (this->delivered_messages.find(key) == this->delivered_messages.end()) {
+        this->recovery_enabled[key] = true;
+
+        // Send [RECOVERY, Q] to the peers in S_SEND_RECOVERY.
+        MsgRecover recover_msg_to_recovery_committee(
+            this->id, payload, RecoverTag::RECOVERY);
+        for (auto const &peer_name : send_peers_names_recovery) {
+            if (peer_name.compare(this->id) == 0) {
+                log_send_self(constants::msg_type::RECOVER_TYPE,
+                    recover_msg_to_recovery_committee.payload,
+                    this->id);
+                handle_recover(std::move(recover_msg_to_recovery_committee), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(recover_msg_to_recovery_committee,
+                              (salticidae::PeerId)name_to_peer[peer_name],
+                              peer_name);
+        }
+
+        // Send [RECOVERY, Pi] to the peers not in S_SEND_RECOVERY.
+        std::vector<std::string> pi_minus_S_SEND_REC;
+        std::set_difference(
+            this->nodes_names.begin(),
+            this->nodes_names.end(),
+            send_peers_names_recovery.begin(),
+            send_peers_names_recovery.end(),
+            std::inserter(pi_minus_S_SEND_REC, pi_minus_S_SEND_REC.begin()));
+
+        MsgRecover recover_msg_to_others(this->id, payload, RecoverTag::OTHERS);
+
+        for (auto const &peer_name : pi_minus_S_SEND_REC) {
+            if (peer_name.compare(this->id) == 0) {
+                log_send_self(constants::msg_type::RECOVER_TYPE,
+                    recover_msg_to_others.payload,
+                    this->id);
+                handle_recover(std::move(recover_msg_to_recovery_committee), PeerNet::conn_t{});
+                continue;
+            }
+            this->SendMessage(recover_msg_to_others,
+                              (salticidae::PeerId)name_to_peer[peer_name],
+                              peer_name);
+        }
+    }
+}
+
+void OptiBRB::process_messages_received_prior_recovery() {
+    while (!messages_received_prior_recovery.empty()) {
+        MsgEcho echo = std::move(messages_received_prior_recovery.front());
+        messages_received_prior_recovery.pop();
+        handle_echo(std::move(echo), PeerNet::conn_t{});
+    }
+}

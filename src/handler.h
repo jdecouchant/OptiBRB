@@ -38,6 +38,8 @@ class Handler {
 			return constants::msg_type::SEND_TYPE;  // Will be handled specially with tag info (see below)
 		} else if constexpr (std::is_same_v<T, MsgDelivered>) {
 			return constants::msg_type::DELIVERED_TYPE;
+		} else if constexpr (std::is_same_v<T, MsgRecover_DEPRECATED>) {
+			return constants::msg_type::RECOVER_TYPE;
 		} else if constexpr (std::is_same_v<T, MsgRecover>) {
 			return constants::msg_type::RECOVER_TYPE;
 		} else {
@@ -63,14 +65,14 @@ class Handler {
 				}
 			}
             return std::string(get_message_type_name<T>()) + ", " + tag_str;
-        } else if constexpr (std::is_same_v<T, MsgRecover>) {
+        } else if constexpr (std::is_same_v<T, MsgRecover_DEPRECATED>) {
 			std::string tag_str = "";
 			switch (message.tag) {
-				case RecoverTag::SEND_SET: {
+				case RecoverTag_DEPRECATED::SEND_SET: {
 					tag_str = constants::msg_type::SEND_TYPE;
 					break;
 				}
-				case RecoverTag::ECHO_SET: {
+				case RecoverTag_DEPRECATED::ECHO_SET: {
 					tag_str = constants::msg_type::ECHO_TYPE;
 					break;
 				}
@@ -106,7 +108,7 @@ class Handler {
 	PeerNet pnet;
 
 	std::mt19937 gen{std::random_device{}()};
-    std::bernoulli_distribution dist{0.5};
+    std::bernoulli_distribution dist{0.01};
 
 	const std::string malicious_message = constants::MALICIOUS_MESSAGE;
   public:
@@ -122,7 +124,7 @@ class Handler {
 		// Still have to decide when to choose which.
 		std::string msg_type = format_message_tag(message);
 		bool success = false;
-		if constexpr (std::is_same<T, MsgRecover>::value) {
+		if constexpr (std::is_same<T, MsgRecover_DEPRECATED>::value) {
 			success = this->pnet.send_msg(message, pid);
 			if (success) {
 				printf("%s <%s, bid=%s> to %s\n", constants::log::SEND_LOG, msg_type.c_str(), message.broadcast_id.c_str(), peer_name.c_str());
@@ -135,7 +137,7 @@ class Handler {
 
 		std::string payload_message;
 		std::string payload_broadcast_id;
-		if constexpr (!std::is_same<T, MsgRecover>::value) {
+		if constexpr (!std::is_same<T, MsgRecover_DEPRECATED>::value) {
 			payload_message = message.payload.message;
 			payload_broadcast_id = message.payload.broadcast_id;
 		}
@@ -171,6 +173,10 @@ class Handler {
 					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
 					MsgDelivered delivered_message(this->id, current_payload);
 					success = this->pnet.send_msg(delivered_message, pid);
+				} else if constexpr (std::is_same<T, MsgRecover>::value) {
+					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
+					MsgRecover recover_message(this->id, current_payload, message.tag);
+					success = this->pnet.send_msg(recover_message, pid);
 				}
 			}
         }
@@ -191,6 +197,7 @@ class Handler {
 	void log_deliver(const Payload& p);
 
 	std::string SendTagToString(SendTag st);
+	std::string RecoverTag_DEPRECATEDToString(RecoverTag_DEPRECATED st);
 	std::string RecoverTagToString(RecoverTag st);
 };
 

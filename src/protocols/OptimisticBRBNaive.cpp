@@ -1,10 +1,15 @@
 #include "OptimisticBRBNaive.h"
+#include "../constants.h"
 #include "../handler.h"
 #include "../message.h"
-#include "../constants.h"
 #include <algorithm>
 
-OptimisticBRBHandlerNaive::OptimisticBRBHandlerNaive(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
+OptimisticBRBHandlerNaive::OptimisticBRBHandlerNaive(std::string &id,
+                                                     std::string addr, int port,
+                                                     PeerNet::Config pconf,
+                                                     std::vector<Peer> peers,
+                                                     bool is_byzantine, int f)
+    : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
     this->pnet.reg_handler(salticidae::generic_bind(
         &OptimisticBRBHandlerNaive::handle_send, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(
@@ -68,11 +73,14 @@ void OptimisticBRBHandlerNaive::init_broadcast() {
 
     for (auto const &peer_name : send_peers_names_optimistic) {
         if (peer_name.compare(this->id) == 0) {
-            log_send_self(constants::msg_type::SEND_TYPE, constants::TAG_OPTIMISTIC, payload, peer_name);
+            log_send_self(constants::msg_type::SEND_TYPE,
+                          constants::TAG_OPTIMISTIC, payload, peer_name);
             handle_send(std::move(send_optimistic), PeerNet::conn_t{});
             continue;
         }
-        this->SendMessage(send_optimistic, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+        this->SendMessage(send_optimistic,
+                          (salticidae::PeerId)name_to_peer[peer_name],
+                          peer_name);
     }
 
     for (auto const &peer_name : send_peers_names_recovery) {
@@ -82,51 +90,66 @@ void OptimisticBRBHandlerNaive::init_broadcast() {
             continue;
         }
         if (peer_name.compare(this->id) == 0) {
-            log_send_self(constants::msg_type::SEND_TYPE, constants::TAG_RECOVERY, payload, peer_name);
+            log_send_self(constants::msg_type::SEND_TYPE,
+                          constants::TAG_RECOVERY, payload, peer_name);
             handle_send(std::move(send_recovery), PeerNet::conn_t{});
             continue;
         }
-        this->SendMessage(send_recovery, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+        this->SendMessage(send_recovery,
+                          (salticidae::PeerId)name_to_peer[peer_name],
+                          peer_name);
         fflush(stdout);
     }
 }
 
-void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
-    log_recv(constants::msg_type::SEND_TYPE, SendTagToString(msg.tag), msg.payload, msg.sender);
+void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg,
+                                            const PeerNet::conn_t &conn) {
+    log_recv(constants::msg_type::SEND_TYPE, SendTagToString(msg.tag),
+             msg.payload, msg.sender);
 
     if (!this->received_send) {
         this->received_send = true;
         this->received_send_payload = msg.payload.message;
     }
 
-    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender,
+                                 msg.payload.message);
     std::thread([this, key]() {
-        std::this_thread::sleep_for(std::chrono::seconds(constants::RECOVERY_TIMEOUT_S));
+        std::this_thread::sleep_for(
+            std::chrono::seconds(constants::RECOVERY_TIMEOUT_S));
 
         this->recovery_mode = true;
 
         bool delivered = false;
         {
             std::lock_guard<std::mutex> lock(this->delivery_mutex);
-            if (this->delivered_messages.find(key) != this->delivered_messages.end()) {
+            if (this->delivered_messages.find(key) !=
+                this->delivered_messages.end()) {
                 delivered = true;
             }
         }
 
         if (delivered) {
-            printf("%s Delivered a message. Informing others about that.\n", constants::log::INFO_LOG);
+            printf("%s Delivered a message. Informing others about that.\n",
+                   constants::log::INFO_LOG);
             fflush(stdout);
             MsgKey delivered_message_key = *delivered_messages.begin();
-            Payload payload(std::get<1>(delivered_message_key), std::get<2>(delivered_message_key), std::get<0>(delivered_message_key));
+            Payload payload(std::get<1>(delivered_message_key),
+                            std::get<2>(delivered_message_key),
+                            std::get<0>(delivered_message_key));
             MsgDelivered delivered_message(id, payload);
             for (auto const &peer_name : nodes_names) {
                 if (peer_name == this->id) {
                     continue;
                 }
-                this->SendMessage(delivered_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+                this->SendMessage(delivered_message,
+                                  (salticidae::PeerId)name_to_peer[peer_name],
+                                  peer_name);
             }
         } else {
-            printf("%s Timed out and I didn't deliver. Moving to recovery mode.\n", constants::log::INFO_LOG);
+            printf(
+                "%s Timed out and I didn't deliver. Moving to recovery mode.\n",
+                constants::log::INFO_LOG);
             fflush(stdout);
         }
 
@@ -137,62 +160,82 @@ void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg, const PeerNet:
             sent_echo[std::get<0>(key)] = true;
             for (auto const &peer_name : echo_peers_names_recovery) {
                 if (peer_name.compare(this->id) == 0) {
-                    log_send_self(constants::msg_type::ECHO_TYPE, echo_message.payload, peer_name);
+                    log_send_self(constants::msg_type::ECHO_TYPE,
+                                  echo_message.payload, peer_name);
                     handle_echo(std::move(echo_message), PeerNet::conn_t{});
                     continue;
                 }
-                this->SendMessage(echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+                this->SendMessage(echo_message,
+                                  (salticidae::PeerId)name_to_peer[peer_name],
+                                  peer_name);
             }
         } else {
             for (auto const &peer_name : echo_peers_names_recovery) {
-                if (find(echo_peers_names_optimistic.begin(), echo_peers_names_optimistic.end(), peer_name) != echo_peers_names_optimistic.end()) {
+                if (find(echo_peers_names_optimistic.begin(),
+                         echo_peers_names_optimistic.end(),
+                         peer_name) != echo_peers_names_optimistic.end()) {
                     continue;
                 }
                 if (peer_name.compare(this->id) == 0) {
-                    log_send_self(constants::msg_type::ECHO_TYPE, echo_message.payload, peer_name);
+                    log_send_self(constants::msg_type::ECHO_TYPE,
+                                  echo_message.payload, peer_name);
                     handle_echo(std::move(echo_message), PeerNet::conn_t{});
                     continue;
                 }
-                this->SendMessage(echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+                this->SendMessage(echo_message,
+                                  (salticidae::PeerId)name_to_peer[peer_name],
+                                  peer_name);
             }
         }
 
         // Q-ECHO Phase
         if (sent_q_echo[std::get<0>(key)]) {
-            Payload payload(std::get<1>(key), std::get<2>(key), std::get<0>(key));
+            Payload payload(std::get<1>(key), std::get<2>(key),
+                            std::get<0>(key));
             MsgQEcho q_echo_message(id, payload);
             for (auto const &peer_name : echo_peers_names_recovery) {
-                if (find(echo_peers_names_optimistic.begin(), echo_peers_names_optimistic.end(), peer_name) != echo_peers_names_optimistic.end()) {
+                if (find(echo_peers_names_optimistic.begin(),
+                         echo_peers_names_optimistic.end(),
+                         peer_name) != echo_peers_names_optimistic.end()) {
                     continue;
                 }
                 if (peer_name == this->id) {
-                    log_send_self(constants::msg_type::Q_ECHO_TYPE, q_echo_message.payload, this->id);
+                    log_send_self(constants::msg_type::Q_ECHO_TYPE,
+                                  q_echo_message.payload, this->id);
                     handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
                     continue;
                 }
-                this->SendMessage(q_echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+                this->SendMessage(q_echo_message,
+                                  (salticidae::PeerId)name_to_peer[peer_name],
+                                  peer_name);
             }
         }
     }).detach();
 
-    if (msg.tag == SendTag::OPTIMISTIC && !sent_echo[msg.payload.broadcast_id]) {
+    if (msg.tag == SendTag::OPTIMISTIC &&
+        !sent_echo[msg.payload.broadcast_id]) {
         sent_echo[msg.payload.broadcast_id] = true;
         MsgEcho echo_message(id, msg.payload);
         for (auto const &peer_name : echo_peers_names_optimistic) {
             if (peer_name.compare(this->id) == 0) {
-                log_send_self(constants::msg_type::ECHO_TYPE, echo_message.payload, peer_name);
+                log_send_self(constants::msg_type::ECHO_TYPE,
+                              echo_message.payload, peer_name);
                 handle_echo(std::move(echo_message), PeerNet::conn_t{});
                 continue;
             }
-            this->SendMessage(echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+            this->SendMessage(echo_message,
+                              (salticidae::PeerId)name_to_peer[peer_name],
+                              peer_name);
         }
     }
 }
 
-void OptimisticBRBHandlerNaive::handle_delivered(MsgDelivered &&msg, const PeerNet::conn_t &conn) {
+void OptimisticBRBHandlerNaive::handle_delivered(MsgDelivered &&msg,
+                                                 const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::DELIVERED_TYPE, msg.payload, msg.sender);
 
-    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender,
+                                 msg.payload.message);
     received_delivered[key].insert(msg.sender);
 
     if (received_delivered[key].size() >= f + 1 &&
@@ -202,73 +245,94 @@ void OptimisticBRBHandlerNaive::handle_delivered(MsgDelivered &&msg, const PeerN
     }
 }
 
-void OptimisticBRBHandlerNaive::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
+void OptimisticBRBHandlerNaive::handle_echo(MsgEcho &&msg,
+                                            const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::ECHO_TYPE, msg.payload, msg.sender);
 
-    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender,
+                                 msg.payload.message);
     received_echos[key].insert(msg.sender);
 
-    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_q_echo[msg.payload.broadcast_id]) {
+    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) &&
+        !sent_q_echo[msg.payload.broadcast_id]) {
         sent_q_echo[msg.payload.broadcast_id] = true;
         MsgQEcho q_echo_message(id, msg.payload);
         if (recovery_mode) {
             for (auto const &peer_name : q_echo_peers_names_recovery) {
                 if (peer_name == this->id) {
-                    log_send_self(constants::msg_type::Q_ECHO_TYPE, q_echo_message.payload, this->id);
+                    log_send_self(constants::msg_type::Q_ECHO_TYPE,
+                                  q_echo_message.payload, this->id);
                     handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
                     continue;
                 }
-                this->SendMessage(q_echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+                this->SendMessage(q_echo_message,
+                                  (salticidae::PeerId)name_to_peer[peer_name],
+                                  peer_name);
             }
         } else {
             for (auto const &peer_name : q_echo_peers_names_optimistic) {
                 if (peer_name == this->id) {
-                    log_send_self(constants::msg_type::Q_ECHO_TYPE, q_echo_message.payload, this->id);
+                    log_send_self(constants::msg_type::Q_ECHO_TYPE,
+                                  q_echo_message.payload, this->id);
                     handle_q_echo(std::move(q_echo_message), PeerNet::conn_t{});
                     continue;
                 }
-                this->SendMessage(q_echo_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+                this->SendMessage(q_echo_message,
+                                  (salticidae::PeerId)name_to_peer[peer_name],
+                                  peer_name);
             }
         }
     }
 }
 
-void OptimisticBRBHandlerNaive::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
+void OptimisticBRBHandlerNaive::handle_q_echo(MsgQEcho &&msg,
+                                              const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::Q_ECHO_TYPE, msg.payload, msg.sender);
 
-    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender,
+                                 msg.payload.message);
     received_q_echos[key].insert(msg.sender);
 
-    if (received_q_echos[key].size() >= f + 1 && !sent_ready[msg.payload.broadcast_id]) {
+    if (received_q_echos[key].size() >= f + 1 &&
+        !sent_ready[msg.payload.broadcast_id]) {
         sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
         for (auto const &peer_name : nodes_names) {
             if (peer_name == this->id) {
-                log_send_self(constants::msg_type::READY_TYPE, ready_message.payload, this->id);
+                log_send_self(constants::msg_type::READY_TYPE,
+                              ready_message.payload, this->id);
                 handle_ready(std::move(ready_message), PeerNet::conn_t{});
                 continue;
             }
-            this->SendMessage(ready_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+            this->SendMessage(ready_message,
+                              (salticidae::PeerId)name_to_peer[peer_name],
+                              peer_name);
         }
     }
 }
 
-void OptimisticBRBHandlerNaive::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
+void OptimisticBRBHandlerNaive::handle_ready(MsgReady &&msg,
+                                             const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
 
-    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender,
+                                 msg.payload.message);
     received_readys[key].insert(msg.sender);
 
-    if (received_readys[key].size() >= f + 1 && !sent_ready[msg.payload.broadcast_id]) {
+    if (received_readys[key].size() >= f + 1 &&
+        !sent_ready[msg.payload.broadcast_id]) {
         sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
         for (auto const &peer_name : nodes_names) {
             if (peer_name == this->id) {
-                log_send_self(constants::msg_type::READY_TYPE, ready_message.payload, this->id);
+                log_send_self(constants::msg_type::READY_TYPE,
+                              ready_message.payload, this->id);
                 handle_ready(std::move(ready_message), PeerNet::conn_t{});
                 continue;
             }
-            this->SendMessage(ready_message, (salticidae::PeerId)name_to_peer[peer_name], peer_name);
+            this->SendMessage(ready_message,
+                              (salticidae::PeerId)name_to_peer[peer_name],
+                              peer_name);
         }
     }
 

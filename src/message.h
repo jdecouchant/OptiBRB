@@ -15,10 +15,15 @@ enum class SendTag : uint8_t {
   OTHERS = 2
 };
 
-enum class RecoverTag : uint8_t {
+enum class RecoverTag_DEPRECATED : uint8_t {
   SEND_SET = 0,
   ECHO_SET = 1,
   OTHERS = 2
+};
+
+enum class RecoverTag : uint8_t {
+  RECOVERY = 0,
+  OTHERS = 1
 };
 
 struct Payload {
@@ -200,18 +205,46 @@ struct MsgDelivered {
   }
 };
 
-struct MsgRecover {
+struct MsgRecover_DEPRECATED {
   static const uint8_t opcode = 0x6;
   DataStream serialized;
   std::string sender;
   std::string broadcast_id;
-  RecoverTag tag;
+  RecoverTag_DEPRECATED tag;
 
-  MsgRecover(const std::string &sender, const std::string &broadcast_id, RecoverTag tag) : sender(sender), broadcast_id(broadcast_id), tag(tag) {
+  MsgRecover_DEPRECATED(const std::string &sender, const std::string &broadcast_id, RecoverTag_DEPRECATED tag) : sender(sender), broadcast_id(broadcast_id), tag(tag) {
     serialized << htole((uint32_t)sender.length());
     serialized << sender;
     serialized << htole((uint32_t)broadcast_id.length());
     serialized << broadcast_id;
+    serialized << static_cast<uint8_t>(tag);
+  }
+
+  MsgRecover_DEPRECATED(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+    s >> len;
+    len = letoh(len);
+    broadcast_id = std::string((const char *)s.get_data_inplace(len), len);
+    uint8_t tag_val;
+    s >> tag_val;
+    tag = static_cast<RecoverTag_DEPRECATED>(tag_val);
+  }
+};
+
+struct MsgRecover {
+  static const uint8_t opcode = 0x7;
+  DataStream serialized;
+  std::string sender;
+  Payload payload;
+  RecoverTag tag;
+
+  MsgRecover(const std::string &sender, const Payload &payload, RecoverTag tag) : sender(sender), payload(payload), tag(tag) {
+    serialized << htole((uint32_t)sender.length());
+    serialized << sender;
+    payload.serialize(serialized);
     serialized << static_cast<uint8_t>(tag);
   }
 
@@ -220,9 +253,7 @@ struct MsgRecover {
     s >> len;
     len = letoh(len);
     sender = std::string((const char *)s.get_data_inplace(len), len);
-    s >> len;
-    len = letoh(len);
-    broadcast_id = std::string((const char *)s.get_data_inplace(len), len);
+    payload.deserialize(s);
     uint8_t tag_val;
     s >> tag_val;
     tag = static_cast<RecoverTag>(tag_val);

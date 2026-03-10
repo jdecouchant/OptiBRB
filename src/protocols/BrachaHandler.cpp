@@ -2,7 +2,6 @@
 #include "../constants.h"
 #include "salticidae/network.h"
 
-#include <cstdio>
 #include <cmath>
 #include <utility>
 

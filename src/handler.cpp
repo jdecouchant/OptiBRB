@@ -14,6 +14,7 @@ const uint8_t MsgReady::opcode;
 const uint8_t MsgQEcho::opcode;
 const uint8_t MsgSendWithTag::opcode;
 const uint8_t MsgDelivered::opcode;
+const uint8_t MsgRecover_DEPRECATED::opcode;
 const uint8_t MsgRecover::opcode;
 
 Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : pnet(pec, pconf) {
@@ -78,6 +79,7 @@ void Handler::log_send_self(const char* type, const std::string& tag, const Payl
     fflush(stdout);
 }
 
+// Log sending RECOVER to the process itself.
 void Handler::log_send_self_recover(const std::string& tag, const std::string& bid, const std::string& to) {
     printf("%s <%s, %s, bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::RECOVER_TYPE, tag.c_str(), bid.c_str(), to.c_str());
     fflush(stdout);
@@ -102,13 +104,24 @@ std::string Handler::SendTagToString(SendTag st) {
     }
 }
 
-std::string Handler::RecoverTagToString(RecoverTag rt) {
+std::string Handler::RecoverTag_DEPRECATEDToString(RecoverTag_DEPRECATED rt) {
     switch (rt) {
-        case RecoverTag::SEND_SET: {
+        case RecoverTag_DEPRECATED::SEND_SET: {
             return constants::msg_type::SEND_TYPE;
         }
-        case RecoverTag::ECHO_SET: {
+        case RecoverTag_DEPRECATED::ECHO_SET: {
             return constants::msg_type::ECHO_TYPE;
+        }
+        default: {
+            return constants::TAG_OTHERS;
+        }
+    }
+}
+
+std::string Handler::RecoverTagToString(RecoverTag rt) {
+    switch (rt) {
+        case RecoverTag::RECOVERY: {
+            return constants::TAG_RECOVERY;
         }
         default: {
             return constants::TAG_OTHERS;

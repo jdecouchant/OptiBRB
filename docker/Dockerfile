@@ -22,8 +22,7 @@ COPY src/ /app/src/
 
 RUN g++ -std=c++17 \
     src/main.cpp \
-    src/protocols/OptimisticBRB.cpp \
-    src/protocols/OptimisticBRBNaive.cpp \
+    src/protocols/OptiBRB.cpp \
     src/protocols/StreamlinedBrachaHandler.cpp \
     src/protocols/BrachaHandler.cpp \
     src/handler.cpp \
