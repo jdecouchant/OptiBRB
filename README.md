@@ -2,6 +2,7 @@
 
 - **Dependencies**: Docker, Docker Compose, Go (for the test harness).
 - **Run the tests**:
+  - `git submodule update --init --recursive`
   - `cd test`
   - `go run .` (or `go run . -runs=N -config=configs/config.json`)
 - **What happens**:
