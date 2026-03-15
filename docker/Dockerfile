@@ -28,19 +28,9 @@ RUN cd libhotstuff && \
     make -j$(nproc)
 
 # 3. Build your main application
+COPY CMakeLists.txt /app/
 COPY src/ /app/src/
-RUN g++ -std=c++17 \
-    src/main.cpp \
-    src/protocols/OptiBRB.cpp \
-    src/protocols/StreamlinedBrachaHandler.cpp \
-    src/protocols/BrachaHandler.cpp \
-    src/handler.cpp \
-    -o main \
-    -I/usr/local/include \
-    -I/app/libhotstuff/include \
-    -L/usr/local/lib \
-    -L/app/libhotstuff \
-    -lsalticidae -lhotstuff -luv -lssl -lcrypto
+RUN cmake -DCMAKE_BUILD_TYPE=Release -B build . && cmake --build build -j$(nproc)
 
 # Stage 2: Runtime environment
 FROM ubuntu:22.04
@@ -54,7 +44,7 @@ RUN apt-get update && apt-get install -y \
 WORKDIR /app
 
 # Copy the main binary and hotstuff examples/tools
-COPY --from=builder /app/main .
+COPY --from=builder /app/build/main .
 COPY --from=builder /app/libhotstuff/examples/hotstuff-app /usr/local/bin/
 COPY --from=builder /app/libhotstuff/examples/hotstuff-client /usr/local/bin/
 COPY --from=builder /app/libhotstuff/hotstuff-keygen /usr/local/bin/

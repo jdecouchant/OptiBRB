@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.16)
+project(brb_protocols LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_executable(main
+    src/main.cpp
+    src/handler.cpp
+    src/protocols/BrachaHandler.cpp
+    src/protocols/StreamlinedBrachaHandler.cpp
+    src/protocols/OptiBRB.cpp
+    src/protocols/OptimisticBRB.cpp
+    src/protocols/OptimisticBRBNaive.cpp
+)
+
+target_include_directories(main PRIVATE
+    /usr/local/include
+    /app/libhotstuff/include
+)
+
+target_link_directories(main PRIVATE
+    /usr/local/lib
+    /app/libhotstuff
+)
+
+target_link_libraries(main PRIVATE
+    salticidae
+    hotstuff
+    uv
+    ssl
+    crypto
+)
