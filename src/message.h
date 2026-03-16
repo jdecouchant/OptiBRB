@@ -260,4 +260,28 @@ struct MsgRecover {
   }
 };
 
+struct MsgReport {
+  static const uint8_t opcode = 0x8;
+  DataStream serialized;
+  std::string sender;
+  std::string observation;
+
+  MsgReport(const std::string &sender, const std::string &observation) : sender(sender), observation(observation) {
+    serialized << htole((uint32_t)sender.length());
+    serialized << sender;
+    serialized << htole((uint32_t)observation.length());
+    serialized << observation;
+  }
+
+  MsgReport(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    sender = std::string((const char *)s.get_data_inplace(len), len);
+    s >> len;
+    len = letoh(len);
+    observation = std::string((const char *)s.get_data_inplace(len), len);
+  }
+};
+
 #endif // MESSAGE_H

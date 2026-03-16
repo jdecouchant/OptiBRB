@@ -9,6 +9,7 @@
 #include "message.h"
 #include "salticidae/network.h"
 
+using salticidae::bytearray_t;
 using PeerNet = salticidae::PeerNetwork<uint8_t>;
 
 using std::placeholders::_1;
@@ -94,7 +95,7 @@ class Handler {
     std::map<std::string, salticidae::PeerId> name_to_peer;
 
 	// (name, (address, port)) for all nodes.
-	std::map<std::string, std::pair<std::string, std::string>> name_to_address;
+	std::map<std::string, std::pair<std::string, int>> name_to_address;
 
 	std::map<std::string, std::string> address_to_name;
 

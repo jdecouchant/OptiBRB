@@ -17,16 +17,21 @@ add_executable(main
 target_include_directories(main PRIVATE
     /usr/local/include
     /app/libhotstuff/include
+    /app/libhotstuff/secp256k1/include
+    /usr/include
 )
 
 target_link_directories(main PRIVATE
     /usr/local/lib
     /app/libhotstuff
+    /app/libhotstuff/secp256k1/.libs
+    /usr/lib/aarch64-linux-gnu
 )
 
 target_link_libraries(main PRIVATE
     salticidae
     hotstuff
+    secp256k1
     uv
     ssl
     crypto

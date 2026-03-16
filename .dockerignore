@@ -1,0 +1,19 @@
+.git
+.gitmodules
+.cache
+.vscode
+.DS_Store
+build/
+
+# Solve the "CMake Cache directory different" error
+libhotstuff/CMakeCache.txt
+libhotstuff/CMakeFiles/
+salticidae/CMakeCache.txt
+salticidae/CMakeFiles/
+
+# Ignore generated build artifacts from previous local builds
+libhotstuff/libsecp256k1-prefix/
+libhotstuff/secp256k1/config.status
+libhotstuff/secp256k1/config.log
+libhotstuff/secp256k1/libtool
+libhotstuff/secp256k1/.libs/

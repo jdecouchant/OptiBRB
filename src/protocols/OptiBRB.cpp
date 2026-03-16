@@ -1,5 +1,9 @@
 #include "OptiBRB.h"
+#include "hotstuff/type.h"
+#include "hotstuff/liveness.h"
 #include <algorithm>
+#include <cstdint>
+#include <cstdio>
 #include <tuple>
 
 OptiBRB::OptiBRB(std::string &id,
@@ -22,6 +26,17 @@ OptiBRB::OptiBRB(std::string &id,
         salticidae::generic_bind(&OptiBRB::handle_recover, this, _1, _2));
     this->pnet.reg_handler(
         salticidae::generic_bind(&OptiBRB::handle_delivered, this, _1, _2));
+
+    // Setup for consensus.
+    this->pnet.reg_handler(
+        salticidae::generic_bind(&OptiBRB::handle_report, this, _1, _2));
+
+    // Process' id is of form `t%d-node-%d`, so derive ReplicaID from sorted position in nodes_names.
+    hotstuff::ReplicaID rid = (hotstuff::ReplicaID)std::distance(
+        this->nodes_names.begin(),
+        std::find(this->nodes_names.begin(), this->nodes_names.end(), id));       
+    
+    consensus = new HotStuffApp(1, rid, hotstuff::NetAddr(addr, port + 10000), new hotstuff::PaceMakerDummyFixed(0, -1), pec);
 
     const int Q = static_cast<int>(std::ceil((n + f + 1) / 2.0));
     for (int i = 0; i < Q + f; ++i) {
@@ -50,6 +65,15 @@ OptiBRB::OptiBRB(std::string &id,
     }
 
     usleep(constants::STARTUP_DELAY_US);
+
+    // Connect HotStuff peers after the startup delay, so all nodes' listeners are ready.
+    std::vector<std::tuple<hotstuff::NetAddr, hotstuff::bytearray_t, hotstuff::bytearray_t>> replicas;
+    for (const auto &name : this->nodes_names) {
+        auto &[peer_addr, peer_port_str] = this->name_to_address.at(name);
+        int h_port = peer_port_str + 10000;
+        replicas.push_back({hotstuff::NetAddr(peer_addr, h_port), {}, hotstuff::bytearray_t(32, 0)});
+    }
+    consensus->start(replicas, false);
 
     if (id.find(constants::BROADCASTER_NODE_ID) != std::string::npos) {
         init_broadcast();
@@ -297,6 +321,10 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         log_deliver(msg.payload);
         delivered_messages.insert(key);
         delivered_payload_by_bid[msg.payload.broadcast_id] = msg.payload;
+
+        if (delivered_messages.size() % 1 == 0) {
+            try_trigger_consensus();
+        }
     }
 }
 
@@ -423,6 +451,10 @@ void OptiBRB::handle_delivered(MsgDelivered &&msg,
         log_deliver(msg.payload);
         delivered_messages.insert(key);
         delivered_payload_by_bid[msg.payload.broadcast_id] = msg.payload;
+
+        if (delivered_messages.size() % 1 == 0) {
+            try_trigger_consensus();
+        }
     }
 }
 
@@ -477,5 +509,42 @@ void OptiBRB::process_messages_received_prior_recovery() {
         MsgEcho echo = std::move(messages_received_prior_recovery.front());
         messages_received_prior_recovery.pop();
         handle_echo(std::move(echo), PeerNet::conn_t{});
+    }
+}
+
+void OptiBRB::handle_report(MsgReport &&msg, const PeerNet::conn_t &conn) {
+    printf("[REPORT] Received: \"%s\" from %s\n", msg.observation.c_str(), msg.sender.c_str());
+    fflush(stdout);
+
+    hotstuff::uint256_t hash = salticidae::get_hash(msg.observation);
+    const std::string observation = msg.observation;
+    consensus->exec_command(hash, [this, observation](const hotstuff::Finality &fin) {
+        printf("[CONSENSUS] ordered observation=%s with hash=%s\n", observation.c_str(), hotstuff::get_hex(fin.cmd_hash).c_str());
+        fflush(stdout);
+    });
+}
+
+void OptiBRB::try_trigger_consensus() {
+    std::string hello = "Hello:" + this->id;
+    printf("[REPORT] broadcasting \"%s\"\n", hello.c_str());
+    MsgReport msg(this->id, hello);
+    for (const auto &name : this->nodes_names) {
+        if (name == this->id) {
+            handle_report(MsgReport(msg.sender, msg.observation), PeerNet::conn_t{});
+            continue;
+        }
+        this->pnet.send_msg(msg, this->name_to_peer.at(name));
+    }
+    // Send 2 dummy commands to flush the 3-chain pipeline so all real
+    // commands commit (3-chain HotStuff needs 3 extra blocks after the
+    // last real block before it gets a QC).
+    if (id.find(constants::BROADCASTER_NODE_ID) != std::string::npos) {
+        std::thread([this]() {
+            std::this_thread::sleep_for(
+                std::chrono::seconds(15));
+                consensus->exec_command(salticidae::get_hash(std::string("__flush_1")), [](const hotstuff::Finality &) {});
+                consensus->exec_command(salticidae::get_hash(std::string("__flush_1")), [](const hotstuff::Finality &) {});
+                consensus->exec_command(salticidae::get_hash(std::string("__flush_1")), [](const hotstuff::Finality &) {});
+        }).detach();
     }
 }

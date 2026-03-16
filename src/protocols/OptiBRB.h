@@ -4,6 +4,8 @@
 
 #include "../handler.h"
 #include "../message.h"
+#include "../consensus.h"
+#include "salticidae/stream.h"
 
 class OptiBRB: public Handler {
 private:
@@ -46,6 +48,10 @@ private:
     void init_broadcast();
     void handle_timeout(const MsgKey &key, const Payload &payload);
     void process_messages_received_prior_recovery();
+
+    HotStuffApp *consensus = nullptr;
+    void handle_report(MsgReport &&msg, const PeerNet::conn_t &conn);
+    void try_trigger_consensus();
 
 public:
     OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f);

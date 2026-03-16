@@ -16,6 +16,7 @@ const uint8_t MsgSendWithTag::opcode;
 const uint8_t MsgDelivered::opcode;
 const uint8_t MsgRecover_DEPRECATED::opcode;
 const uint8_t MsgRecover::opcode;
+const uint8_t MsgReport::opcode;
 
 Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : pnet(pec, pconf) {
     this->id = id;

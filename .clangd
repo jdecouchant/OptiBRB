@@ -1,9 +1,9 @@
 CompileFlags:
-  Add: [
-    "-std=c++17",
-    "-I/opt/homebrew/include",
-    "-I/usr/local/include",
-    "-I/Users/ciacu/Desktop/OptiBRB/salticidae/include",
-    "-I/Users/ciacu/Desktop/OptiBRB/libhotstuff/include",
-    "-I/Users/ciacu/Desktop/OptiBRB/src"
-  ]
+  Add:
+    - -I/Users/cciacu/Desktop/thesis/libhotstuff/include
+    - -I/Users/cciacu/Desktop/thesis/libhotstuff/salticidae/include
+    - -I/opt/homebrew/opt/openssl/include
+    - -I/opt/homebrew/opt/libuv/include
+    - -I/Users/cciacu/Desktop/thesis/libhotstuff/secp256k1/include
+  Remove:
+    - -I/app/libhotstuff/include
