@@ -9,6 +9,17 @@ using salticidae::DataStream;
 using salticidae::htole;
 using salticidae::letoh;
 
+// Start opcodes for these messages from 4 because the first 4 are reserved for Hotstuff.
+static const uint8_t msg_send_opcode = 0x04;
+static const uint8_t msg_echo_opcode = 0x05;
+static const uint8_t msg_ready_opcode = 0x06;
+static const uint8_t msg_qecho_opcode = 0x07;
+static const uint8_t msg_send_with_tag_opcode = 0x08;
+static const uint8_t msg_delivered_opcode = 0x09;
+static const uint8_t msg_recover_opcode_DEPRECATED = 0x0A;
+static const uint8_t msg_recover_opcode = 0x0B;
+static const uint8_t msg_report_opcode = 0x0C;
+
 enum class SendTag : uint8_t {
   OPTIMISTIC = 0,
   RECOVERY = 1,
@@ -75,7 +86,7 @@ struct Payload {
 };
   
 struct MsgSend {
-  static const uint8_t opcode = 0x0;
+  static const uint8_t opcode = msg_send_opcode;
   DataStream serialized;
   std::string sender;
   Payload payload;
@@ -96,7 +107,7 @@ struct MsgSend {
 };
   
 struct MsgEcho {
-  static const uint8_t opcode = 0x1;
+  static const uint8_t opcode = msg_echo_opcode;
   DataStream serialized;
   std::string sender;
   Payload payload;
@@ -117,7 +128,7 @@ struct MsgEcho {
 };
 
 struct MsgReady {
-  static const uint8_t opcode = 0x2;
+  static const uint8_t opcode = msg_ready_opcode;
   DataStream serialized;
   std::string sender;
   Payload payload;
@@ -138,7 +149,7 @@ struct MsgReady {
 };
 
 struct MsgQEcho {
-  static const uint8_t opcode = 0x3;
+  static const uint8_t opcode = msg_qecho_opcode;
   DataStream serialized;
   std::string sender;
   Payload payload;
@@ -159,7 +170,7 @@ struct MsgQEcho {
 };
 
 struct MsgSendWithTag {
-  static const uint8_t opcode = 0x4;
+  static const uint8_t opcode = msg_send_with_tag_opcode;
   DataStream serialized;
   std::string sender;
   Payload payload;
@@ -185,7 +196,7 @@ struct MsgSendWithTag {
 };
 
 struct MsgDelivered {
-  static const uint8_t opcode = 0x5;
+  static const uint8_t opcode = msg_delivered_opcode;
   DataStream serialized;
   std::string sender;
   Payload payload;
@@ -206,7 +217,7 @@ struct MsgDelivered {
 };
 
 struct MsgRecover_DEPRECATED {
-  static const uint8_t opcode = 0x6;
+  static const uint8_t opcode = msg_recover_opcode_DEPRECATED;
   DataStream serialized;
   std::string sender;
   std::string broadcast_id;
@@ -235,7 +246,7 @@ struct MsgRecover_DEPRECATED {
 };
 
 struct MsgRecover {
-  static const uint8_t opcode = 0x7;
+  static const uint8_t opcode = msg_recover_opcode;
   DataStream serialized;
   std::string sender;
   Payload payload;
@@ -261,7 +272,7 @@ struct MsgRecover {
 };
 
 struct MsgReport {
-  static const uint8_t opcode = 0x8;
+  static const uint8_t opcode = msg_report_opcode;
   DataStream serialized;
   std::string sender;
   std::string observation;
