@@ -58,6 +58,10 @@ var (
 	// Message <t0-node-0, "My message."> was delivered.
 	deliveryRegex = regexp.MustCompile(`Message <(.+?), "(.*?)", bid=(\S+?)> was delivered`)
 
+	// Matches consensus ordering lines:
+	// [CONSENSUS] ordered observation=Epoch: 1, message: Hello:t0-node-6 with hash=...
+	consensusRegex = regexp.MustCompile(`\[CONSENSUS\] ordered observation=Epoch: (\d+), message: (.+?) with hash=(\S+)`)
+
 	// Strip ANSI escape codes
 	ansiRegex = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 

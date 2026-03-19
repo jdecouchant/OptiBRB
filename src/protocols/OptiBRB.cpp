@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <tuple>
 
+const int trigger_consensus_threshold = 5;
+
 OptiBRB::OptiBRB(std::string &id,
                  std::string addr,
                  int port,
@@ -329,7 +331,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         delivered_messages.insert(key);
         delivered_payload_by_bid[msg.payload.broadcast_id] = msg.payload;
 
-        if (delivered_messages.size() % 1 == 0) {
+        if (delivered_messages.size() % trigger_consensus_threshold == 0) {
             try_trigger_consensus();
         }
     }
@@ -459,7 +461,7 @@ void OptiBRB::handle_delivered(MsgDelivered &&msg,
         delivered_messages.insert(key);
         delivered_payload_by_bid[msg.payload.broadcast_id] = msg.payload;
 
-        if (delivered_messages.size() % 1 == 0) {
+        if (delivered_messages.size() % trigger_consensus_threshold == 0) {
             try_trigger_consensus();
         }
     }
@@ -532,7 +534,7 @@ void OptiBRB::handle_report(MsgReport &&msg, const PeerNet::conn_t &conn) {
 }
 
 void OptiBRB::try_trigger_consensus() {
-    std::string hello = "Hello:" + this->id;
+    std::string hello = "Epoch: " + std::to_string(delivered_messages.size() / trigger_consensus_threshold) + ", message: " + "Hello:" + this->id;
     printf("[REPORT] broadcasting \"%s\"\n", hello.c_str());
     MsgReport msg(this->id, hello);
     for (const auto &name : this->nodes_names) {

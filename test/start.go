@@ -195,6 +195,13 @@ func waitForMessages(ctx context.Context, nodes []Node, config *Config) (string,
 			if !success {
 				return "", errors.New(reason)
 			}
+
+			consSuccess, consReason := verifyConsensus(nodes, config)
+			reason += consReason
+			if !consSuccess {
+				return "", errors.New(reason)
+			}
+
 			return reason, nil
 		case <-ctx.Done():
 			return "", ctx.Err()
