@@ -7,10 +7,11 @@ import (
 )
 
 type Config struct {
-	NumberOfNodes  int   `json:"number_of_nodes"`
-	Mode           int   `json:"mode"`
-	ByzantineNodes []int `json:"byzantine_nodes"`
-	F              int   `json:"f"`
+	NumberOfNodes   int   `json:"number_of_nodes"`
+	Mode            int   `json:"mode"`
+	ByzantineNodes  []int `json:"byzantine_nodes"`
+	F               int   `json:"f"`
+	NumberOfMessages int  `json:"number_of_messages"`
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -30,6 +31,10 @@ func loadConfig(path string) (*Config, error) {
 
 	if cfg.NumberOfNodes < 3*cfg.F+1 {
 		return nil, fmt.Errorf("Number of nodes is smaller than 3f+1 (%d < %d)", cfg.NumberOfNodes, 3*cfg.F+1)
+	}
+
+	if cfg.NumberOfMessages == 0 {
+		cfg.NumberOfMessages = 1
 	}
 
 	return &cfg, nil

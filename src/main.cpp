@@ -26,6 +26,7 @@ int main(int argc, char *argv[]) {
     std::string addr = argv[4];
     int port = atoi(argv[5]);
     int f = atoi(argv[6]);
+    int num_messages = std::atoi(argv[7]);
     const int number_of_peers = argc - constants::ARGUMENT_THRESHOLD;
 
     std::vector<Peer> peers;
@@ -69,7 +70,7 @@ int main(int argc, char *argv[]) {
             break;
         }
         case mode::OptiBRB: {
-            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, is_byzantine, f);
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, is_byzantine, f, num_messages);
             break;
         }
         default: {

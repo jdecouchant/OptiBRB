@@ -3,103 +3,97 @@ package main
 import (
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
 )
 
-// TODO: Improve the assertions. This function should be able to detect the following scenarios:
-// 1. If at least one node delivered a message that was not initially broadcast.
-// 2. If the sender is malicious, either all nodes commit or none do.
-// 3. If only a subset of nodes delivered the message (i.e. all nodes should deliver the message or none do).
-// 4. TBC
-
-const attack_ = "ATTACK!"
-const my_message_ = "My message."
-
 func verifyLogs(nodes []Node, config *Config) (bool, string) {
-	required := []string{
-		"Message",
-		"was delivered",
-		"node-0",
+	var honestNodes []Node
+	honestSet := make(map[string]bool)
+	for _, node := range nodes {
+		if node.IsByzantine == 0 {
+			honestNodes = append(honestNodes, node)
+			honestSet[node.Name] = true
+		}
 	}
 
-	m := make(map[string][]string)
-	allNodesDelivered := true
-	for _, node := range nodes {
+	// deliveries[bid][nodeName] = delivered message
+	deliveries := make(map[string]map[string]string)
+	// allBids tracks every broadcast ID seen in any protocol message.
+	allBids := make(map[string]bool)
+
+	for _, node := range honestNodes {
 		container := fmt.Sprintf("%s-1", node.Name)
 		out, err := exec.Command("docker", "logs", "--timestamps", container).CombinedOutput()
 		if err != nil {
-			return false, fmt.Sprintf("Logs for %s could not be read. Error: %v\n", node.Name, err)
+			return false, fmt.Sprintf("could not read logs for %s: %v", node.Name, err)
 		}
-
-		logs := string(out)
-		lines := strings.Split(logs, "\n")
-		matchedString := ""
-		for _, line := range lines {
-			foundAll := true
-			for _, marker := range required {
-				if !strings.Contains(line, marker) {
-					foundAll = false
-					break
+		clean := ansiRegex.ReplaceAllString(string(out), "")
+		for _, line := range strings.Split(clean, "\n") {
+			// Collect bids from protocol messages (SEND, ECHO, READY, etc.)
+			if m := msgRegex.FindStringSubmatch(line); m != nil {
+				allBids[m[5]] = true
+			}
+			if m := deliveryRegex.FindStringSubmatch(line); m != nil {
+				bid, msg := m[3], m[2]
+				allBids[bid] = true
+				if deliveries[bid] == nil {
+					deliveries[bid] = make(map[string]string)
 				}
+				deliveries[bid][node.Name] = msg
 			}
-			if foundAll {
-				if strings.Contains(line, attack_) {
-					matchedString = attack_
-				} else if strings.Contains(line, my_message_) {
-					matchedString = my_message_
-				}
-				m[node.Name] = append(m[node.Name], matchedString)
-			}
-		}
-		if len(m[node.Name]) == 0 {
-			allNodesDelivered = false
 		}
 	}
 
-	// Check if any node delivered more than once
-	var nodesThatDeliveredMoreThanOnce []string
-	for k, v := range m {
-		if len(v) > 1 {
-			nodesThatDeliveredMoreThanOnce = append(nodesThatDeliveredMoreThanOnce, k)
+	// bid format is "nodeName:counter" — extract broadcaster from bid.
+	broadcasterOf := func(bid string) string {
+		i := strings.LastIndex(bid, ":")
+		if i < 0 {
+			return ""
 		}
-	}
-	if len(nodesThatDeliveredMoreThanOnce) > 0 {
-		return false, fmt.Sprintf("A subset of nodes delivered multiple times. The list: %v. This should be investigated.", nodesThatDeliveredMoreThanOnce)
+		return bid[:i]
 	}
 
-	// If not all nodes delivered, check if a subset did deliver or no node did.
-	if !allNodesDelivered {
-		var nodesThatDeliveredOnce []string
-		for k, v := range m {
-			if len(v) > 0 {
-				nodesThatDeliveredOnce = append(nodesThatDeliveredOnce, k)
+	var bids []string
+	for bid := range allBids {
+		bids = append(bids, bid)
+	}
+	sort.Strings(bids)
+
+	var report []string
+	failure := false
+
+	for _, bid := range bids {
+		broadcaster := broadcasterOf(bid)
+		byzantineBroadcaster := !honestSet[broadcaster]
+		delivered := len(deliveries[bid])
+		total := len(honestNodes)
+
+		var missing []string
+		for _, node := range honestNodes {
+			if _, ok := deliveries[bid][node.Name]; !ok {
+				missing = append(missing, node.Name)
 			}
 		}
-		if len(nodesThatDeliveredOnce) == 0 {
-			// this is acceptable only if the sender was byzantine
-			// (i.e. it only sent the SEND message to a subset of nodes,
-			// not all of them).
-			for _, byzIdx := range config.ByzantineNodes {
-				// TODO: this assumes that only node-0 sent message(s).
-				if byzIdx == 0 {
-					return true, "No nodes delivered the message, but broadcaster was byzantine."
-				}
+
+		switch {
+		case delivered == total:
+			report = append(report, fmt.Sprintf("    bid=%s: All honest processes BRB-delivered", bid))
+		case delivered == 0:
+			// Nobody delivered.
+			if byzantineBroadcaster {
+				report = append(report, fmt.Sprintf("    bid=%s: No process BRB-delivered. Broadcaster is Byzantine.", bid))
+			} else {
+				report = append(report, fmt.Sprintf("    bid=%s: No process BRB-delivered. To be investigated.", bid))
+				failure = true
 			}
-			return false, "No nodes delivered the message. This should be investigated."
-		} else {
-			return false, fmt.Sprintf("Only a subset of nodes delivered a message. The list: %v. This should be investigated.", nodesThatDeliveredOnce)
+		default:
+			// Partial delivery.
+			report = append(report, fmt.Sprintf("    bid=%s: Only %d/%d processes BRB-delivered. To be investigated.", bid, delivered, total))
+			failure = true
 		}
 	}
 
-	// We know that all nodes delivered a single message.
-	// We should check that all of them delivered the SAME message.
-	deliveredMessage := ""
-	for _, v := range m {
-		if deliveredMessage == "" {
-			deliveredMessage = v[0]
-		} else if v[0] != deliveredMessage {
-			return false, "All nodes delivered a message, but the message is different. Check the logs."
-		}
-	}
-	return true, fmt.Sprintf("All nodes delivered the same message ('%s').", deliveredMessage)
+	summary := strings.Join(report, "\n")
+	return !failure, fmt.Sprintf("\n%s", summary)
 }

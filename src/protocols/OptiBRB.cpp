@@ -12,8 +12,10 @@ OptiBRB::OptiBRB(std::string &id,
                  PeerNet::Config pconf,
                  std::vector<Peer> peers,
                  bool is_byzantine,
-                 int f)
+                 int f,
+                 int num_messages)
     : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
+    this->num_messages = num_messages;
     this->pnet.reg_handler(
         salticidae::generic_bind(&OptiBRB::handle_send, this, _1, _2));
     this->pnet.reg_handler(
@@ -75,9 +77,12 @@ OptiBRB::OptiBRB(std::string &id,
     }
     consensus->start(replicas, false);
 
-    if (id.find(constants::BROADCASTER_NODE_ID) != std::string::npos) {
-        init_broadcast();
-    }
+    std::thread([this]() {
+        for (int j = 0; j < this->num_messages; j++) {
+            usleep(1000000); // Sleep for 1 second (1,000,000 microseconds) between broadcasts
+            init_broadcast();
+        }
+    }).detach();
 
     auto shutdown = [&](int) { pec.stop(); };
     salticidae::SigEvent ev_sigint(pec, shutdown);
@@ -89,8 +94,10 @@ OptiBRB::OptiBRB(std::string &id,
 }
 
 void OptiBRB::init_broadcast() {
-    const std::string message = constants::DEFAULT_MESSAGE;
-    std::string broadcast_id = id + ":" + std::to_string(broadcast_counter++);
+    std::string node_id = id.substr(id.find("node-"));
+    const int msg_num = broadcast_counter++;
+    const std::string message = "Message " + std::to_string(msg_num) + " from process " + node_id;
+    std::string broadcast_id = id + ":" + std::to_string(msg_num);
     Payload payload(id, message, broadcast_id);
 
     MsgSendWithTag send_optimistic(id, payload, SendTag::OPTIMISTIC);
@@ -158,11 +165,11 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
 
     this->recovery_enabled[key] = false;
 
-    std::thread([this, key, payload]() {
-        std::this_thread::sleep_for(
-            std::chrono::seconds(constants::RECOVERY_TIMEOUT_S));
+    auto timer = std::make_unique<salticidae::TimerEvent>(pec, [this, key, payload](salticidae::TimerEvent &) {
         this->handle_timeout(key, payload);
-    }).detach();
+    });
+    timer->add(static_cast<double>(constants::RECOVERY_TIMEOUT_S));
+    this->timeout_timers.push_back(std::move(timer));
 
     if (msg.tag == SendTag::OPTIMISTIC && !sent_echo[msg.payload.broadcast_id]) {
 

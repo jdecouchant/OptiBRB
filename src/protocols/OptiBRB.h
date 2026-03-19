@@ -1,10 +1,13 @@
 #include <map>
+#include <memory>
 #include <queue>
 #include <set>
+#include <vector>
 
 #include "../handler.h"
 #include "../message.h"
 #include "../consensus.h"
+#include "salticidae/event.h"
 #include "salticidae/stream.h"
 
 class OptiBRB: public Handler {
@@ -38,6 +41,10 @@ private:
 
     std::map<MsgKey, bool> recovery_enabled;
 
+    std::vector<std::unique_ptr<salticidae::TimerEvent>> timeout_timers;
+
+    int num_messages;
+
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
     void handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn);
@@ -54,5 +61,5 @@ private:
     void try_trigger_consensus();
 
 public:
-    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f);
+    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f, int num_messages);
 };

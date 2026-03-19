@@ -30,6 +30,7 @@ type deliveryEntry struct {
 
 // broadcastGroup holds parsed log data for a single broadcast ID.
 type broadcastGroup struct {
+	NodeName      string
 	BroadcastID   string
 	SentSend      []logEntry
 	RecvSend      []logEntry
@@ -66,7 +67,7 @@ var (
 )
 
 var logTemplate = template.Must(template.New("logs").Parse(
-	`{{ range . }}== Broadcast {{ .BroadcastID }} ==
+	`{{ range . }}== Process: {{ .NodeName }}, bid: {{ .BroadcastID }} ==
 {{ if .SentSend }}  -- SEND phase --
     [SENT]
 {{ range .SentSend }}      [{{ .Timestamp }}] <{{ .Phase }}, "{{ .Message }}"> to {{ .Peer }}
@@ -137,7 +138,7 @@ func extractTimestamp(line string) string {
 	return ""
 }
 
-func parseLogs(rawLogs string, testID int) []broadcastGroup {
+func parseLogs(rawLogs string, testID int, nodeName string) []broadcastGroup {
 	// Strip the test-specific "tX-" prefix from node names so logs are uniform across runs.
 	testPrefix := fmt.Sprintf("t%d-", testID)
 	rawLogs = strings.ReplaceAll(rawLogs, testPrefix, "")
@@ -212,6 +213,7 @@ func parseLogs(rawLogs string, testID int) []broadcastGroup {
 	for _, bid := range bidOrder {
 		entries := bidEntries[bid]
 		groups = append(groups, broadcastGroup{
+			NodeName:      nodeName,
 			BroadcastID:   bid,
 			SentSend:      filter(entries, "SEND", "SENT"),
 			RecvSend:      filter(entries, "SEND", "RECV"),
@@ -232,8 +234,8 @@ func parseLogs(rawLogs string, testID int) []broadcastGroup {
 	return groups
 }
 
-func formatLogs(rawLogs string, testID int) string {
-	groups := parseLogs(rawLogs, testID)
+func formatLogs(rawLogs string, testID int, nodeName string) string {
+	groups := parseLogs(rawLogs, testID, nodeName)
 
 	var buf bytes.Buffer
 	if err := logTemplate.Execute(&buf, groups); err != nil {
@@ -266,11 +268,10 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 
 		// Strip the "tX-" prefix from the node header as well.
 		displayName := strings.TrimPrefix(node.Name, fmt.Sprintf("t%d-", testID))
-		fmt.Fprintf(f, "=== %s ===\n\n", displayName)
 		if err != nil {
 			fmt.Fprintf(f, "ERROR: %v\n%s\n\n", err, out)
 		} else {
-			f.WriteString(formatLogs(string(out), testID))
+			f.WriteString(formatLogs(string(out), testID, displayName))
 			f.WriteString("\n")
 		}
 

@@ -28,7 +28,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     container_name: {{ $node.Name }}-1
-    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.IsByzantine }} {{ $node.IP }} {{ $node.Port }} {{ $.F }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
+    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.IsByzantine }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
     networks:
       salt_net_t{{ $.TestID }}:
         ipv4_address: {{ $node.IP }}
@@ -43,20 +43,22 @@ networks:
 `))
 
 type composeData struct {
-	Nodes  []Node
-	Mode   int
-	F      int
-	TestID int
-	Subnet string
+	Nodes      []Node
+	Mode       int
+	F          int
+	NumMessages int
+	TestID     int
+	Subnet     string
 }
 
 func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, testID int, config *Config) error {
 	data := composeData{
-		Nodes:  nodes,
-		Mode:   mode,
-		F:      config.F,
-		TestID: testID,
-		Subnet: subnet,
+		Nodes:       nodes,
+		Mode:        mode,
+		F:           config.F,
+		NumMessages: config.NumberOfMessages,
+		TestID:      testID,
+		Subnet:      subnet,
 	}
 
 	var buf bytes.Buffer
