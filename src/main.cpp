@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <sstream>
 #include <string>
 
 #include "constants.h"
@@ -27,6 +28,15 @@ int main(int argc, char *argv[]) {
     int port = atoi(argv[5]);
     int f = atoi(argv[6]);
     int num_messages = std::atoi(argv[7]);
+    std::string committee_str = argv[8];
+    std::vector<int> committee;
+    if (committee_str != "none") {
+        std::stringstream ss(committee_str);
+        std::string token;
+        while (std::getline(ss, token, ',')) {
+            committee.push_back(std::stoi(token));
+        }
+    }
     const int number_of_peers = argc - constants::ARGUMENT_THRESHOLD;
 
     std::vector<Peer> peers;
@@ -70,7 +80,7 @@ int main(int argc, char *argv[]) {
             break;
         }
         case mode::OptiBRB: {
-            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, is_byzantine, f, num_messages);
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, is_byzantine, f, num_messages, committee);
             break;
         }
         default: {

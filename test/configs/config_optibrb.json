@@ -3,5 +3,6 @@
     "f": 1,
     "mode": 3,
     "byzantine_nodes": [1],
-    "number_of_messages": 3
+    "number_of_messages": 3,
+    "committee": [1, 0, 1, 1, 1, 1, 0]
   }

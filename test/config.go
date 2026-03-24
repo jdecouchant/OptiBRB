@@ -3,15 +3,17 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 )
 
 type Config struct {
-	NumberOfNodes   int   `json:"number_of_nodes"`
-	Mode            int   `json:"mode"`
-	ByzantineNodes  []int `json:"byzantine_nodes"`
-	F               int   `json:"f"`
-	NumberOfMessages int  `json:"number_of_messages"`
+	NumberOfNodes    int   `json:"number_of_nodes"`
+	Mode             int   `json:"mode"`
+	ByzantineNodes   []int `json:"byzantine_nodes"`
+	F                int   `json:"f"`
+	NumberOfMessages int   `json:"number_of_messages"`
+	Committee        []int `json:"committee"`
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -35,6 +37,23 @@ func loadConfig(path string) (*Config, error) {
 
 	if cfg.NumberOfMessages == 0 {
 		cfg.NumberOfMessages = 1
+	}
+
+	if cfg.Committee != nil {
+		if len(cfg.Committee) != cfg.NumberOfNodes {
+			return nil, fmt.Errorf("committee length (%d) must equal number_of_nodes (%d)", len(cfg.Committee), cfg.NumberOfNodes)
+		}
+		sum := 0
+		for i, v := range cfg.Committee {
+			if v != 0 && v != 1 {
+				return nil, fmt.Errorf("committee[%d] must be 0 or 1, got %d", i, v)
+			}
+			sum += v
+		}
+		minCommittee := int(math.Ceil(float64(cfg.NumberOfNodes+cfg.F+1) / 2.0))
+		if sum < minCommittee {
+			return nil, fmt.Errorf("committee has %d members, need at least ceil((n+f+1)/2) = %d", sum, minCommittee)
+		}
 	}
 
 	return &cfg, nil

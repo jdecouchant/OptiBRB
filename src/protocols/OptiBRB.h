@@ -65,5 +65,5 @@ private:
     void try_trigger_consensus();
 
 public:
-    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f, int num_messages);
+    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f, int num_messages, const std::vector<int>& committee = {});
 };

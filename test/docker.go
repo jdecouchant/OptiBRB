@@ -28,7 +28,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     container_name: {{ $node.Name }}-1
-    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.IsByzantine }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
+    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.IsByzantine }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
     networks:
       salt_net_t{{ $.TestID }}:
         ipv4_address: {{ $node.IP }}
@@ -43,20 +43,31 @@ networks:
 `))
 
 type composeData struct {
-	Nodes      []Node
-	Mode       int
-	F          int
+	Nodes       []Node
+	Mode        int
+	F           int
 	NumMessages int
-	TestID     int
-	Subnet     string
+	Committee   string
+	TestID      int
+	Subnet      string
 }
 
 func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, testID int, config *Config) error {
+	committeeStr := "none"
+	if config.Committee != nil {
+		parts := make([]string, len(config.Committee))
+		for i, v := range config.Committee {
+			parts[i] = fmt.Sprintf("%d", v)
+		}
+		committeeStr = strings.Join(parts, ",")
+	}
+
 	data := composeData{
 		Nodes:       nodes,
 		Mode:        mode,
 		F:           config.F,
 		NumMessages: config.NumberOfMessages,
+		Committee:   committeeStr,
 		TestID:      testID,
 		Subnet:      subnet,
 	}

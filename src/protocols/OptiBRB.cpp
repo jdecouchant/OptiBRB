@@ -15,7 +15,8 @@ OptiBRB::OptiBRB(std::string &id,
                  std::vector<Peer> peers,
                  bool is_byzantine,
                  int f,
-                 int num_messages)
+                 int num_messages,
+                 const std::vector<int>& committee)
     : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
     this->num_messages = num_messages;
     this->pnet.reg_handler(
@@ -42,31 +43,41 @@ OptiBRB::OptiBRB(std::string &id,
     
     consensus = new HotStuffApp(1, rid, hotstuff::NetAddr(addr, port + 10000), new hotstuff::PaceMakerDummyFixed(0, -1), pec);
 
+    // Build committee pool from external config, or fallback to all nodes.
+    std::vector<std::string> committee_pool;
+    if (!committee.empty()) {
+        for (int i = 0; i < (int)committee.size() && i < (int)this->nodes_names.size(); ++i) {
+            if (committee[i] == 1) {
+                committee_pool.push_back(this->nodes_names[i]);
+            }
+        }
+    } else {
+        committee_pool = this->nodes_names;
+    }
+
+    // Non-pool nodes for recovery augmentation.
+    std::set<std::string> pool_set(committee_pool.begin(), committee_pool.end());
+    std::vector<std::string> non_pool;
+    for (const auto& name : this->nodes_names) {
+        if (pool_set.find(name) == pool_set.end()) {
+            non_pool.push_back(name);
+        }
+    }
+
+    // Helper: build optimistic (first opt_size from pool) + recovery (optimistic + first f from non_pool).
+    auto build_sets = [&](int opt_size, std::vector<std::string>& opt, std::vector<std::string>& rec) {
+        for (int i = 0; i < opt_size && i < (int)committee_pool.size(); ++i)
+            opt.push_back(committee_pool[i]);
+        rec = opt;
+        for (int i = 0; i < f && i < (int)non_pool.size(); ++i)
+            rec.push_back(non_pool[i]);
+        std::sort(rec.begin(), rec.end());
+    };
+
     const int Q = static_cast<int>(std::ceil((n + f + 1) / 2.0));
-    for (int i = 0; i < Q + f; ++i) {
-        if (i < Q) {
-            send_peers_names_optimistic.push_back(this->nodes_names[i]);
-        }
-        send_peers_names_recovery.push_back(this->nodes_names[i]);
-    }
-
-    // We need f + 1 q-echoes to send readies.
-    const int q_echo_quorum = f + 1;
-    for (int i = 0; i < q_echo_quorum + f; ++i) {
-        if (i < q_echo_quorum) {
-            echo_peers_names_optimistic.push_back(this->nodes_names[i]);
-        }
-        echo_peers_names_recovery.push_back(this->nodes_names[i]);
-    }
-
-    // We need 2f+1 readies to deliver.
-    const int ready_quorum = 2 * f + 1;
-    for (int i = 0; i < ready_quorum + f; ++i) {
-        if (i < ready_quorum) {
-            q_echo_peers_names_optimistic.push_back(this->nodes_names[i]);
-        }
-        q_echo_peers_names_recovery.push_back(this->nodes_names[i]);
-    }
+    build_sets(Q,       send_peers_names_optimistic,   send_peers_names_recovery);
+    build_sets(f + 1,   echo_peers_names_optimistic,   echo_peers_names_recovery);
+    build_sets(2*f + 1, q_echo_peers_names_optimistic, q_echo_peers_names_recovery);
 
     usleep(constants::STARTUP_DELAY_US);
 
