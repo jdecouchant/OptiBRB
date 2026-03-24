@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -61,6 +63,10 @@ var (
 	// Matches consensus ordering lines:
 	// [CONSENSUS] ordered observation=Epoch: 1, message: Hello:t0-node-6 with hash=...
 	consensusRegex = regexp.MustCompile(`\[CONSENSUS\] ordered observation=Epoch: (\d+), message: (.+?) with hash=(\S+)`)
+
+	// Matches per-message latency lines:
+	// [LATENCY] t0-node-0 epoch 1 bid=node-0:0 latency=12.34 ms
+	latencyRegex = regexp.MustCompile(`\[LATENCY\] (\S+) epoch (\d+) bid=(\S+) latency=([0-9.]+) ms`)
 
 	// Strip ANSI escape codes
 	ansiRegex = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -248,6 +254,82 @@ func formatLogs(rawLogs string, testID int, nodeName string) string {
 	return buf.String()
 }
 
+type latencyEntry struct {
+	Process     string
+	Epoch       int
+	BroadcastID string
+	LatencyMs   float64
+}
+
+// parseLatencies extracts per-message [LATENCY] lines from raw docker logs.
+func parseLatencies(rawLogs string, testID int) []latencyEntry {
+	testPrefix := fmt.Sprintf("t%d-", testID)
+	lines := strings.Split(rawLogs, "\n")
+	var entries []latencyEntry
+	for _, line := range lines {
+		clean := ansiRegex.ReplaceAllString(line, "")
+		clean = strings.ReplaceAll(clean, testPrefix, "")
+		if m := latencyRegex.FindStringSubmatch(clean); m != nil {
+			epoch, _ := strconv.Atoi(m[2])
+			latency, _ := strconv.ParseFloat(m[4], 64)
+			entries = append(entries, latencyEntry{
+				Process:     m[1],
+				Epoch:       epoch,
+				BroadcastID: m[3],
+				LatencyMs:   latency,
+			})
+		}
+	}
+	return entries
+}
+
+// saveLatencyCSVs writes one CSV file per epoch into the output directory.
+// Each file is named latency_epoch_<N>.csv and contains columns:
+// process,broadcast_id,latency_ms
+// Rows are grouped by process (sorted), then by broadcast_id order within each process.
+func saveLatencyCSVs(allEntries []latencyEntry, dir string, testID int) error {
+	latencyDir := filepath.Join(dir, fmt.Sprintf("test_%d_latency", testID))
+	if err := os.MkdirAll(latencyDir, 0755); err != nil {
+		return err
+	}
+
+	// Group entries by epoch.
+	byEpoch := make(map[int][]latencyEntry)
+	for _, e := range allEntries {
+		byEpoch[e.Epoch] = append(byEpoch[e.Epoch], e)
+	}
+
+	// Sort epoch keys.
+	epochs := make([]int, 0, len(byEpoch))
+	for ep := range byEpoch {
+		epochs = append(epochs, ep)
+	}
+	sort.Ints(epochs)
+
+	for _, ep := range epochs {
+		entries := byEpoch[ep]
+		// Sort by process name, then by broadcast_id for deterministic output.
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].Process != entries[j].Process {
+				return entries[i].Process < entries[j].Process
+			}
+			return entries[i].BroadcastID < entries[j].BroadcastID
+		})
+
+		csvPath := filepath.Join(latencyDir, fmt.Sprintf("latency_epoch_%d.csv", ep))
+		f, err := os.Create(csvPath)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(f, "process,broadcast_id,latency_ms")
+		for _, e := range entries {
+			fmt.Fprintf(f, "%s,%s,%.2f\n", e.Process, e.BroadcastID, e.LatencyMs)
+		}
+		f.Close()
+	}
+	return nil
+}
+
 func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 	dir := filepath.Join(outputDir, timestamp)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -265,6 +347,8 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 		return err
 	}
 	defer f.Close()
+
+	var allLatencies []latencyEntry
 
 	for _, node := range nodes {
 		container := fmt.Sprintf("%s-1", node.Name)
@@ -284,6 +368,17 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 		if writeErr := os.WriteFile(rawPath, out, 0644); writeErr != nil {
 			fmt.Printf("  [Test %d] warning: failed to save raw logs for %s: %v\n", testID, displayName, writeErr)
 		}
+
+		// Collect latency entries from this node's logs.
+		allLatencies = append(allLatencies, parseLatencies(string(out), testID)...)
 	}
+
+	// Write per-epoch latency CSV files.
+	if len(allLatencies) > 0 {
+		if err := saveLatencyCSVs(allLatencies, dir, testID); err != nil {
+			fmt.Printf("  [Test %d] warning: failed to save latency CSVs: %v\n", testID, err)
+		}
+	}
+
 	return nil
 }

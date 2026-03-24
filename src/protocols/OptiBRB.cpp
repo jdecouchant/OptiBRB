@@ -162,6 +162,11 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
         this->first_received_send_per_bid[msg.payload.broadcast_id] = key;
     }
 
+    // Record the time when the first SEND for this broadcast_id is received.
+    if (send_receive_time.find(msg.payload.broadcast_id) == send_receive_time.end()) {
+        send_receive_time[msg.payload.broadcast_id] = std::chrono::steady_clock::now();
+    }
+
     const Payload payload(
         msg.payload.sender, msg.payload.message, msg.payload.broadcast_id);
 
@@ -331,7 +336,28 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         delivered_messages.insert(key);
         delivered_payload_by_bid[msg.payload.broadcast_id] = msg.payload;
 
+        auto it = send_receive_time.find(msg.payload.broadcast_id);
+        if (it != send_receive_time.end()) {
+            auto elapsed = std::chrono::steady_clock::now() - it->second;
+            const double ms = std::chrono::duration<double, std::milli>(elapsed).count();
+            current_epoch_latencies.push_back(ms);
+            const int epoch = static_cast<int>(delivered_messages.size() - 1) / trigger_consensus_threshold + 1;
+            printf("[LATENCY] %s epoch %d bid=%s latency=%.2f ms\n",
+                   id.c_str(), epoch, msg.payload.broadcast_id.c_str(), ms);
+            fflush(stdout);
+        }
+
         if (delivered_messages.size() % trigger_consensus_threshold == 0) {
+            if (!current_epoch_latencies.empty()) {
+                double sum = 0.0;
+                for (double d : current_epoch_latencies) sum += d;
+                const double avg = sum / current_epoch_latencies.size();
+                const int epoch = static_cast<int>(delivered_messages.size()) / trigger_consensus_threshold;
+                printf("[LATENCY] %s epoch %d: avg delivery latency = %.2f ms (%zu messages)\n",
+                       id.c_str(), epoch, avg, current_epoch_latencies.size());
+                fflush(stdout);
+                current_epoch_latencies.clear();
+            }
             try_trigger_consensus();
         }
     }
@@ -461,7 +487,28 @@ void OptiBRB::handle_delivered(MsgDelivered &&msg,
         delivered_messages.insert(key);
         delivered_payload_by_bid[msg.payload.broadcast_id] = msg.payload;
 
+        auto it = send_receive_time.find(msg.payload.broadcast_id);
+        if (it != send_receive_time.end()) {
+            auto elapsed = std::chrono::steady_clock::now() - it->second;
+            const double ms = std::chrono::duration<double, std::milli>(elapsed).count();
+            current_epoch_latencies.push_back(ms);
+            const int epoch = static_cast<int>(delivered_messages.size() - 1) / trigger_consensus_threshold + 1;
+            printf("[LATENCY] %s epoch %d bid=%s latency=%.2f ms\n",
+                   id.c_str(), epoch, msg.payload.broadcast_id.c_str(), ms);
+            fflush(stdout);
+        }
+
         if (delivered_messages.size() % trigger_consensus_threshold == 0) {
+            if (!current_epoch_latencies.empty()) {
+                double sum = 0.0;
+                for (double d : current_epoch_latencies) sum += d;
+                const double avg = sum / current_epoch_latencies.size();
+                const int epoch = static_cast<int>(delivered_messages.size()) / trigger_consensus_threshold;
+                printf("[LATENCY] %s epoch %d: avg delivery latency = %.2f ms (%zu messages)\n",
+                       id.c_str(), epoch, avg, current_epoch_latencies.size());
+                fflush(stdout);
+                current_epoch_latencies.clear();
+            }
             try_trigger_consensus();
         }
     }

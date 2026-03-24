@@ -1,3 +1,4 @@
+#include <chrono>
 #include <map>
 #include <memory>
 #include <queue>
@@ -44,6 +45,9 @@ private:
     std::vector<std::unique_ptr<salticidae::TimerEvent>> timeout_timers;
 
     int num_messages;
+
+    std::map<std::string, std::chrono::steady_clock::time_point> send_receive_time;
+    std::vector<double> current_epoch_latencies;
 
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
