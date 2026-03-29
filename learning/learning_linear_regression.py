@@ -1,19 +1,6 @@
-#!/usr/bin/env python3
-"""
-UCB-based Committee Optimizer for Byzantine Reliable Broadcast.
-
-Workflow:
-  1. Run BRB epoch with current configuration
-  2. Paste recorded latencies and committee vector into EPOCHS below
-  3. Run this script → get new committee assignments
-  4. Use new committees in next epoch
-  5. Repeat
-
-The model fits ridge regression to estimate per-process latency impact,
-then uses UCB (Upper Confidence Bound) to balance exploration/exploitation
-when selecting committees.
-"""
-
+import json
+import os
+import sys
 import numpy as np
 import csv
 import io
@@ -42,259 +29,25 @@ C_EXPLORE = 1.0
 LAMBDA_REG = 1.0
 
 # ============================================================
-# EPOCH DATA — UPDATE THIS EVERY RUN
-# Add a new dict to the list after each epoch.
+# EPOCH DATA — loaded from epochs.json
 # ============================================================
-EPOCHS = [
-    {
-        # 1 = process was in ANY committee, 0 = not in any committee
-        "committee": [1, 0, 1, 1, 1, 1, 0],
-        "latencies_csv": """\
-process,broadcast_id,latency_ms
-node-0,node-2:0,1.46
-node-0,node-3:0,1.68
-node-0,node-4:0,2.06
-node-0,node-5:0,2.09
-node-0,node-6:0,1.74
-node-1,node-2:0,1.05
-node-1,node-3:0,1.36
-node-1,node-4:0,1.93
-node-1,node-5:0,1.94
-node-1,node-6:0,1.38
-node-2,node-2:0,1.58
-node-2,node-3:0,1.42
-node-2,node-4:0,2.18
-node-2,node-5:0,2.22
-node-2,node-6:0,1.55
-node-3,node-2:0,1.20
-node-3,node-3:0,1.81
-node-3,node-4:0,1.56
-node-3,node-5:0,1.59
-node-3,node-6:0,1.34
-node-4,node-2:0,1.29
-node-4,node-3:0,1.44
-node-4,node-4:0,4.37
-node-4,node-5:0,2.16
-node-4,node-6:0,1.29
-node-5,node-2:0,1.43
-node-5,node-3:0,1.43
-node-5,node-4:0,2.61
-node-5,node-5:0,5.88
-node-5,node-6:0,1.24
-node-6,node-2:0,1.30
-node-6,node-3:0,1.38
-node-6,node-4:0,2.96
-node-6,node-5:0,2.98
-node-6,node-6:0,2.75""",
-    },
-    {
-        "committee": [1, 1, 1, 1, 0, 0, 1],
-        "latencies_csv": """\
-process,broadcast_id,latency_ms
-node-0,node-0:0,10009.38
-node-0,node-1:0,10005.89
-node-0,node-3:0,10011.61
-node-0,node-4:0,10009.64
-node-0,node-6:0,10009.68
-node-1,node-0:0,10006.94
-node-1,node-1:0,10008.20
-node-1,node-3:0,10011.46
-node-1,node-4:0,10007.89
-node-1,node-6:0,10009.43
-node-2,node-0:0,10007.19
-node-2,node-1:0,10005.75
-node-2,node-3:0,10011.39
-node-2,node-4:0,10008.98
-node-2,node-6:0,10009.96
-node-3,node-0:0,10007.18
-node-3,node-1:0,10006.34
-node-3,node-3:0,10015.01
-node-3,node-4:0,10008.81
-node-3,node-6:0,10009.05
-node-4,node-0:0,10008.62
-node-4,node-1:0,10006.24
-node-4,node-3:0,10011.41
-node-4,node-4:0,10010.99
-node-4,node-6:0,10009.35
-node-5,node-0:0,10007.62
-node-5,node-1:0,10006.65
-node-5,node-3:0,10011.52
-node-5,node-4:0,10009.56
-node-5,node-6:0,10009.58
-node-6,node-0:0,10008.57
-node-6,node-1:0,10006.30
-node-6,node-3:0,10011.46
-node-6,node-4:0,10007.90
-node-6,node-6:0,10011.20""",
-    },
-    {
-        "committee": [1, 0, 1, 1, 1, 1, 0],
-        "latencies_csv": """\
-process,broadcast_id,latency_ms
-node-0,node-0:0,3.12
-node-0,node-1:0,1.46
-node-0,node-2:0,2.04
-node-0,node-4:0,2.18
-node-0,node-5:0,2.20
-node-1,node-0:0,1.25
-node-1,node-1:0,1.54
-node-1,node-2:0,1.60
-node-1,node-4:0,2.97
-node-1,node-5:0,2.98
-node-2,node-0:0,1.61
-node-2,node-1:0,1.27
-node-2,node-2:0,2.31
-node-2,node-4:0,1.55
-node-2,node-5:0,1.66
-node-3,node-0:0,1.36
-node-3,node-1:0,1.38
-node-3,node-2:0,1.80
-node-3,node-4:0,1.48
-node-3,node-5:0,1.90
-node-4,node-0:0,1.13
-node-4,node-1:0,1.32
-node-4,node-2:0,2.49
-node-4,node-4:0,4.14
-node-4,node-5:0,1.72
-node-5,node-0:0,1.30
-node-5,node-1:0,1.30
-node-5,node-2:0,2.06
-node-5,node-4:0,3.11
-node-5,node-5:0,14.96
-node-6,node-0:0,1.41
-node-6,node-1:0,1.31
-node-6,node-2:0,2.40
-node-6,node-4:0,2.29
-node-6,node-5:0,2.28""",
-    },
-    {
-        "committee": [1, 0, 1, 1, 1, 1, 0],
-        "latencies_csv": """\
-process,broadcast_id,latency_ms
-node-0,node-0:0,8.59
-node-0,node-1:0,6.42
-node-0,node-4:0,9.16
-node-0,node-5:0,9.19
-node-0,node-6:0,1.01
-node-1,node-0:0,6.94
-node-1,node-1:0,6.99
-node-1,node-4:0,9.04
-node-1,node-5:0,9.05
-node-1,node-6:0,1.11
-node-2,node-0:0,7.00
-node-2,node-1:0,6.52
-node-2,node-4:0,8.37
-node-2,node-5:0,8.38
-node-2,node-6:0,1.41
-node-3,node-0:0,9.44
-node-3,node-1:0,5.63
-node-3,node-4:0,8.48
-node-3,node-5:0,8.50
-node-3,node-6:0,1.36
-node-4,node-0:0,7.69
-node-4,node-1:0,6.23
-node-4,node-4:0,9.35
-node-4,node-5:0,8.87
-node-4,node-6:0,1.33
-node-5,node-0:0,6.92
-node-5,node-1:0,5.97
-node-5,node-4:0,8.76
-node-5,node-5:0,9.74
-node-5,node-6:0,1.07
-node-6,node-0:0,9.38
-node-6,node-1:0,6.15
-node-6,node-4:0,8.49
-node-6,node-5:0,8.49
-node-6,node-6:0,2.19""",
-    },
-    {
-        "committee": [1, 0, 1, 1, 1, 1, 0],
-        "latencies_csv": """\
-process,broadcast_id,latency_ms
-node-0,node-1:0,10005.35
-node-0,node-2:0,10011.26
-node-0,node-3:0,10007.16
-node-0,node-4:0,10002.87
-node-0,node-5:0,10002.21
-node-1,node-1:0,10006.48
-node-1,node-2:0,10010.47
-node-1,node-3:0,10004.91
-node-1,node-4:0,10002.40
-node-1,node-5:0,10002.34
-node-2,node-1:0,10004.80
-node-2,node-2:0,10013.50
-node-2,node-3:0,10005.38
-node-2,node-4:0,10003.17
-node-2,node-5:0,10001.52
-node-3,node-1:0,10005.28
-node-3,node-2:0,10011.77
-node-3,node-3:0,10009.07
-node-3,node-4:0,10002.80
-node-3,node-5:0,10001.49
-node-4,node-1:0,10004.47
-node-4,node-2:0,10010.78
-node-4,node-3:0,10005.35
-node-4,node-4:0,10004.27
-node-4,node-5:0,10001.46
-node-5,node-1:0,10004.47
-node-5,node-2:0,10010.41
-node-5,node-3:0,10004.72
-node-5,node-4:0,10002.98
-node-5,node-5:0,10003.14
-node-6,node-1:0,10005.06
-node-6,node-2:0,10010.41
-node-6,node-3:0,10004.65
-node-6,node-4:0,10002.65
-node-6,node-5:0,10000.82""",
-    },
-    {
-        "committee": [0, 1, 0, 1, 1, 1, 1],
-        "latencies_csv": """\
-process,broadcast_id,latency_ms
-node-0,node-1:0,2.05
-node-0,node-2:0,1.17
-node-0,node-3:0,1.00
-node-0,node-4:0,3.24
-node-0,node-5:0,3.01
-node-1,node-1:0,6.18
-node-1,node-2:0,1.56
-node-1,node-3:0,1.26
-node-1,node-4:0,4.14
-node-1,node-5:0,3.50
-node-2,node-1:0,2.00
-node-2,node-2:0,1.68
-node-2,node-3:0,1.09
-node-2,node-4:0,3.95
-node-2,node-5:0,3.02
-node-3,node-1:0,3.34
-node-3,node-2:0,1.31
-node-3,node-3:0,1.46
-node-3,node-4:0,3.81
-node-3,node-5:0,3.47
-node-4,node-1:0,3.34
-node-4,node-2:0,1.34
-node-4,node-3:0,1.36
-node-4,node-4:0,6.15
-node-4,node-5:0,3.31
-node-5,node-1:0,5.03
-node-5,node-2:0,1.45
-node-5,node-3:0,1.59
-node-5,node-4:0,3.77
-node-5,node-5:0,6.96
-node-6,node-1:0,3.33
-node-6,node-2:0,1.40
-node-6,node-3:0,1.43
-node-6,node-4:0,3.74
-node-6,node-5:0,3.26""",
-    },
-    # ----- PASTE NEXT EPOCH HERE -----
-    # {
-    #     "committee": [1, 1, 1, 0, 0, 1, 1],
-    #     "latencies_csv": """\
-    # process,broadcast_id,latency_ms
-    # ...""",
-    # },
-]
+EPOCHS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "epochs.json")
+
+
+def load_epochs(path: str) -> list[dict]:
+    """Load epoch data from JSON file, reading latency CSVs from disk."""
+    with open(path) as fh:
+        raw = json.load(fh)
+
+    epochs = []
+    for entry in raw:
+        with open(entry["latencies_csv"]) as csv_fh:
+            latencies_csv = csv_fh.read()
+        epochs.append({
+            "committee": entry["committee"],
+            "latencies_csv": latencies_csv,
+        })
+    return epochs
 
 
 # ============================================================
@@ -433,6 +186,8 @@ def select_committees(
 
 def run_optimizer():
     """Main entry point. Processes all epochs and outputs next configuration."""
+    epochs_file = sys.argv[1] if len(sys.argv) > 1 else EPOCHS_FILE
+    EPOCHS = load_epochs(epochs_file)
     n_epochs = len(EPOCHS)
 
     print("=" * 60)
