@@ -1,4 +1,5 @@
 #include "OptiBRB.h"
+#include "../utils.h"
 #include "hotstuff/type.h"
 #include "hotstuff/liveness.h"
 #include <algorithm>
@@ -6,15 +7,6 @@
 #include <tuple>
 
 const int trigger_consensus_threshold = 5;
-
-void build_sets(int opt_size, std::vector<std::string>& opt, std::vector<std::string>& rec, std::vector<std::string>& committee_pool, int f, std::vector<std::string>& non_pool) {
-    for (int i = 0; i < opt_size && i < (int)committee_pool.size(); ++i)
-        opt.push_back(committee_pool[i]);
-    rec = opt;
-    for (int i = 0; i < f && i < (int)non_pool.size(); ++i)
-        rec.push_back(non_pool[i]);
-    std::sort(rec.begin(), rec.end());
-}
 
 void OptiBRB::register_handlers() {
     this->pnet.reg_handler(
@@ -189,8 +181,7 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     if (epoch_observations.find(msg.payload.broadcast_id) == epoch_observations.end()) {
         auto& obs = epoch_observations[msg.payload.broadcast_id];
         const std::string& broadcaster = msg.payload.sender;
-        const bool self_in_s_echo = std::find(echo_peers_names_optimistic.begin(),
-            echo_peers_names_optimistic.end(), this->id) != echo_peers_names_optimistic.end();
+        const bool self_in_s_echo = is_element_in_vector(this->id, echo_peers_names_optimistic);
 
         for (const auto& target : nodes_names) {
             if (target == this->id) {
@@ -199,12 +190,11 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
             if (target == broadcaster) {
                 obs[target][ObsPhase::OBS_SEND].was_expected = true;
             }
-            const bool target_in_s_send = std::find(send_peers_names_optimistic.begin(),
-                send_peers_names_optimistic.end(), target) != send_peers_names_optimistic.end();
+            const bool target_in_s_send = is_element_in_vector(target, send_peers_names_optimistic);
             if (target_in_s_send && self_in_s_echo)
                 obs[target][ObsPhase::OBS_ECHO].was_expected = true;
 
-            const bool target_in_s_q_echo = std::find(q_echo_peers_names_optimistic.begin(), q_echo_peers_names_optimistic.end(), target) != q_echo_peers_names_optimistic.end();
+            const bool target_in_s_q_echo = is_element_in_vector(target, q_echo_peers_names_optimistic);
             if (target_in_s_q_echo) {
                 obs[target][ObsPhase::OBS_READY].was_expected = true;
             }
@@ -262,7 +252,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
         msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     
     // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
-    const bool sender_is_in_S_SEND = std::find(send_peers_names_optimistic.begin(), send_peers_names_optimistic.end(), msg.sender) != send_peers_names_optimistic.end();
+    const bool sender_is_in_S_SEND = is_element_in_vector(msg.sender, send_peers_names_optimistic);
     if (!this->recovery_enabled[key] && !sender_is_in_S_SEND) {
         this->messages_received_prior_recovery[msg.payload.broadcast_id].push(MsgEcho(msg.sender, msg.payload));
         return;
@@ -776,14 +766,12 @@ void OptiBRB::build_phase_observation_for_recovery(const MsgKey& key) {
 
     epoch_recovery_triggered[broadcast_id] = true;
 
-    const bool self_in_s_echo_rec = std::find(echo_peers_names_recovery.begin(),
-    echo_peers_names_recovery.end(), this->id) != echo_peers_names_recovery.end();
+    const bool self_in_s_echo_rec = is_element_in_vector(this->id, echo_peers_names_recovery);
     for (const auto& target : nodes_names) {
         if (target == this->id) {
             continue;
         }
-        const bool target_in_s_send_rec = std::find(send_peers_names_recovery.begin(),
-        send_peers_names_recovery.end(), target) != send_peers_names_recovery.end();
+        const bool target_in_s_send_rec = is_element_in_vector(target, send_peers_names_recovery);
         if (target_in_s_send_rec && self_in_s_echo_rec) {
             obs[target][ObsPhase::OBS_ECHO].was_expected = true;
         }
