@@ -1,8 +1,6 @@
 #ifndef CONSTANTS_H
 #define CONSTANTS_H
 
-#include <string>
-
 namespace constants {
 
     // --- UI and Logging ---
@@ -46,6 +44,8 @@ namespace constants {
     constexpr const char* USAGE_STRING = "Usage: ./main <name> <mode> <is_byzantine> <listen_addr> <listen_port> <f> <num_messages> <committee> "
                                         "<peer1_addr> "
                                         "<peer2_addr> ...\n";
+
+    constexpr int TRIGGER_CONSENSUS_THRESHOLD = 5;
 }
 
 #endif // CONSTANTS_H

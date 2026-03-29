@@ -1,4 +1,6 @@
 #include <vector>
+#include <map>
+#include "constants.h"
 
 inline void build_sets(int opt_size, std::vector<std::string>& opt, std::vector<std::string>& rec, std::vector<std::string>& committee_pool, int f, std::vector<std::string>& non_pool) {
     for (int i = 0; i < opt_size && i < (int)committee_pool.size(); ++i)
@@ -11,4 +13,15 @@ inline void build_sets(int opt_size, std::vector<std::string>& opt, std::vector<
 
 inline bool is_element_in_vector(const std::string& elem, std::vector<std::string>& v) {
     return std::find(v.begin(), v.end(), elem) != v.end();
+}
+
+inline void print_epoch_latency(std::string id, int epoch, std::map<int, std::vector<std::string>>& epoch_to_bids, std::map<std::string, double>& bid_to_latency) {
+    double sum = 0.0;
+    for (const std::string& bid : epoch_to_bids[epoch]) {
+        sum += bid_to_latency[bid];
+    }
+    const double avg = sum / constants::TRIGGER_CONSENSUS_THRESHOLD;
+    printf("[LATENCY] %s epoch %d: avg delivery latency = %.2f ms (%d messages)\n",
+            id.c_str(), epoch, avg, constants::TRIGGER_CONSENSUS_THRESHOLD);
+    fflush(stdout);
 }

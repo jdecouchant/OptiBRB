@@ -52,15 +52,17 @@ private:
 
     std::vector<std::unique_ptr<salticidae::TimerEvent>> timeout_timers;
 
+    std::unique_ptr<salticidae::TimerEvent> broadcast_timer;
+
     int num_messages;
 
     std::map<std::string, std::chrono::steady_clock::time_point> send_receive_time;
-    std::vector<double> current_epoch_latencies;
+    std::map<std::string, double> bid_to_latency;
 
     // Observation tracking: per broadcast_id -> per target -> per phase -> PhaseObs.
-    std::map<std::string, std::map<std::string, std::map<ObsPhase, PhaseObs>>> epoch_observations;
-    std::map<std::string, bool> epoch_recovery_triggered;
-    std::vector<std::string> current_epoch_bids;
+    std::map<std::string, std::map<std::string, std::map<ObsPhase, PhaseObs>>> bid_to_observation;
+    std::map<std::string, bool> bid_to_recovery_triggered;
+    std::map<int, std::vector<std::string>> epoch_to_bids; // store the bids that happened during the epoch.
 
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
@@ -72,7 +74,8 @@ private:
     void init_broadcast();
     void handle_timeout(const MsgKey &key, const Payload &payload);
     void process_messages_received_prior_recovery(const std::string& broadcast_id);
-    void print_epoch_observations();
+    void print_epoch_observations(const int epoch);
+    void print_latency_for_bid(const std::string& broadcast_id, const int epoch);
 
     HotStuffApp *consensus = nullptr;
     void handle_report(MsgReport &&msg, const PeerNet::conn_t &conn);
