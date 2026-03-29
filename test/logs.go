@@ -68,6 +68,10 @@ var (
 	// [LATENCY] t0-node-0 epoch 1 bid=node-0:0 latency=12.34 ms
 	latencyRegex = regexp.MustCompile(`\[LATENCY\] (\S+) epoch (\d+) bid=(\S+) latency=([0-9.]+) ms`)
 
+	// Matches aggregated observation lines:
+	// [OBSERVATION] t0-node-0 epoch 1 target=node-1 send_silence=0.0000 echo_silence=0.0000 ready_silence=0.0000 equiv=0 observed=5 recovery_corr=0.0000
+	observationRegex = regexp.MustCompile(`\[OBSERVATION\] (\S+) epoch (\d+) target=(\S+) send_silence=([0-9.]+) echo_silence=([0-9.]+) ready_silence=([0-9.]+) equiv=(\d+) observed=(\d+) recovery_corr=([0-9.]+)`)
+
 	// Strip ANSI escape codes
 	ansiRegex = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
@@ -330,6 +334,92 @@ func saveLatencyCSVs(allEntries []latencyEntry, dir string, testID int) error {
 	return nil
 }
 
+type observationEntry struct {
+	Process             string
+	Epoch               int
+	Target              string
+	SendSilenceRate     float64
+	EchoSilenceRate     float64
+	ReadySilenceRate    float64
+	EquivocationCount   int
+	InstancesObserved   int
+	RecoveryCorrelation float64
+}
+
+func parseObservations(rawLogs string, testID int) []observationEntry {
+	testPrefix := fmt.Sprintf("t%d-", testID)
+	lines := strings.Split(rawLogs, "\n")
+	var entries []observationEntry
+	for _, line := range lines {
+		clean := ansiRegex.ReplaceAllString(line, "")
+		clean = strings.ReplaceAll(clean, testPrefix, "")
+		if m := observationRegex.FindStringSubmatch(clean); m != nil {
+			epoch, _ := strconv.Atoi(m[2])
+			sendSil, _ := strconv.ParseFloat(m[4], 64)
+			echoSil, _ := strconv.ParseFloat(m[5], 64)
+			readySil, _ := strconv.ParseFloat(m[6], 64)
+			equiv, _ := strconv.Atoi(m[7])
+			observed, _ := strconv.Atoi(m[8])
+			recCorr, _ := strconv.ParseFloat(m[9], 64)
+			entries = append(entries, observationEntry{
+				Process:             m[1],
+				Epoch:               epoch,
+				Target:              m[3],
+				SendSilenceRate:     sendSil,
+				EchoSilenceRate:     echoSil,
+				ReadySilenceRate:    readySil,
+				EquivocationCount:   equiv,
+				InstancesObserved:   observed,
+				RecoveryCorrelation: recCorr,
+			})
+		}
+	}
+	return entries
+}
+
+func saveObservationCSVs(allEntries []observationEntry, dir string, testID int) error {
+	obsDir := filepath.Join(dir, fmt.Sprintf("test_%d_observations", testID))
+	if err := os.MkdirAll(obsDir, 0755); err != nil {
+		return err
+	}
+
+	byEpoch := make(map[int][]observationEntry)
+	for _, e := range allEntries {
+		byEpoch[e.Epoch] = append(byEpoch[e.Epoch], e)
+	}
+
+	epochs := make([]int, 0, len(byEpoch))
+	for ep := range byEpoch {
+		epochs = append(epochs, ep)
+	}
+	sort.Ints(epochs)
+
+	for _, ep := range epochs {
+		entries := byEpoch[ep]
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].Process != entries[j].Process {
+				return entries[i].Process < entries[j].Process
+			}
+			return entries[i].Target < entries[j].Target
+		})
+
+		csvPath := filepath.Join(obsDir, fmt.Sprintf("observations_epoch_%d.csv", ep))
+		f, err := os.Create(csvPath)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(f, "process,target,send_silence_rate,echo_silence_rate,ready_silence_rate,equivocation_count,instances_observed,recovery_correlation")
+		for _, e := range entries {
+			fmt.Fprintf(f, "%s,%s,%.4f,%.4f,%.4f,%d,%d,%.4f\n",
+				e.Process, e.Target, e.SendSilenceRate, e.EchoSilenceRate,
+				e.ReadySilenceRate, e.EquivocationCount, e.InstancesObserved,
+				e.RecoveryCorrelation)
+		}
+		f.Close()
+	}
+	return nil
+}
+
 func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 	dir := filepath.Join(outputDir, timestamp)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -349,6 +439,7 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 	defer f.Close()
 
 	var allLatencies []latencyEntry
+	var allObservations []observationEntry
 
 	for _, node := range nodes {
 		container := fmt.Sprintf("%s-1", node.Name)
@@ -371,12 +462,22 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 
 		// Collect latency entries from this node's logs.
 		allLatencies = append(allLatencies, parseLatencies(string(out), testID)...)
+
+		// Collect observation entries from this node's logs.
+		allObservations = append(allObservations, parseObservations(string(out), testID)...)
 	}
 
 	// Write per-epoch latency CSV files.
 	if len(allLatencies) > 0 {
 		if err := saveLatencyCSVs(allLatencies, dir, testID); err != nil {
 			fmt.Printf("  [Test %d] warning: failed to save latency CSVs: %v\n", testID, err)
+		}
+	}
+
+	// Write per-epoch observation CSV files.
+	if len(allObservations) > 0 {
+		if err := saveObservationCSVs(allObservations, dir, testID); err != nil {
+			fmt.Printf("  [Test %d] warning: failed to save observation CSVs: %v\n", testID, err)
 		}
 	}
 

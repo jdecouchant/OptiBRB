@@ -1,0 +1,12 @@
+[
+    {
+        "committee": [1, 1, 1, 1, 1, 0, 0],
+        "observations_csv": "/Users/cciacu/Desktop/thesis/test/runs/2026-03-27_09-59-19/test_0_observations/observations_epoch_1.csv",
+        "latencies_csv": "/Users/cciacu/Desktop/thesis/test/runs/2026-03-27_09-59-19/test_0_latency/latency_epoch_1.csv"
+    },
+    {
+        "committee": [1, 1, 1, 1, 1, 0, 0],
+        "observations_csv": "/Users/cciacu/Desktop/thesis/test/runs/2026-03-27_09-59-19/test_0_observations/observations_epoch_1.csv",
+        "latencies_csv": "/Users/cciacu/Desktop/thesis/test/runs/2026-03-27_09-59-19/test_0_latency/latency_epoch_1.csv"
+    }
+]

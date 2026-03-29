@@ -109,7 +109,7 @@ class Handler {
 	PeerNet pnet;
 
 	std::mt19937 gen{std::random_device{}()};
-    std::bernoulli_distribution dist{0.01};
+    std::bernoulli_distribution dist{0.5};
 
 	const std::string malicious_message = constants::MALICIOUS_MESSAGE;
   public:

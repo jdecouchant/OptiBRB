@@ -9,7 +9,15 @@
 #include "../message.h"
 #include "../consensus.h"
 #include "salticidae/event.h"
-#include "salticidae/stream.h"
+
+enum class ObsPhase { OBS_SEND = 0, OBS_ECHO = 1, OBS_READY = 2 };
+
+struct PhaseObs {
+    bool was_expected = false;
+    bool was_received = false;
+    int messages_received = 0;
+    std::set<std::string> msg_contents;
+};
 
 class OptiBRB: public Handler {
 private:
@@ -38,7 +46,7 @@ private:
     std::vector<std::string> q_echo_peers_names_optimistic;
     std::vector<std::string> q_echo_peers_names_recovery;
 
-    std::queue<MsgEcho> messages_received_prior_recovery;
+    std::map<std::string, std::queue<MsgEcho>> messages_received_prior_recovery;
 
     std::map<MsgKey, bool> recovery_enabled;
 
@@ -49,6 +57,11 @@ private:
     std::map<std::string, std::chrono::steady_clock::time_point> send_receive_time;
     std::vector<double> current_epoch_latencies;
 
+    // Observation tracking: per broadcast_id -> per target -> per phase -> PhaseObs.
+    std::map<std::string, std::map<std::string, std::map<ObsPhase, PhaseObs>>> epoch_observations;
+    std::map<std::string, bool> epoch_recovery_triggered;
+    std::vector<std::string> current_epoch_bids;
+
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
     void handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn);
@@ -58,11 +71,16 @@ private:
     
     void init_broadcast();
     void handle_timeout(const MsgKey &key, const Payload &payload);
-    void process_messages_received_prior_recovery();
+    void process_messages_received_prior_recovery(const std::string& broadcast_id);
+    void print_epoch_observations();
 
     HotStuffApp *consensus = nullptr;
     void handle_report(MsgReport &&msg, const PeerNet::conn_t &conn);
     void try_trigger_consensus();
+
+    void register_handlers();
+    void build_committees(const std::vector<int>& committee, std::vector<std::string>& committee_pool, std::vector<std::string>& non_pool);
+    void build_phase_observation_for_recovery(const MsgKey& key);
 
 public:
     OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f, int num_messages, const std::vector<int>& committee = {});
