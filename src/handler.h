@@ -8,6 +8,7 @@
 #include "constants.h"
 #include "message.h"
 #include "salticidae/network.h"
+#include "utils.h"
 
 using salticidae::bytearray_t;
 using PeerNet = salticidae::PeerNetwork<uint8_t>;
@@ -115,6 +116,19 @@ class Handler {
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
             std::vector<Peer> peers, bool is_byzantine, int f);
+
+	template<typename Msg, typename SelfHandler>
+	void broadcast_to(const std::vector<std::string>& peers, const Msg& msg, SelfHandler on_self) {
+		for (const auto& peer : peers) {
+			if (peer == this->id) {
+				continue;
+			}
+			this->SendMessage(msg, (salticidae::PeerId)name_to_peer[peer], peer);
+		}
+		if (is_element_in_vector(this->id, peers)) {
+			on_self(Msg(msg));
+		}
+	}
 
     template <typename T>
     void SendMessage(const T &message, const salticidae::PeerId &pid, const std::string &peer_name, bool is_recovery = false) {

@@ -11,7 +11,7 @@ inline void build_sets(int opt_size, std::vector<std::string>& opt, std::vector<
     std::sort(rec.begin(), rec.end());
 }
 
-inline bool is_element_in_vector(const std::string& elem, std::vector<std::string>& v) {
+inline bool is_element_in_vector(const std::string& elem, const std::vector<std::string>& v) {
     return std::find(v.begin(), v.end(), elem) != v.end();
 }
 
