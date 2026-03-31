@@ -63,10 +63,10 @@ FLOOR = 0.05
 # Feature columns used for IF (excludes instances_observed which is metadata).
 FEATURE_COLS = [
     "send_silence_rate",
-    "echo_silence_rate",
+    "q_echo_silence_rate",
     "ready_silence_rate",
     "equivocation_count",
-    "recovery_correlation",
+    "recovery_rate",
 ]
 
 # ============================================================
@@ -93,11 +93,11 @@ def parse_observations(csv_text: str) -> list[dict]:
             "process": row["process"],
             "target": row["target"],
             "send_silence_rate": float(row["send_silence_rate"]),
-            "echo_silence_rate": float(row["echo_silence_rate"]),
+            "q_echo_silence_rate": float(row["q_echo_silence_rate"]),
             "ready_silence_rate": float(row["ready_silence_rate"]),
             "equivocation_count": int(row["equivocation_count"]),
             "instances_observed": int(row["instances_observed"]),
-            "recovery_correlation": float(row["recovery_correlation"]),
+            "recovery_rate": float(row["recovery_rate"]),
         })
     return entries
 

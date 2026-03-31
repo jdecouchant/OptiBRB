@@ -6,8 +6,6 @@
 #include <cstdio>
 #include <tuple>
 
-const int trigger_consensus_threshold = 5;
-
 void OptiBRB::register_handlers() {
     this->pnet.reg_handler(
         salticidae::generic_bind(&OptiBRB::handle_send, this, _1, _2));
@@ -196,8 +194,15 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
                 obs[target][ObsPhase::OBS_SEND].was_expected = true;
             }
             const bool target_in_s_send = is_element_in_vector(target, send_peers_names_optimistic);
-            if (target_in_s_send && self_in_s_echo)
+            if (target_in_s_send && self_in_s_echo) {
                 obs[target][ObsPhase::OBS_ECHO].was_expected = true;
+            }
+
+            const bool target_in_s_echo = is_element_in_vector(target, echo_peers_names_optimistic);
+            const bool self_in_s_q_echo = is_element_in_vector(this->id, q_echo_peers_names_optimistic);
+            if (target_in_s_echo && self_in_s_q_echo) {
+                obs[target][ObsPhase::OBS_Q_ECHO].was_expected = true;
+            }
 
             const bool target_in_s_q_echo = is_element_in_vector(target, q_echo_peers_names_optimistic);
             if (target_in_s_q_echo) {
@@ -350,6 +355,19 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
         broadcast_id, msg.payload.sender, msg.payload.message);
     received_q_echos[key].insert(msg.sender);
 
+    // Record observation for receiving Q-ECHO.
+    {
+        auto obs_it = bid_to_observation.find(broadcast_id);
+        if (obs_it != bid_to_observation.end()) {
+            auto& q_echo_obs = obs_it->second[msg.sender][ObsPhase::OBS_Q_ECHO];
+            if (q_echo_obs.was_expected) {
+                q_echo_obs.was_received = true;
+                q_echo_obs.messages_received++;
+                q_echo_obs.msg_contents.insert(msg.payload.message);
+            }
+        }
+    }
+
     if (received_q_echos[key].size() >= f + 1 &&
         !sent_ready[broadcast_id]) {
         sent_ready[broadcast_id] = true;
@@ -442,6 +460,7 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
     switch (msg.tag) {
     case RecoverTag::RECOVERY: {
         this->received_recoveries_with_recovery_tag[key].insert(msg.sender);
+        break;
     }
     default: {
     }
@@ -466,8 +485,11 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
                           recover_sender);
     }
 
-    // TODO: Is the delivered_message_for_current_broadcast_id required here? What happens if a process times-out later than other processes but it still does not deliver before timing out? Shouldn't be able to process messages sent by the other processes in the meantime?
-    if (received_recoveries[key].size() >= f + 1) {
+    // TODO (to be checked): Is the delivered_message_for_current_broadcast_id required here?
+    // What happens if a process times-out later than other processes but it
+    // still does not deliver before timing out? Shouldn't be able to process
+    // messages sent by the other processes in the meantime?
+    if (delivered_message_for_current_broadcast_id && received_recoveries[key].size() >= f + 1) {
         this->recovery_enabled[key] = true;
         this->build_phase_observation_for_recovery(key);
 
@@ -481,9 +503,14 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
         !sent_echoes_in_recovery[broadcast_id]) {
         
         sent_echoes_in_recovery[broadcast_id] = true;
+
+        if (first_received_send_per_bid.find(broadcast_id) == first_received_send_per_bid.end()) {
+            printf("For broadcast id %s, no SEND message was previously received.", broadcast_id.c_str());
+            fflush(stdout);
+            return;
+        }
         
-        const MsgKey current_key =
-            first_received_send_per_bid[broadcast_id];
+        const MsgKey current_key = first_received_send_per_bid[broadcast_id];
         Payload payload(std::get<1>(current_key),
                         std::get<2>(current_key),
                         std::get<0>(current_key));
@@ -635,7 +662,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         if (target == this->id) continue;
 
         int send_expected = 0, send_missing = 0;
-        int echo_expected = 0, echo_missing = 0;
+        int q_echo_expected = 0, q_echo_missing = 0;
         int ready_expected = 0, ready_missing = 0;
         int equiv_count = 0;
         int target_in_committee = 0, recovery_count = 0;
@@ -653,18 +680,24 @@ void OptiBRB::print_epoch_observations(const int epoch) {
                 in_committee = true;
 
                 switch (phase) {
-                    case ObsPhase::OBS_SEND:
+                    case ObsPhase::OBS_SEND: {
                         send_expected++;
                         if (!report.was_received) send_missing++;
                         break;
-                    case ObsPhase::OBS_ECHO:
-                        echo_expected++;
-                        if (!report.was_received) echo_missing++;
+                    }
+                    case ObsPhase::OBS_Q_ECHO: {
+                        q_echo_expected++;
+                        if (!report.was_received) q_echo_missing++;
                         break;
-                    case ObsPhase::OBS_READY:
+                    }
+                    case ObsPhase::OBS_READY: {
                         ready_expected++;
                         if (!report.was_received) ready_missing++;
                         break;
+                    }
+                    default: {
+                        // We don't care yet about ECHO phase.
+                    }
                 }
                 if (report.msg_contents.size() > 1) equiv_count++;
             }
@@ -677,17 +710,17 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             }
         }
 
-        int instances_observed = send_expected + echo_expected + ready_expected;
+        int instances_observed = send_expected + q_echo_expected + ready_expected;
         if (instances_observed == 0) continue;
 
         double send_silence = send_expected > 0 ? (double)send_missing / send_expected : 0.0;
-        double echo_silence = echo_expected > 0 ? (double)echo_missing / echo_expected : 0.0;
+        double q_echo_silence = q_echo_expected > 0 ? (double)q_echo_missing / q_echo_expected : 0.0;
         double ready_silence = ready_expected > 0 ? (double)ready_missing / ready_expected : 0.0;
-        double recovery_corr = target_in_committee > 0 ? (double)recovery_count / target_in_committee : 0.0;
+        double recovery_rate = target_in_committee > 0 ? (double)recovery_count / target_in_committee : 0.0;
 
-        printf("[OBSERVATION] %s epoch %d target=%s send_silence=%.4f echo_silence=%.4f ready_silence=%.4f equiv=%d observed=%d recovery_corr=%.4f\n",
-               id.c_str(), epoch, target.c_str(), send_silence, echo_silence, ready_silence,
-               equiv_count, instances_observed, recovery_corr);
+        printf("[OBSERVATION] %s epoch %d target=%s send_silence=%.4f q_echo_silence=%.4f ready_silence=%.4f equiv=%d observed=%d recovery_rate=%.4f\n",
+               id.c_str(), epoch, target.c_str(), send_silence, q_echo_silence, ready_silence,
+               equiv_count, instances_observed, recovery_rate);
         fflush(stdout);
     }
 }
@@ -705,7 +738,7 @@ void OptiBRB::handle_report(MsgReport &&msg, const PeerNet::conn_t &conn) {
 }
 
 void OptiBRB::try_trigger_consensus() {
-    std::string hello = "Epoch: " + std::to_string(delivered_messages.size() / trigger_consensus_threshold) + ", message: " + "Hello:" + this->id;
+    std::string hello = "Epoch: " + std::to_string(delivered_messages.size() / constants::TRIGGER_CONSENSUS_THRESHOLD) + ", message: " + "Hello:" + this->id;
     printf("[REPORT] broadcasting \"%s\"\n", hello.c_str());
     MsgReport msg(this->id, hello);
     for (const auto &name : this->nodes_names) {

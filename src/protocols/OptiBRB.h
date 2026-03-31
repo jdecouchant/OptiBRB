@@ -10,7 +10,7 @@
 #include "../consensus.h"
 #include "salticidae/event.h"
 
-enum class ObsPhase { OBS_SEND = 0, OBS_ECHO = 1, OBS_READY = 2 };
+enum class ObsPhase { OBS_SEND = 0, OBS_ECHO = 1, OBS_READY = 2, OBS_Q_ECHO = 3 };
 
 struct PhaseObs {
     bool was_expected = false;
