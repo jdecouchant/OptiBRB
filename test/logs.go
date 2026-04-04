@@ -69,8 +69,8 @@ var (
 	latencyRegex = regexp.MustCompile(`\[LATENCY\] (\S+) epoch (\d+) bid=(\S+) latency=([0-9.]+) ms`)
 
 	// Matches aggregated observation lines:
-	// [OBSERVATION] t0-node-0 epoch 1 target=node-1 send_silence=0.0000 q_echo_silence=0.0000 ready_silence=0.0000 equiv=0 observed=5 recovery_rate=0.0000
-	observationRegex = regexp.MustCompile(`\[OBSERVATION\] (\S+) epoch (\d+) target=(\S+) send_silence=([0-9.]+) q_echo_silence=([0-9.]+) ready_silence=([0-9.]+) equiv=(\d+) observed=(\d+) recovery_rate=([0-9.]+)`)
+	// [OBSERVATION] t0-node-0 epoch 1 target=node-1 q_echo_silence=0.0000|nan ready_silence=0.0000|nan equiv=0|nan observed=5 recovery_rate=0.0000|nan
+	observationRegex = regexp.MustCompile(`\[OBSERVATION\] (\S+) epoch (\d+) target=(\S+) q_echo_silence=([0-9.]+|nan) ready_silence=([0-9.]+|nan) equiv=(\d+|nan) observed=(\d+) recovery_rate=([0-9.]+|nan)`)
 
 	// Strip ANSI escape codes
 	ansiRegex = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -338,10 +338,9 @@ type observationEntry struct {
 	Process             string
 	Epoch               int
 	Target              string
-	SendSilenceRate     float64
-	QEchoSilenceRate     float64
+	QEchoSilenceRate    float64
 	ReadySilenceRate    float64
-	EquivocationCount   int
+	EquivocationCount   float64
 	InstancesObserved   int
 	RecoveryCorrelation float64
 }
@@ -355,18 +354,16 @@ func parseObservations(rawLogs string, testID int) []observationEntry {
 		clean = strings.ReplaceAll(clean, testPrefix, "")
 		if m := observationRegex.FindStringSubmatch(clean); m != nil {
 			epoch, _ := strconv.Atoi(m[2])
-			sendSil, _ := strconv.ParseFloat(m[4], 64)
-			QEchoSil, _ := strconv.ParseFloat(m[5], 64)
-			readySil, _ := strconv.ParseFloat(m[6], 64)
-			equiv, _ := strconv.Atoi(m[7])
-			observed, _ := strconv.Atoi(m[8])
-			recCorr, _ := strconv.ParseFloat(m[9], 64)
+			QEchoSil, _ := strconv.ParseFloat(m[4], 64)
+			readySil, _ := strconv.ParseFloat(m[5], 64)
+			equiv, _ := strconv.ParseFloat(m[6], 64)
+			observed, _ := strconv.Atoi(m[7])
+			recCorr, _ := strconv.ParseFloat(m[8], 64)
 			entries = append(entries, observationEntry{
 				Process:             m[1],
 				Epoch:               epoch,
 				Target:              m[3],
-				SendSilenceRate:     sendSil,
-				QEchoSilenceRate:     QEchoSil,
+				QEchoSilenceRate:    QEchoSil,
 				ReadySilenceRate:    readySil,
 				EquivocationCount:   equiv,
 				InstancesObserved:   observed,
@@ -408,10 +405,10 @@ func saveObservationCSVs(allEntries []observationEntry, dir string, testID int) 
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(f, "process,target,send_silence_rate,q_echo_silence_rate,ready_silence_rate,equivocation_count,instances_observed,recovery_rate")
+		fmt.Fprintln(f, "process,target,q_echo_silence_rate,ready_silence_rate,equivocation_count,instances_observed,recovery_rate")
 		for _, e := range entries {
-			fmt.Fprintf(f, "%s,%s,%.4f,%.4f,%.4f,%d,%d,%.4f\n",
-				e.Process, e.Target, e.SendSilenceRate, e.QEchoSilenceRate,
+			fmt.Fprintf(f, "%s,%s,%.4f,%.4f,%g,%d,%.4f\n",
+				e.Process, e.Target, e.QEchoSilenceRate,
 				e.ReadySilenceRate, e.EquivocationCount, e.InstancesObserved,
 				e.RecoveryCorrelation)
 		}

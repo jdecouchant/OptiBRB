@@ -45,7 +45,9 @@ namespace constants {
                                         "<peer1_addr> "
                                         "<peer2_addr> ...\n";
 
-    constexpr int TRIGGER_CONSENSUS_THRESHOLD = 5;
+    constexpr int TRIGGER_CONSENSUS_THRESHOLD = 10;
+
+    constexpr const char* NaN = "nan";
 }
 
 #endif // CONSTANTS_H

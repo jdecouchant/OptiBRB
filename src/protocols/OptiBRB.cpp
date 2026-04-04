@@ -3,7 +3,9 @@
 #include "hotstuff/liveness.h"
 #include <algorithm>
 #include <cstdio>
+#include <string>
 #include <tuple>
+#include <charconv>
 
 void OptiBRB::register_handlers() {
     this->pnet.reg_handler(
@@ -576,6 +578,18 @@ void OptiBRB::process_messages_received_prior_recovery(const std::string& broadc
     messages_received_prior_recovery.erase(it);
 }
 
+std::string doubleToString(double val, int precision = 4) {
+    std::array<char, 64> buffer; 
+    auto [ptr, ec] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), 
+                                   val, std::chars_format::fixed, precision);
+    
+    if (ec == std::errc()) {
+        return std::string(buffer.data(), ptr);
+    } else {
+        return "Error"; 
+    }
+}
+
 void OptiBRB::print_epoch_observations(const int epoch) {
     for (const auto& target : nodes_names) {
         if (target == this->id) continue;
@@ -601,7 +615,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
 
                 if (report.msg_contents.size() > 1) equiv_count = 1;
 
-                if (!report.msg_contents.empty()) {
+                if (report.msg_contents.size() == 1) {
                     const std::string observed_payload = *(report.msg_contents.begin());
                     if (first_payload_observed.empty()) {
                         first_payload_observed = observed_payload;
@@ -640,17 +654,22 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             }
         }
 
-        int instances_observed = send_expected + q_echo_expected + ready_expected;
-        if (instances_observed == 0) continue;
-
-        double send_silence = send_expected > 0 ? (double)send_missing / send_expected : 0.0;
-        double q_echo_silence = q_echo_expected > 0 ? (double)q_echo_missing / q_echo_expected : 0.0;
-        double ready_silence = ready_expected > 0 ? (double)ready_missing / ready_expected : 0.0;
-        double recovery_rate = target_in_committee > 0 ? (double)recovery_count / target_in_committee : 0.0;
-
-        printf("[OBSERVATION] %s epoch %d target=%s send_silence=%.4f q_echo_silence=%.4f ready_silence=%.4f equiv=%d observed=%d recovery_rate=%.4f\n",
-               id.c_str(), epoch, target.c_str(), send_silence, q_echo_silence, ready_silence,
-               equiv_count, instances_observed, recovery_rate);
+        const int instances_observed = send_expected + q_echo_expected + ready_expected;
+        const std::string number_of_observations = std::to_string(instances_observed);
+        const std::string equiv_counter = instances_observed > 0 ? std::to_string(equiv_count) : constants::NaN;
+        const std::string q_echo_silence = q_echo_expected > 0 ? doubleToString((double)q_echo_missing / q_echo_expected) : constants::NaN;
+        const std::string ready_silence = ready_expected > 0 ? doubleToString((double)ready_missing / ready_expected) : constants::NaN;
+        const std::string recovery_rate = target_in_committee > 0 ? doubleToString((double)recovery_count / target_in_committee) : constants::NaN;
+        printf("[OBSERVATION] %s epoch %d target=%s q_echo_silence=%s "
+               "ready_silence=%s equiv=%s observed=%s recovery_rate=%s\n",
+               id.c_str(),
+               epoch,
+               target.c_str(),
+               q_echo_silence.c_str(),
+               ready_silence.c_str(),
+               equiv_counter.c_str(),
+               number_of_observations.c_str(),
+               recovery_rate.c_str());
         fflush(stdout);
     }
 }
