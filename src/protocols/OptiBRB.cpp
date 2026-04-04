@@ -594,9 +594,21 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             if (target_it == obs_it->second.end()) continue;
 
             bool in_committee = false;
+            std::string first_payload_observed = "";
             for (const auto& [phase, report] : target_it->second) {
                 if (!report.was_expected) continue;
                 in_committee = true;
+
+                if (report.msg_contents.size() > 1) equiv_count = 1;
+
+                if (!report.msg_contents.empty()) {
+                    const std::string observed_payload = *(report.msg_contents.begin());
+                    if (first_payload_observed.empty()) {
+                        first_payload_observed = observed_payload;
+                    } else if (first_payload_observed != observed_payload) {
+                        equiv_count = 1;
+                    }
+                }
 
                 switch (phase) {
                     case ObsPhase::OBS_SEND: {
@@ -618,7 +630,6 @@ void OptiBRB::print_epoch_observations(const int epoch) {
                         // We don't care yet about ECHO phase.
                     }
                 }
-                if (report.msg_contents.size() > 1) equiv_count++;
             }
 
             if (in_committee) {
