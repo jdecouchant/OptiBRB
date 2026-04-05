@@ -558,6 +558,13 @@ void OptiBRB::handle_timeout(const MsgKey &key, const Payload &payload) {
         this->recovery_enabled[key] = true;
         this->build_phase_observation_for_recovery(key);
 
+        // Process any echo messages that were queued before recovery was
+        // enabled. Without this, ECHOs arriving between another process'
+        // recovery and this process' timeout are silently dropped (or at least
+        // added to te queue and never processed).
+        const std::string broadcast_id = std::get<0>(key);
+        this->process_messages_received_prior_recovery(broadcast_id);
+
         // Send [RECOVERY, Q] to the peers in S_SEND_RECOVERY.
         MsgRecover recover_msg_to_recovery_committee(
             this->id, payload, RecoverTag::RECOVERY);
