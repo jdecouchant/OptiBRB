@@ -69,8 +69,8 @@ var (
 	latencyRegex = regexp.MustCompile(`\[LATENCY\] (\S+) epoch (\d+) bid=(\S+) latency=([0-9.]+) ms`)
 
 	// Matches aggregated observation lines:
-	// [OBSERVATION] t0-node-0 epoch 1 target=node-1 q_echo_silence=0.0000|nan ready_silence=0.0000|nan equiv=0|nan observed=5 recovery_rate=0.0000|nan
-	observationRegex = regexp.MustCompile(`\[OBSERVATION\] (\S+) epoch (\d+) target=(\S+) q_echo_silence=([0-9.]+|nan) ready_silence=([0-9.]+|nan) equiv=(\d+|nan) observed=(\d+) recovery_rate=([0-9.]+|nan)`)
+	// [OBSERVATION] t0-node-0 epoch 1 target=node-1 q_echo_silence=0.0000|nan ready_silence=0.0000|nan equiv=0|nan observed=5 recovery_rate=0.0000|nan avg_q_echo_latency=0.0000|nan avg_ready_latency=0.0000|nan
+	observationRegex = regexp.MustCompile(`\[OBSERVATION\] (\S+) epoch (\d+) target=(\S+) q_echo_silence=([0-9.]+|nan) ready_silence=([0-9.]+|nan) equiv=(\d+|nan) observed=(\d+) recovery_rate=([0-9.]+|nan) avg_q_echo_latency=([0-9.]+|nan) avg_ready_latency=([0-9.]+|nan)`)
 
 	// Strip ANSI escape codes
 	ansiRegex = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -343,6 +343,8 @@ type observationEntry struct {
 	EquivocationCount   float64
 	InstancesObserved   int
 	RecoveryCorrelation float64
+	AvgQEchoLatencyMs   float64
+	AvgReadyLatencyMs   float64
 }
 
 func parseObservations(rawLogs string, testID int) []observationEntry {
@@ -359,6 +361,8 @@ func parseObservations(rawLogs string, testID int) []observationEntry {
 			equiv, _ := strconv.ParseFloat(m[6], 64)
 			observed, _ := strconv.Atoi(m[7])
 			recCorr, _ := strconv.ParseFloat(m[8], 64)
+			avgQEchoLat, _ := strconv.ParseFloat(m[9], 64)
+			avgReadyLat, _ := strconv.ParseFloat(m[10], 64)
 			entries = append(entries, observationEntry{
 				Process:             m[1],
 				Epoch:               epoch,
@@ -368,6 +372,8 @@ func parseObservations(rawLogs string, testID int) []observationEntry {
 				EquivocationCount:   equiv,
 				InstancesObserved:   observed,
 				RecoveryCorrelation: recCorr,
+				AvgQEchoLatencyMs:   avgQEchoLat,
+				AvgReadyLatencyMs:   avgReadyLat,
 			})
 		}
 	}
@@ -405,12 +411,13 @@ func saveObservationCSVs(allEntries []observationEntry, dir string, testID int) 
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(f, "process,target,q_echo_silence_rate,ready_silence_rate,equivocation_count,instances_observed,recovery_rate")
+		fmt.Fprintln(f, "process,target,q_echo_silence_rate,ready_silence_rate,equivocation_count,instances_observed,recovery_rate,avg_q_echo_latency_ms,avg_ready_latency_ms")
 		for _, e := range entries {
-			fmt.Fprintf(f, "%s,%s,%.4f,%.4f,%g,%d,%.4f\n",
+			fmt.Fprintf(f, "%s,%s,%.4f,%.4f,%g,%d,%.4f,%.4f,%.4f\n",
 				e.Process, e.Target, e.QEchoSilenceRate,
 				e.ReadySilenceRate, e.EquivocationCount, e.InstancesObserved,
-				e.RecoveryCorrelation)
+				e.RecoveryCorrelation,
+				e.AvgQEchoLatencyMs, e.AvgReadyLatencyMs)
 		}
 		f.Close()
 	}

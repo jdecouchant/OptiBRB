@@ -4,6 +4,7 @@
 #include <queue>
 #include <set>
 #include <vector>
+#include <optional>
 
 #include "../handler.h"
 #include "../message.h"
@@ -17,6 +18,11 @@ struct PhaseObs {
     bool was_received = false;
     int messages_received = 0;
     std::set<std::string> msg_contents;
+
+    // Optional. This field stores the duration it took for the observed
+    // process to send their Q-ECHO or READY message since the observer received
+    // SEND for this broadcast id. Latency is measured in milliseconds.
+    std::optional<double> duration_since_send;
 };
 
 class OptiBRB: public Handler {

@@ -3,6 +3,7 @@
 #include "hotstuff/liveness.h"
 #include <algorithm>
 #include <cstdio>
+#include <numeric>
 #include <string>
 #include <tuple>
 #include <charconv>
@@ -169,9 +170,13 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     }
 
     // Initialize observation record for this broadcast instance.
+    // If a SEND message was already received for this broadcast_id, then it's
+    // likely that the broadcaster process is equivocating. So skip the
+    // initialization for the subsequent SEND messages with the same broadcast
+    // id.
     if (bid_to_observation.find(broadcast_id) == bid_to_observation.end()) {
         auto& obs = bid_to_observation[broadcast_id];
-        const std::string& broadcaster = msg.payload.sender;
+        const std::string& broadcaster = msg.sender;
         const bool self_in_s_echo = is_element_in_vector(this->id, echo_peers_names_optimistic);
 
         for (const auto& target : nodes_names) {
@@ -326,6 +331,14 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
                 q_echo_obs.was_received = true;
                 q_echo_obs.messages_received++;
                 q_echo_obs.msg_contents.insert(msg.payload.message);
+
+                // Set the duration it took to receive this Q-ECHO since SEND was received.
+                auto it = send_receive_time.find(broadcast_id);
+                if (it != send_receive_time.end()) {
+                    auto elapsed = std::chrono::steady_clock::now() - it->second;
+                    const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
+                    q_echo_obs.duration_since_send = latency_ms;
+                }
             }
         }
     }
@@ -359,6 +372,14 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
                 ready_obs.was_received = true;
                 ready_obs.messages_received++;
                 ready_obs.msg_contents.insert(msg.payload.message);
+
+                // Set the duration it took to receive this READY since SEND was received.
+                auto it = send_receive_time.find(broadcast_id);
+                if (it != send_receive_time.end()) {
+                    const auto elapsed = std::chrono::steady_clock::now() - it->second;
+                    const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
+                    ready_obs.duration_since_send = latency_ms;
+                }
             }
         }
     }
@@ -594,11 +615,15 @@ void OptiBRB::print_epoch_observations(const int epoch) {
     for (const auto& target : nodes_names) {
         if (target == this->id) continue;
 
-        int send_expected = 0, send_missing = 0;
         int q_echo_expected = 0, q_echo_missing = 0;
         int ready_expected = 0, ready_missing = 0;
         int equiv_count = 0;
         int target_in_committee = 0, recovery_count = 0;
+
+        std::vector<double> q_echo_latencies;
+        q_echo_latencies.reserve(constants::TRIGGER_CONSENSUS_THRESHOLD);
+        std::vector<double> ready_latencies;
+        ready_latencies.reserve(constants::TRIGGER_CONSENSUS_THRESHOLD);
 
         for (const auto& bid : epoch_to_bids[epoch]) {
             auto obs_it = bid_to_observation.find(bid);
@@ -607,41 +632,85 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             auto target_it = obs_it->second.find(target);
             if (target_it == obs_it->second.end()) continue;
 
-            bool in_committee = false;
-            std::string first_payload_observed = "";
-            for (const auto& [phase, report] : target_it->second) {
-                if (!report.was_expected) continue;
-                in_committee = true;
+            // If target was the broadcaster for this broadcast_id, store the
+            // payload it sent to the current process.
+            std::string payload_from_send = "";
+            bool target_is_broadcaster = false;
+            auto obs_send_it = target_it->second.find(ObsPhase::OBS_SEND);
+            if (obs_send_it != target_it->second.end()) {
+                target_is_broadcaster = obs_send_it->second.was_expected;
 
+                // Equivocation Rule 2: If observer process receives multiple
+                // messages for a broadcast_id from the same target process for
+                // the same BRB-phase, but with different payloads, then target
+                // process equivocated.
+                if (obs_send_it->second.msg_contents.size() > 1) equiv_count = 1;
+
+                // Store the received payload from the only received SEND message
+                // for that broadcast id.
+                if (obs_send_it->second.msg_contents.size() == 1) {
+                    payload_from_send = *(obs_send_it->second.msg_contents.begin());
+                }
+            }
+
+            // This assumes that the order in which processes are added to a
+            // committee is the same (i.e. first f+1 processes -> S_ECHO, first
+            // 2f+1 -> S_Q-ECHO and first Q -> S_SEND).
+            const bool in_committee = is_element_in_vector(target, send_peers_names_optimistic);
+            for (const auto& [phase, report] : target_it->second) {
+                if (phase == ObsPhase::OBS_SEND || phase == ObsPhase::OBS_ECHO) {
+                    continue;
+                }
+                
+                if (!report.was_expected) {
+                    continue;
+                }
+
+                // Equivocation Rule 2: If observer process receives multiple
+                // messages for a broadcast_id from the same target process for
+                // the same BRB-phase, but with different payloads, then target
+                // process equivocated.
                 if (report.msg_contents.size() > 1) equiv_count = 1;
 
                 if (report.msg_contents.size() == 1) {
                     const std::string observed_payload = *(report.msg_contents.begin());
-                    if (first_payload_observed.empty()) {
-                        first_payload_observed = observed_payload;
-                    } else if (first_payload_observed != observed_payload) {
+
+                    // Equivocation Rule 1: Target process is the broadcaster of
+                    // this broadcast_id. If in a later BRB-phase, the target process
+                    // sends a message with a different payload than the
+                    // initial one, then the target process equivocated.
+                    if (target_is_broadcaster && payload_from_send != observed_payload) {
                         equiv_count = 1;
                     }
                 }
 
                 switch (phase) {
-                    case ObsPhase::OBS_SEND: {
-                        send_expected++;
-                        if (!report.was_received) send_missing++;
-                        break;
-                    }
                     case ObsPhase::OBS_Q_ECHO: {
                         q_echo_expected++;
-                        if (!report.was_received) q_echo_missing++;
+                        if (report.was_received) {
+                            const double latency = report.duration_since_send.value_or(-1);
+                            if (latency != -1) {
+                                q_echo_latencies.push_back(latency);
+                            }
+                        } else {
+                            q_echo_missing++;
+                        }
                         break;
                     }
                     case ObsPhase::OBS_READY: {
                         ready_expected++;
-                        if (!report.was_received) ready_missing++;
+                        if (report.was_received) {
+                            const double latency = report.duration_since_send.value_or(-1);
+                            if (latency != -1) {
+                                ready_latencies.push_back(latency);
+                            }
+                        } else {
+                            ready_missing++;
+                        }
                         break;
                     }
                     default: {
-                        // We don't care yet about ECHO phase.
+                        // We don't care yet about SEND or ECHO phases.
                     }
                 }
             }
@@ -654,14 +723,20 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             }
         }
 
-        const int instances_observed = send_expected + q_echo_expected + ready_expected;
+        const int instances_observed = q_echo_expected + ready_expected;
         const std::string number_of_observations = std::to_string(instances_observed);
         const std::string equiv_counter = instances_observed > 0 ? std::to_string(equiv_count) : constants::NaN;
         const std::string q_echo_silence = q_echo_expected > 0 ? doubleToString((double)q_echo_missing / q_echo_expected) : constants::NaN;
         const std::string ready_silence = ready_expected > 0 ? doubleToString((double)ready_missing / ready_expected) : constants::NaN;
         const std::string recovery_rate = target_in_committee > 0 ? doubleToString((double)recovery_count / target_in_committee) : constants::NaN;
+        
+        const double q_echo_latencies_average = q_echo_latencies.size() > 0 ? (double)std::accumulate(q_echo_latencies.begin(), q_echo_latencies.end(), 0.0) / q_echo_latencies.size() : -1;
+        const std::string avg_q_echo_latency = q_echo_latencies.size() > 0 ? doubleToString(q_echo_latencies_average) : constants::NaN;
+        const double ready_latencies_average = ready_latencies.size() > 0 ? (double)std::accumulate(ready_latencies.begin(), ready_latencies.end(), 0.0) / ready_latencies.size() : -1;
+        const std::string avg_ready_latency = ready_latencies.size() > 0 ? doubleToString(ready_latencies_average) : constants::NaN;
+        
         printf("[OBSERVATION] %s epoch %d target=%s q_echo_silence=%s "
-               "ready_silence=%s equiv=%s observed=%s recovery_rate=%s\n",
+               "ready_silence=%s equiv=%s observed=%s recovery_rate=%s avg_q_echo_latency=%s avg_ready_latency=%s\n",
                id.c_str(),
                epoch,
                target.c_str(),
@@ -669,7 +744,9 @@ void OptiBRB::print_epoch_observations(const int epoch) {
                ready_silence.c_str(),
                equiv_counter.c_str(),
                number_of_observations.c_str(),
-               recovery_rate.c_str());
+               recovery_rate.c_str(),
+               avg_q_echo_latency.c_str(),
+               avg_ready_latency.c_str());
         fflush(stdout);
     }
 }
