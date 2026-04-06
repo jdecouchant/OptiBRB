@@ -1,10 +1,32 @@
-import json
-import os
-import sys
-import numpy as np
+"""
+Ridge regression + UCB committee optimizer for OptiBRB.
+
+Uses per-message delivery latencies to estimate each process's latency
+impact via Ridge regression, then selects committees using UCB exploration.
+
+Input layout (written by test/learn/main.go):
+  <learning_dir>/latency_<N>.csv   per-message latencies (process, broadcast_id, latency_ms)
+  <learning_dir>/config_<N>.csv    node,in_committee pairs for epoch N.
+
+CLI contract (drop-in compatible with the Go harness's parseAnomalyOutput):
+  python learning_linear_regression.py <learning_dir> [window_size]
+
+Stdout ends with a pandas table whose columns include at minimum
+  node, anomaly_score, is_anomaly, suggested_committee
+so that test/learn/main.go can parse it unchanged.
+"""
+
+from __future__ import annotations
+
+import argparse
 import csv
 import io
+import os
+import sys
 from collections import defaultdict
+
+import numpy as np
+import pandas as pd
 from sklearn.linear_model import Ridge
 
 # ============================================================
@@ -21,48 +43,56 @@ COMMITTEE_SIZES = {
 }
 
 # UCB exploration constant.
-# Higher = more exploration. Start with 1.0, decrease if you want
-# faster convergence once you trust the estimates.
 C_EXPLORE = 1.0
 
-# Ridge regression regularization. Higher = more conservative estimates.
+# Ridge regression regularization.
 LAMBDA_REG = 1.0
 
+
 # ============================================================
-# EPOCH DATA — loaded from epochs.json
+# INPUT LOADING
 # ============================================================
-EPOCHS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "epochs.json")
+
+def _epoch_files(learning_dir: str) -> list[tuple[int, str, str]]:
+    """Return sorted (epoch_num, latency_csv, config_csv) triples."""
+    out: list[tuple[int, str, str]] = []
+    for name in os.listdir(learning_dir):
+        if not name.startswith("latency_") or not name.endswith(".csv"):
+            continue
+        try:
+            n = int(name[len("latency_"):-len(".csv")])
+        except ValueError:
+            continue
+        latency_csv = os.path.join(learning_dir, name)
+        config_csv = os.path.join(learning_dir, f"config_{n}.csv")
+        if not os.path.exists(config_csv):
+            raise FileNotFoundError(f"missing config sidecar for {latency_csv}")
+        out.append((n, latency_csv, config_csv))
+    out.sort(key=lambda t: t[0])
+    return out
 
 
-def load_epochs(path: str) -> list[dict]:
-    """Load epoch data from JSON file, reading latency CSVs from disk."""
-    with open(path) as fh:
-        raw = json.load(fh)
-
-    epochs = []
-    for entry in raw:
-        with open(entry["latencies_csv"]) as csv_fh:
-            latencies_csv = csv_fh.read()
-        epochs.append({
-            "committee": entry["committee"],
-            "latencies_csv": latencies_csv,
-        })
-    return epochs
+def _committee_from_config(config_csv: str) -> list[int]:
+    """Read config CSV and return a binary committee vector [0/1, ...]."""
+    cfg = pd.read_csv(config_csv)
+    mask = cfg["in_committee"].astype(str).str.lower().isin(["true", "1"])
+    return [1 if m else 0 for m in mask]
 
 
 # ============================================================
 # IMPLEMENTATION
 # ============================================================
 
-def parse_latencies(csv_text: str) -> dict[str, dict[int, float]]:
-    """Parse CSV into {broadcast_id: {process_idx: latency}}."""
-    reader = csv.DictReader(io.StringIO(csv_text.strip()))
+def parse_latencies(csv_path: str) -> dict[str, dict[int, float]]:
+    """Parse latency CSV into {broadcast_id: {process_idx: latency}}."""
     broadcasts: dict[str, dict[int, float]] = defaultdict(dict)
-    for row in reader:
-        proc_idx = int(row["process"].split("-")[1])
-        bid = row["broadcast_id"]
-        latency = float(row["latency_ms"])
-        broadcasts[bid][proc_idx] = latency
+    with open(csv_path) as fh:
+        reader = csv.DictReader(fh)
+        for row in reader:
+            proc_idx = int(row["process"].split("-")[1])
+            bid = row["broadcast_id"]
+            latency = float(row["latency_ms"])
+            broadcasts[bid][proc_idx] = latency
     return dict(broadcasts)
 
 
@@ -73,19 +103,18 @@ def robust_aggregate(latencies: dict[int, float], f: int) -> float:
     """
     values = sorted(latencies.values())
     if len(values) <= 2 * f:
-        # Not enough reports to trim, just take median
         return float(np.median(values))
     trimmed = values[f : len(values) - f]
     return float(np.median(trimmed))
 
 
-def aggregate_epoch_latency(epoch: dict, f: int) -> float:
+def aggregate_epoch_latency(latency_csv: str, f: int) -> float:
     """
     For one epoch: robustly aggregate each broadcast's latency across
     process reports, then take median across broadcasts.
     Returns a single scalar latency for the epoch.
     """
-    broadcasts = parse_latencies(epoch["latencies_csv"])
+    broadcasts = parse_latencies(latency_csv)
     per_broadcast = []
     for bid in sorted(broadcasts.keys()):
         agg = robust_aggregate(broadcasts[bid], f)
@@ -136,17 +165,8 @@ def compute_ucb_scores(
 
     Low score = either genuinely low latency impact (exploit)
                 or high uncertainty (explore).
-
-    Args:
-        beta: per-process estimated latency impact
-        sigma: per-process uncertainty from ridge regression
-        n_epochs: total epochs so far
-        times_in_committee: how many epochs each process was in a committee
-        c_explore: exploration constant
     """
-    # Count-based scaling: processes observed less get bigger bonus
     count_factor = np.sqrt(np.log(n_epochs + 1) / (times_in_committee + 1))
-
     scores = beta - c_explore * sigma * count_factor
     return scores
 
@@ -163,15 +183,12 @@ def select_committees(
         committees: {name: sorted list of process indices}
         committee_vector: [0/1] per process (in any committee or not)
     """
-    # Rank: ascending score = most preferred
     ranking = np.argsort(scores).tolist()
 
     committees = {}
     for name, size in committee_sizes.items():
-        # Take the `size` best-scoring processes
         committees[name] = sorted(ranking[:size])
 
-    # Build binary vector
     in_any = set()
     for members in committees.values():
         in_any.update(members)
@@ -184,113 +201,105 @@ def select_committees(
     }
 
 
-def run_optimizer():
-    """Main entry point. Processes all epochs and outputs next configuration."""
-    epochs_file = sys.argv[1] if len(sys.argv) > 1 else EPOCHS_FILE
-    EPOCHS = load_epochs(epochs_file)
-    n_epochs = len(EPOCHS)
+# ============================================================
+# PIPELINE
+# ============================================================
 
-    print("=" * 60)
-    print(f"  UCB Committee Optimizer — Epoch {n_epochs}")
-    print("=" * 60)
-    print(f"  N={N}, f={f}, Q={Q}, C_explore={C_EXPLORE}")
-    print(f"  Committee sizes: {COMMITTEE_SIZES}")
-    print()
+def run_pipeline(
+    learning_dir: str,
+    window_size: int = 10,
+) -> pd.DataFrame:
+    """
+    Replay the full pipeline over every available epoch in `learning_dir`
+    and return the final per-node report in the format expected by main.go.
+    """
+    files = _epoch_files(learning_dir)
+    if not files:
+        raise ValueError(f"no latency_*.csv files found in {learning_dir}")
 
-    # ------------------------------------------------------------------
-    # Step 1: Aggregate latencies
-    # ------------------------------------------------------------------
-    print("--- Step 1: Robust Latency Aggregation ---")
+    n_epochs = len(files)
+
+    # Build X (committee vectors) and y (aggregated latencies).
+    X_rows = []
     y_values = []
-    for i, epoch in enumerate(EPOCHS):
-        lat = aggregate_epoch_latency(epoch, f)
+    for epoch_num, latency_csv, config_csv in files:
+        committee = _committee_from_config(config_csv)
+        X_rows.append(committee)
+        lat = aggregate_epoch_latency(latency_csv, f)
         y_values.append(lat)
-        print(f"  Epoch {i+1}: aggregated latency = {lat:.3f} ms")
-    print()
 
-    X = np.array([e["committee"] for e in EPOCHS], dtype=float)
+    X = np.array(X_rows, dtype=float)
     y = np.array(y_values)
 
-    # ------------------------------------------------------------------
-    # Step 2: Fit ridge regression
-    # ------------------------------------------------------------------
-    print("--- Step 2: Ridge Regression ---")
+    # Fit ridge regression.
     beta, sigma, s2 = fit_ridge(X, y, LAMBDA_REG)
-
-    print(f"  Residual variance: {s2:.6f}")
-    print(f"  {'Process':<10} {'β (impact)':<14} {'σ (uncertainty)':<18} {'in committee'}")
     times_in_committee = np.sum(X, axis=0)
-    for i in range(N):
-        marker = f"  {int(times_in_committee[i])}/{n_epochs} epochs"
-        print(f"  node-{i:<5} {beta[i]:>+10.4f}    {sigma[i]:>10.4f}        {marker}")
-    print()
 
-    # ------------------------------------------------------------------
-    # Step 3: Compute UCB scores
-    # ------------------------------------------------------------------
-    print("--- Step 3: UCB Scores ---")
+    # Compute UCB scores (lower = better).
     scores = compute_ucb_scores(beta, sigma, n_epochs, times_in_committee, C_EXPLORE)
 
-    print(f"  {'Process':<10} {'score':<12} {'interpretation'}")
-    score_ranking = np.argsort(scores)
-    for i in score_ranking:
-        if scores[i] < 0:
-            interp = "← explore/good"
-        elif scores[i] < np.median(scores):
-            interp = "← moderate"
-        else:
-            interp = "← suspicious"
-        print(f"  node-{i:<5} {scores[i]:>+10.4f}    {interp}")
-    print()
-
-    # ------------------------------------------------------------------
-    # Step 4: Select new committees
-    # ------------------------------------------------------------------
-    print("--- Step 4: New Committee Configuration ---")
+    # Select committees.
     result = select_committees(scores, COMMITTEE_SIZES, N)
+    selected_set = set()
+    for members in result["committees"].values():
+        selected_set.update(members)
 
-    for name, members in result["committees"].items():
-        member_str = ", ".join(f"node-{m}" for m in members)
-        print(f"  {name:<10}: [{member_str}]")
-
-    print()
-    print(f"  Committee vector (paste into next epoch):")
-    print(f"    {result['committee_vector']}")
-    print()
-
-    print(f"  Process ranking (best → worst):")
-    ranking_str = " → ".join(f"node-{r}" for r in result["ranking"])
-    print(f"    {ranking_str}")
-    print()
-
-    # ------------------------------------------------------------------
-    # Suspicion summary
-    # ------------------------------------------------------------------
-    print("--- Suspicion Summary ---")
-    # Processes ranked worst (highest beta, low uncertainty) are most suspicious
-    # Only flag if we have enough data
+    # Determine suspicious nodes.
+    suspicious = set()
     if n_epochs >= 3:
-        suspicious = [
+        suspicious = {
             i for i in range(N)
             if beta[i] > 0 and sigma[i] < abs(beta[i])
-        ]
-        if suspicious:
-            suspicious = sorted(suspicious, key=lambda i: -beta[i])
-            for i in suspicious:
-                print(f"  ⚠  node-{i}: β={beta[i]:+.4f}, σ={sigma[i]:.4f} "
-                      f"— consistently increases latency")
-        else:
-            print("  No processes flagged yet.")
-    else:
-        print(f"  Need ≥3 epochs for reliable suspicion estimates "
-              f"(currently {n_epochs}).")
+        }
 
+    # Convert UCB scores to anomaly_score (higher = more trusted).
+    # Invert and min-max normalize to [0, 1].
+    inverted = -scores
+    s_min, s_max = float(np.min(inverted)), float(np.max(inverted))
+    if s_max - s_min < 1e-12:
+        anomaly_scores = np.full(N, 0.5)
+    else:
+        anomaly_scores = (inverted - s_min) / (s_max - s_min)
+
+    # Build report DataFrame.
+    report = pd.DataFrame({
+        "node": [f"node-{i}" for i in range(N)],
+        "anomaly_score": anomaly_scores,
+        "is_anomaly": [i in suspicious for i in range(N)],
+        "suggested_committee": [i in selected_set for i in range(N)],
+    })
+
+    # Sort by anomaly_score descending (most trusted first), node id asc as tiebreaker.
+    report = report.sort_values(
+        ["anomaly_score", "node"], ascending=[False, True]
+    ).reset_index(drop=True)
+
+    return report
+
+
+# ============================================================
+# CLI
+# ============================================================
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("learning_dir", help="directory with latency_*.csv and config_*.csv")
+    parser.add_argument("window_size", nargs="?", type=int, default=10)
+    args = parser.parse_args(argv)
+
+    report = run_pipeline(args.learning_dir, window_size=args.window_size)
+
+    print("\n=== Ridge Regression Committee Selection ===\n")
+    print(report.to_string(index=False))
     print()
-    print("=" * 60)
-    print("  NEXT STEP: Use the committee vector above for your next")
-    print("  epoch, then paste the new latencies into EPOCHS and rerun.")
-    print("=" * 60)
+
+    selected = report[report["suggested_committee"]]["node"].tolist()
+    print(f"Suggested committee: {selected}")
+    anomalies = report[report["is_anomaly"]]["node"].tolist()
+    if anomalies:
+        print(f"Flagged as anomalous: {anomalies}")
+    return 0
 
 
 if __name__ == "__main__":
-    run_optimizer()
+    sys.exit(main(sys.argv[1:]))
