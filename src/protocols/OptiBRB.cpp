@@ -221,7 +221,7 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     const Payload payload(
         msg.payload.sender, msg.payload.message, broadcast_id);
 
-    this->recovery_enabled[key] = false;
+    this->recovery_enabled[broadcast_id] = false;
 
     auto timer = std::make_unique<salticidae::TimerEvent>(pec, [this, key, payload](salticidae::TimerEvent &) {
         this->handle_timeout(key, payload);
@@ -248,7 +248,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     
     // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
     const bool sender_is_in_S_SEND = is_element_in_vector(msg.sender, send_peers_names_optimistic);
-    if (!this->recovery_enabled[key] && !sender_is_in_S_SEND) {
+    if (!this->recovery_enabled[broadcast_id] && !sender_is_in_S_SEND) {
         this->messages_received_prior_recovery[broadcast_id].push(MsgEcho(msg.sender, msg.payload));
         return;
     }
@@ -273,7 +273,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 
     if (received_echos[key].size() >= Q) {
         MsgQEcho q_echo_message(id, msg.payload);
-        if (recovery_enabled[key]) {
+        if (recovery_enabled[broadcast_id]) {
             if (!sent_q_echoes_in_recovery[broadcast_id]) {
                 sent_q_echoes_in_recovery[broadcast_id] = true;
                 if (!sent_q_echo[broadcast_id]) {
@@ -385,7 +385,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     }
 
     // Idea/Optimization: if we get f+1 readies before going into recovery mode, we can keep track of that and once this process enters recovery mode, it first sends out readies.
-    if (this->recovery_enabled[key] && received_readies[key].size() >= f + 1 && !sent_ready[broadcast_id]) {
+    if (this->recovery_enabled[broadcast_id] && received_readies[key].size() >= f + 1 && !sent_ready[broadcast_id]) {
         sent_ready[broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
         broadcast_to(nodes_names, ready_message, [this](MsgReady m) {
@@ -459,7 +459,7 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
     // still does not deliver before timing out? Shouldn't be able to process
     // messages sent by the other processes in the meantime?
     if (delivered_message_for_current_broadcast_id && received_recoveries[key].size() >= f + 1) {
-        this->recovery_enabled[key] = true;
+        this->recovery_enabled[broadcast_id] = true;
         this->build_phase_observation_for_recovery(key);
 
         // In this case, this process should start consuming the messages sent
@@ -468,7 +468,7 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
         this->process_messages_received_prior_recovery(broadcast_id);
     }
 
-    if (this->recovery_enabled[key] && received_recoveries_with_recovery_tag[key].size() >= (f + 1) &&
+    if (this->recovery_enabled[broadcast_id] && received_recoveries_with_recovery_tag[key].size() >= (f + 1) &&
         !sent_echoes_in_recovery[broadcast_id]) {
         
         sent_echoes_in_recovery[broadcast_id] = true;
@@ -555,14 +555,14 @@ void OptiBRB::handle_delivered(MsgDelivered &&msg,
 
 void OptiBRB::handle_timeout(const MsgKey &key, const Payload &payload) {
     if (this->delivered_messages.find(key) == this->delivered_messages.end()) {
-        this->recovery_enabled[key] = true;
+        const std::string broadcast_id = std::get<0>(key);
+        this->recovery_enabled[broadcast_id] = true;
         this->build_phase_observation_for_recovery(key);
 
         // Process any echo messages that were queued before recovery was
         // enabled. Without this, ECHOs arriving between another process'
         // recovery and this process' timeout are silently dropped (or at least
         // added to te queue and never processed).
-        const std::string broadcast_id = std::get<0>(key);
         this->process_messages_received_prior_recovery(broadcast_id);
 
         // Send [RECOVERY, Q] to the peers in S_SEND_RECOVERY.

@@ -54,7 +54,8 @@ private:
 
     std::map<std::string, std::queue<MsgEcho>> messages_received_prior_recovery;
 
-    std::map<MsgKey, bool> recovery_enabled;
+    // Key: Broadcast id.
+    std::map<std::string, bool> recovery_enabled;
 
     std::vector<std::unique_ptr<salticidae::TimerEvent>> timeout_timers;
 

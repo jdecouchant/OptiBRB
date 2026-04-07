@@ -21,7 +21,7 @@ const (
 	f             = 1
 	mode          = 3
 	numMessages   = 2
-	numIterations = 15
+	numIterations = 20
 )
 
 var byzantineNodes = []int{1}
@@ -48,6 +48,7 @@ type learnerInfo struct {
 var learners = map[string]learnerInfo{
 	"mahalanobis": {name: "mahalanobis", scriptName: "adaptive_committee.py", label: "Mahalanobis distance"},
 	"ridgerl":     {name: "ridgerl", scriptName: "learning_linear_regression.py", label: "ridge regression (UCB)"},
+	"boosted":     {name: "boosted", scriptName: "learning_boosted.py", label: "XGBoost"},
 }
 
 type BaseData struct {
@@ -197,7 +198,7 @@ func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData
 func RunLearningAlgorithm(learner learnerInfo, baseData BaseData, explorationEpochs *int) (LearningOutput, error) {
 	fmt.Printf("[Step 5] Running %s (window=10)...\n\n", learner.label)
 	var pyCmd *exec.Cmd
-	if learner.name == "ridgerl" {
+	if learner.name == "ridgerl" || learner.name == "boosted" {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, "10")
 	} else {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, "10",

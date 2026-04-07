@@ -1,0 +1,224 @@
+import argparse
+import csv
+import os
+from collections import defaultdict
+import xgboost as xgb
+import shap
+import sys
+
+import numpy as np
+import pandas as pd
+
+BOOTSTRAPPING_THRESHOLD = 10
+TAU_INIT = 1.0                    # initial softmax temperature                                                                                                             │
+TAU_MIN = 0.05                    # minimum temperature                                                                                                                     │
+TAU_DECAY = 0.95                  # per-epoch decay rate
+NUM_CANDIDATES = 50               # surrogate evaluation candidates
+
+DEBUG_ENABLED = False
+
+N = 7
+F = 1
+Q = (N + F + 1 + 1) // 2
+
+COMMITTEE_SIZES = {
+    "S_send":   Q,
+    "S_echo":   F + 1,
+    "S_q_echo": 2 * F + 1,
+}
+
+def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str]]:
+    """Return sorted (epoch_num, latency_csv, config_csv) triples."""
+    out: list[tuple[int, str, str]] = []
+    for name in os.listdir(learning_dir):
+        if not name.startswith("latency_") or not name.endswith(".csv"):
+            continue
+        try:
+            n = int(name[len("latency_"):-len(".csv")])
+        except ValueError:
+            continue
+        latency_csv = os.path.join(learning_dir, name)
+        config_csv = os.path.join(learning_dir, f"config_{n}.csv")
+        if not os.path.exists(config_csv):
+            raise FileNotFoundError(f"missing config sidecar for {latency_csv}")
+        out.append((n, latency_csv, config_csv))
+    out.sort(key=lambda t: t[0])
+    return out
+
+def parse_latencies(csv_path: str) -> dict[int, list[float]]:
+    """Parse latency CSV into {process_idx: [latencies]}."""
+    process_latencies: dict[int, list[float]] = defaultdict(list)
+    with open(csv_path) as fh:
+        reader = csv.DictReader(fh)
+        for row in reader:
+            proc_idx = int(row["process"].split("-")[1])
+            latency = float(row["latency_ms"])
+            process_latencies[proc_idx].append(latency)
+    return dict(process_latencies)
+
+def parse_committee(config_csv: str) -> list[int]:
+    """Read config CSV and return a binary committee vector [0/1, ...]."""
+    cfg = pd.read_csv(config_csv)
+    mask = cfg["in_committee"].astype(str).str.lower().isin(["true", "1"])
+    return [1 if m else 0 for m in mask]
+
+def aggregate_latencies_per_epoch(latencies: dict[int, list[float]]) -> float:
+    """
+    For an epoch, take each process median of the reported latencies and then take the coordinate-wise trimmed median of the medians.
+    Returns a single scalar latency for the epoch.
+    """
+    assert(len(latencies.keys()) >= 2 * F + 1)
+    median_latency_per_process = []
+    for proc in latencies.keys():
+        latencies_for_proc = sorted(latencies[proc])
+        median_latency_per_process.append(float(np.median(latencies_for_proc)))
+    sorted_median_latency_per_process = sorted(median_latency_per_process)
+    trimmed_latencies = sorted_median_latency_per_process[F : len(sorted_median_latency_per_process) - F]
+    return float(np.median(trimmed_latencies))
+
+def build_training_data(committee: list[bool], latencies: dict[int, list[float]]) -> tuple[list[list[int]], list[float]]:
+    X = []
+    y = []
+    X.append(committee)
+    y.append(aggregate_latencies_per_epoch(latencies))
+    return X, y
+
+def format_committee(committee: list[int]) -> list[str]:
+    assert(len(committee) == N)
+    ans = []
+    for i, elem in enumerate(committee):
+        if elem == 1:
+            ans.append(f'node-{i}')
+    return ans
+
+def train_model(X: np.ndarray, y: np.ndarray) -> xgb.XGBRegressor:
+      model = xgb.XGBRegressor(
+          n_estimators=100,
+          max_depth=4,
+          learning_rate=0.1,
+      )
+      model.fit(X, y)
+      return model
+
+def compute_suspicion_scores(model: xgb.XGBRegressor, X: np.ndarray) -> np.ndarray:
+      explainer = shap.TreeExplainer(model)
+      shap_values = explainer.shap_values(X)  # shape (num_samples, N)
+
+      scores = np.zeros(N)
+      for i in range(N):
+          mask = X[:, i] == 1
+          if mask.any():
+              scores[i] = np.mean(shap_values[mask, i])
+          # else: stays 0.0 — no data for this process
+
+      return scores
+
+def generate_bootstrap_committee(n_epochs: int, rng: np.random.Generator) -> list[int]:
+    latest_committee = []
+    appearances = np.zeros(N, dtype=int)
+    for _ in range(n_epochs):
+        weights = 1.0 / (1.0 + appearances)
+        probabilities = weights / weights.sum()
+
+        selected = rng.choice(N, size=Q, replace=False, p=probabilities)
+
+        committee = np.zeros(N, dtype=int)
+        committee[selected] = 1
+
+        appearances[selected] += 1    
+        latest_committee = committee.tolist()
+    
+    return latest_committee;
+
+def sample_committee_softmax(suspicion_scores: np.ndarray, tau: float, rng: np.random.Generator) -> list[int]:
+      logits = -suspicion_scores / tau
+      logits -= np.max(logits)  # numerical stability
+      weights = np.exp(logits)
+      probabilities = weights / weights.sum()
+
+      selected = rng.choice(N, size=Q, replace=False, p=probabilities)
+
+      committee = np.zeros(N, dtype=int)
+      committee[selected] = 1
+      return committee.tolist()
+
+def propose_best_committee(
+      model: xgb.XGBRegressor,
+      suspicion_scores: np.ndarray,
+      tau: float,
+      rng: np.random.Generator,
+      num_candidates: int,
+  ) -> list[int]:
+      candidates = [sample_committee_softmax(suspicion_scores, tau, rng) for _ in range(num_candidates)]
+      X_candidates = np.array(candidates, dtype=float)
+      predicted_latencies = model.predict(X_candidates)
+      best_idx = np.argmin(predicted_latencies)
+      print(f"During committee generation, committee {candidates[best_idx]} yielded the best average predicted latency: {predicted_latencies[best_idx]}\n")
+      return candidates[best_idx]
+
+def compute_temperature(epoch: int, bootstrapping_threshold: int) -> float:
+      return max(TAU_INIT * (TAU_DECAY ** (epoch - bootstrapping_threshold)), TAU_MIN)
+
+def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
+    rng = np.random.default_rng(seed=42)
+    files = get_epoch_files(learning_dir)
+    if not files:
+        raise ValueError(f"no latency_*.csv files found in {learning_dir}")
+
+    # Keep only the last `window_size` epochs.
+    n_epochs = len(files)
+    current_epoch = n_epochs - 1
+    if current_epoch < BOOTSTRAPPING_THRESHOLD:
+        print(f"Bootstrapping period. Current epoch {current_epoch} < {BOOTSTRAPPING_THRESHOLD} (BOOTSTRAPPING_THRESHOLD).")
+        return generate_bootstrap_committee(n_epochs, rng)
+
+    files = files[-window_size:]
+
+    X_rows = []
+    y_values = []
+    for _, latency_csv, config_csv in files:
+        committee = parse_committee(config_csv)
+        latencies = parse_latencies(latency_csv)
+        X_curr, y_curr = build_training_data(committee, latencies)
+        X_rows.extend(X_curr)
+        y_values.extend(y_curr)
+    
+    X = np.array(X_rows, dtype=float)
+    y = np.array(y_values)
+
+    if DEBUG_ENABLED:
+        print("Training data:\n")
+        for x_data, y_data in zip(X, y):
+            print(x_data, y_data)
+
+    # 1. Train model
+    model = train_model(X, y)
+
+    # 2. Extract SHAP-based suspicion scores
+    # A positive mean SHAP value means inclusion of process i tends to increase latency — that's suspicious.
+    suspicion_scores = compute_suspicion_scores(model, X)
+
+    # 3. Temperature annealing
+    tau = compute_temperature(current_epoch, BOOTSTRAPPING_THRESHOLD)
+
+    # 4. Committee proposal using Softmax sampling
+    # Generate a number of proposals using softmax sampling, run inference with each proposal
+    # and pick the one that yields lowest latency.
+    return propose_best_committee(model, suspicion_scores, tau, rng, NUM_CANDIDATES)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("learning_dir", help="directory with latency_*.csv and config_*.csv")
+    parser.add_argument("window_size", nargs="?", type=int, default=10)
+    args = parser.parse_args(argv)
+
+    committee = run_pipeline(args.learning_dir, args.window_size)
+    print(f"Suggested committee: {format_committee(committee)}")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+
+
+
