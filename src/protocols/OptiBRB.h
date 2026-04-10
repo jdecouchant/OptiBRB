@@ -86,6 +86,7 @@ private:
     void print_latency_for_bid(const std::string& broadcast_id, const int epoch);
 
     HotStuffApp *consensus = nullptr;
+    bool run_consensus = false;
     void handle_report(MsgReport &&msg, const PeerNet::conn_t &conn);
     void try_trigger_consensus();
 
@@ -94,5 +95,5 @@ private:
     void build_phase_observation_for_recovery(const MsgKey& key);
 
 public:
-    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f, int num_messages, const std::vector<int>& committee = {});
+    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f, int num_messages, const std::vector<int>& committee = {}, bool run_consensus = false);
 };

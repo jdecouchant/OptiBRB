@@ -48,6 +48,7 @@ type Config struct {
 	NumberOfMessages int              `json:"number_of_messages"`
 	Committee        []int            `json:"committee"`
 	Network          []*NetworkConfig `json:"network"`
+	RunConsensus     bool             `json:"run_consensus"`
 }
 
 type LearningOutput struct {
@@ -80,6 +81,8 @@ func main() {
 		"python learning pipeline to run: iforest | adaptive | ridge")
 	explorationEpochs := flag.Int("exploration-epochs", 10,
 		"number of exploration epochs with pre-computed diverse committees")
+	runConsensus := flag.Bool("consensus", false,
+		"run HotStuff consensus inside OptiBRB")
 	flag.Parse()
 
 	learner, ok := learners[*learnerName]
@@ -113,11 +116,12 @@ func main() {
 	fmt.Printf("Learner       : %s (%s)\n", *learnerName, learner.label)
 	fmt.Printf("Python script : %s\n", pythonScript)
 	fmt.Printf("Learning dir  : %s\n", learningDir)
-	fmt.Printf("Exploration   : %d epochs\n\n", *explorationEpochs)
+	fmt.Printf("Exploration   : %d epochs\n", *explorationEpochs)
+	fmt.Printf("Run Consensus : %t\n\n", *runConsensus)
 
 	for epoch := 0; epoch < numIterations; epoch++ {
 		printEpochStartLog(epoch, committee)
-		buildConfigFile(committee, baseData.configPath)
+		buildConfigFile(committee, baseData.configPath, *runConsensus)
 
 		startTime := time.Now()
 		RunProtocol(startTime, baseData.testDir)
@@ -147,7 +151,7 @@ func printEpochStartLog(epoch int, committee []int) {
 	fmt.Printf("Committee: %v\n\n", committee)
 }
 
-func buildConfigFile(committee []int, configPath string) {
+func buildConfigFile(committee []int, configPath string, runConsensus bool) {
 	cfg := Config{
 		NumberOfNodes:    totalNodes,
 		F:                f,
@@ -156,6 +160,7 @@ func buildConfigFile(committee []int, configPath string) {
 		NumberOfMessages: numMessages,
 		Committee:        committee,
 		Network:          network,
+		RunConsensus:     runConsensus,
 	}
 
 	data, err := json.MarshalIndent(cfg, "", "  ")

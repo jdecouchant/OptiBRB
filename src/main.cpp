@@ -37,6 +37,7 @@ int main(int argc, char *argv[]) {
             committee.push_back(std::stoi(token));
         }
     }
+    bool run_consensus = atoi(argv[9]) != 0;
     const int number_of_peers = argc - constants::ARGUMENT_THRESHOLD;
 
     std::vector<Peer> peers;
@@ -80,7 +81,7 @@ int main(int argc, char *argv[]) {
             break;
         }
         case mode::OptiBRB: {
-            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, is_byzantine, f, num_messages, committee);
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, is_byzantine, f, num_messages, committee, run_consensus);
             break;
         }
         default: {

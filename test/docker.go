@@ -28,7 +28,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     container_name: {{ $node.Name }}-1
-    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.IsByzantine }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
+    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.IsByzantine }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} {{ $.RunConsensus }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
     cap_add:
       - NET_ADMIN
     networks:
@@ -45,13 +45,14 @@ networks:
 `))
 
 type composeData struct {
-	Nodes       []Node
-	Mode        int
-	F           int
-	NumMessages int
-	Committee   string
-	TestID      int
-	Subnet      string
+	Nodes        []Node
+	Mode         int
+	F            int
+	NumMessages  int
+	Committee    string
+	RunConsensus int
+	TestID       int
+	Subnet       string
 }
 
 func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, testID int, config *Config) error {
@@ -64,14 +65,20 @@ func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, test
 		committeeStr = strings.Join(parts, ",")
 	}
 
+	runConsensus := 0
+	if config.RunConsensus {
+		runConsensus = 1
+	}
+
 	data := composeData{
-		Nodes:       nodes,
-		Mode:        mode,
-		F:           config.F,
-		NumMessages: config.NumberOfMessages,
-		Committee:   committeeStr,
-		TestID:      testID,
-		Subnet:      subnet,
+		Nodes:        nodes,
+		Mode:         mode,
+		F:            config.F,
+		NumMessages:  config.NumberOfMessages,
+		Committee:    committeeStr,
+		RunConsensus: runConsensus,
+		TestID:       testID,
+		Subnet:       subnet,
 	}
 
 	var buf bytes.Buffer

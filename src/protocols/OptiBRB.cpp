@@ -61,9 +61,11 @@ OptiBRB::OptiBRB(std::string &id,
                  bool is_byzantine,
                  int f,
                  int num_messages,
-                 const std::vector<int>& committee)
+                 const std::vector<int>& committee,
+                 bool run_consensus)
     : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
-        
+
+    this->run_consensus = run_consensus;
     this->register_handlers();
     this->num_messages = num_messages;
 
@@ -71,8 +73,10 @@ OptiBRB::OptiBRB(std::string &id,
     const auto it_self = std::find(this->nodes_names.begin(), this->nodes_names.end(), id);
     const long replica_id = std::distance(this->nodes_names.begin(), it_self);
     hotstuff::ReplicaID rid = (hotstuff::ReplicaID)replica_id;
-    
-    consensus = new HotStuffApp(1, rid, hotstuff::NetAddr(addr, port + 10000), new hotstuff::PaceMakerDummyFixed(0, -1), pec);
+
+    if (run_consensus) {
+        consensus = new HotStuffApp(1, rid, hotstuff::NetAddr(addr, port + 10000), new hotstuff::PaceMakerDummyFixed(0, -1), pec);
+    }
 
     std::vector<std::string> committee_pool;
     std::vector<std::string> non_pool;
@@ -80,14 +84,16 @@ OptiBRB::OptiBRB(std::string &id,
 
     usleep(constants::STARTUP_DELAY_US);
 
-    // Connect HotStuff peers after the startup delay, so all nodes' listeners are ready.
-    std::vector<std::tuple<hotstuff::NetAddr, hotstuff::bytearray_t, hotstuff::bytearray_t>> replicas;
-    for (const auto &name : this->nodes_names) {
-        auto &[peer_addr, peer_port_str] = this->name_to_address.at(name);
-        int h_port = peer_port_str + 10000;
-        replicas.push_back({hotstuff::NetAddr(peer_addr, h_port), {}, hotstuff::bytearray_t(32, 0)});
+    if (run_consensus) {
+        // Connect HotStuff peers after the startup delay, so all nodes' listeners are ready.
+        std::vector<std::tuple<hotstuff::NetAddr, hotstuff::bytearray_t, hotstuff::bytearray_t>> replicas;
+        for (const auto &name : this->nodes_names) {
+            auto &[peer_addr, peer_port_str] = this->name_to_address.at(name);
+            int h_port = peer_port_str + 10000;
+            replicas.push_back({hotstuff::NetAddr(peer_addr, h_port), {}, hotstuff::bytearray_t(32, 0)});
+        }
+        consensus->start(replicas, false);
     }
-    consensus->start(replicas, false);
 
     // Schedule the first broadcast
     this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
@@ -766,6 +772,10 @@ void OptiBRB::handle_report(MsgReport &&msg, const PeerNet::conn_t &conn) {
     printf("[REPORT] Received: \"%s\" from %s\n", msg.observation.c_str(), msg.sender.c_str());
     fflush(stdout);
 
+    if (!run_consensus) {
+        return;
+    }
+
     hotstuff::uint256_t hash = salticidae::get_hash(msg.observation);
     const std::string observation = msg.observation;
     consensus->exec_command(hash, [this, observation](const hotstuff::Finality &fin) {
@@ -775,6 +785,9 @@ void OptiBRB::handle_report(MsgReport &&msg, const PeerNet::conn_t &conn) {
 }
 
 void OptiBRB::try_trigger_consensus() {
+    if (!run_consensus) {
+        return;
+    }
     std::string hello = "Epoch: " + std::to_string(delivered_messages.size() / constants::TRIGGER_CONSENSUS_THRESHOLD) + ", message: " + "Hello:" + this->id;
     printf("[REPORT] broadcasting \"%s\"\n", hello.c_str());
     MsgReport msg(this->id, hello);

@@ -20,6 +20,7 @@ type Config struct {
 	NumberOfMessages int              `json:"number_of_messages"`
 	Committee        []int            `json:"committee"`
 	Network          []*NetworkConfig `json:"network"`
+	RunConsensus     bool             `json:"run_consensus"`
 }
 
 func loadConfig(path string) (*Config, error) {
