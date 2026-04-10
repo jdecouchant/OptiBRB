@@ -68,9 +68,9 @@ OptiBRB::OptiBRB(std::string &id,
     this->num_messages = num_messages;
 
     // Process' id is of form `t%d-node-%d`, so derive ReplicaID from sorted position in nodes_names.
-    hotstuff::ReplicaID rid = (hotstuff::ReplicaID)std::distance(
-        this->nodes_names.begin(),
-        std::find(this->nodes_names.begin(), this->nodes_names.end(), id));       
+    const auto it_self = std::find(this->nodes_names.begin(), this->nodes_names.end(), id);
+    const long replica_id = std::distance(this->nodes_names.begin(), it_self);
+    hotstuff::ReplicaID rid = (hotstuff::ReplicaID)replica_id;
     
     consensus = new HotStuffApp(1, rid, hotstuff::NetAddr(addr, port + 10000), new hotstuff::PaceMakerDummyFixed(0, -1), pec);
 
@@ -97,8 +97,12 @@ OptiBRB::OptiBRB(std::string &id,
             this->broadcast_timer->add(1.0); 
         }
     });
-    // Start the loop (add your STARTUP_DELAY_US offset if needed)
-    this->broadcast_timer->add(1.0);
+
+    const double wait_time = replica_id + 1.0;
+    this->startup_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, wait_time](salticidae::TimerEvent &) {
+        this->broadcast_timer->add(wait_time);
+    });
+    this->startup_timer->add(0);
 
     auto shutdown = [&](int) { pec.stop(); };
     salticidae::SigEvent ev_sigint(pec, shutdown);

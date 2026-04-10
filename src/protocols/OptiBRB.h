@@ -60,6 +60,7 @@ private:
     std::vector<std::unique_ptr<salticidae::TimerEvent>> timeout_timers;
 
     std::unique_ptr<salticidae::TimerEvent> broadcast_timer;
+    std::unique_ptr<salticidae::TimerEvent> startup_timer;
 
     int num_messages;
 
