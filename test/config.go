@@ -7,13 +7,19 @@ import (
 	"os"
 )
 
+type NetworkConfig struct {
+	DelayMs  int `json:"delay_ms"`
+	JitterMs int `json:"jitter_ms"`
+}
+
 type Config struct {
-	NumberOfNodes    int   `json:"number_of_nodes"`
-	Mode             int   `json:"mode"`
-	ByzantineNodes   []int `json:"byzantine_nodes"`
-	F                int   `json:"f"`
-	NumberOfMessages int   `json:"number_of_messages"`
-	Committee        []int `json:"committee"`
+	NumberOfNodes    int              `json:"number_of_nodes"`
+	Mode             int              `json:"mode"`
+	ByzantineNodes   []int            `json:"byzantine_nodes"`
+	F                int              `json:"f"`
+	NumberOfMessages int              `json:"number_of_messages"`
+	Committee        []int            `json:"committee"`
+	Network          []*NetworkConfig `json:"network"`
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -53,6 +59,26 @@ func loadConfig(path string) (*Config, error) {
 		minCommittee := int(math.Ceil(float64(cfg.NumberOfNodes+cfg.F+1) / 2.0))
 		if sum < minCommittee {
 			return nil, fmt.Errorf("committee has %d members, need at least ceil((n+f+1)/2) = %d", sum, minCommittee)
+		}
+	}
+
+	if cfg.Network != nil {
+		if len(cfg.Network) != cfg.NumberOfNodes {
+			return nil, fmt.Errorf("network length (%d) must equal number_of_nodes (%d)", len(cfg.Network), cfg.NumberOfNodes)
+		}
+		for i, nc := range cfg.Network {
+			if nc == nil {
+				continue
+			}
+			if nc.DelayMs < 0 {
+				return nil, fmt.Errorf("network[%d].delay_ms must be non-negative, got %d", i, nc.DelayMs)
+			}
+			if nc.JitterMs < 0 {
+				return nil, fmt.Errorf("network[%d].jitter_ms must be non-negative, got %d", i, nc.JitterMs)
+			}
+			if nc.JitterMs > 0 && nc.DelayMs == 0 {
+				return nil, fmt.Errorf("network[%d].jitter_ms requires delay_ms > 0", i)
+			}
 		}
 	}
 

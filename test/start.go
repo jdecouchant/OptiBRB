@@ -174,6 +174,14 @@ func initTest(t *testInstance) {
 		t.result = fmt.Sprintf("[Test %d] ❌ Init failed: %v", t.testID, err)
 		return
 	}
+
+	if t.config.Network != nil {
+		if err := applyNetworkConditions(t.nodes, t.config.Network); err != nil {
+			t.initErr = err
+			t.result = fmt.Sprintf("[Test %d] ❌ Network conditioning failed: %v", t.testID, err)
+			return
+		}
+	}
 }
 
 // runTestPhase waits for messages and records the result.

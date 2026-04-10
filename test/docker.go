@@ -29,6 +29,8 @@ services:
       dockerfile: docker/Dockerfile
     container_name: {{ $node.Name }}-1
     command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.IsByzantine }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
+    cap_add:
+      - NET_ADMIN
     networks:
       salt_net_t{{ $.TestID }}:
         ipv4_address: {{ $node.IP }}

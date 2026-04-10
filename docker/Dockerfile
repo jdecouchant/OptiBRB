@@ -39,6 +39,7 @@ FROM ubuntu:22.04
 RUN apt-get update && apt-get install -y \
     libuv1 \
     libssl3 \
+    iproute2 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

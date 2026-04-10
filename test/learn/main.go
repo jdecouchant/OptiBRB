@@ -25,14 +25,29 @@ const (
 )
 
 var byzantineNodes = []int{1}
+var network = []*NetworkConfig{
+	nil,
+	{DelayMs: 50, JitterMs: 25},
+	{DelayMs: 50, JitterMs: 25},
+	nil,
+	{DelayMs: 50, JitterMs: 25},
+	nil,
+	nil,
+}
+
+type NetworkConfig struct {
+	DelayMs  int `json:"delay_ms"`
+	JitterMs int `json:"jitter_ms"`
+}
 
 type Config struct {
-	NumberOfNodes    int   `json:"number_of_nodes"`
-	F                int   `json:"f"`
-	Mode             int   `json:"mode"`
-	ByzantineNodes   []int `json:"byzantine_nodes"`
-	NumberOfMessages int   `json:"number_of_messages"`
-	Committee        []int `json:"committee"`
+	NumberOfNodes    int              `json:"number_of_nodes"`
+	F                int              `json:"f"`
+	Mode             int              `json:"mode"`
+	ByzantineNodes   []int            `json:"byzantine_nodes"`
+	NumberOfMessages int              `json:"number_of_messages"`
+	Committee        []int            `json:"committee"`
+	Network          []*NetworkConfig `json:"network"`
 }
 
 type LearningOutput struct {
@@ -140,6 +155,7 @@ func buildConfigFile(committee []int, configPath string) {
 		ByzantineNodes:   byzantineNodes,
 		NumberOfMessages: numMessages,
 		Committee:        committee,
+		Network:          network,
 	}
 
 	data, err := json.MarshalIndent(cfg, "", "  ")
