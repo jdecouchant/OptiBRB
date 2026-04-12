@@ -14,12 +14,13 @@ TAU_INIT = 1.0                    # initial softmax temperature                 
 TAU_MIN = 0.05                    # minimum temperature                                                                                                                     │
 TAU_DECAY = 0.95                  # per-epoch decay rate
 NUM_CANDIDATES = 50               # surrogate evaluation candidates
+PREDICTED_VS_ACTUAL_LATENCY_ERROR = 0.2
 
 DEBUG_ENABLED = False
 
 N = 7
 F = 1
-Q = (N + F + 1 + 1) // 2
+Q = int(np.ceil((N + F + 1) / 2))
 
 COMMITTEE_SIZES = {
     "S_send":   Q,
@@ -148,12 +149,21 @@ def propose_best_committee(
       tau: float,
       rng: np.random.Generator,
       num_candidates: int,
+      last_committee: list[int],
+      last_committee_latency: float
   ) -> list[int]:
       candidates = [sample_committee_softmax(suspicion_scores, tau, rng) for _ in range(num_candidates)]
       X_candidates = np.array(candidates, dtype=float)
       predicted_latencies = model.predict(X_candidates)
       best_idx = np.argmin(predicted_latencies)
-      print(f"During committee generation, committee {candidates[best_idx]} yielded the best average predicted latency: {predicted_latencies[best_idx]}\n")
+      print(f"During committee generation, committee {candidates[best_idx]} yielded the best average predicted latency: {predicted_latencies[best_idx]:.2f}\n")
+      
+      if predicted_latencies[best_idx] >= 0.9 * last_committee_latency:
+        print(f"New committee yields a predicted latency which is not significantly better than the previous recorded latency ({predicted_latencies[best_idx]:.2f} >= 0.9 * {last_committee_latency:.2f} = {(0.9 * last_committee_latency):.2f}).\nKeeping the same committee, that is, {last_committee}.\n")
+        return last_committee
+      
+      improvement_percent = 100.0 * (last_committee_latency - predicted_latencies[best_idx]) / last_committee_latency
+      print(f"New committee yields a better predicted latency than the previous recorded latencies (predicted latency: {predicted_latencies[best_idx]:.2f}, previous recorded latency: {last_committee_latency:.2f}).\nThis yields an improvement of {improvement_percent:.2f}%.\nChoosing the new committee.")
       return candidates[best_idx]
 
 def compute_temperature(epoch: int, bootstrapping_threshold: int) -> float:
@@ -200,11 +210,18 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
 
     # 3. Temperature annealing
     tau = compute_temperature(current_epoch, BOOTSTRAPPING_THRESHOLD)
+    
+    # 3.1. If the error between predicted and actual latency is larger than some threshold, reset the tau.
+    # input_for_model = np.array([X_rows[-1]], dtype=float)
+    # predicted_latency_for_last_committee = model.predict(input_for_model)
+    # last_committee_recorded_latency = y_values[-1]
+    # relative_error = np.abs(predicted_latency_for_last_committee[0] - last_committee_recorded_latency) / last_committee_recorded_latency
+    # if relative_error > PREDICTED_VS_ACTUAL_LATENCY_ERROR:
+    #     print(f"Model prediction error is high (relative error: {relative_error:.2%}). Resetting temperature from {tau:.4f} to {TAU_INIT}.")
+    #     tau = TAU_INIT
 
     # 4. Committee proposal using Softmax sampling
-    # Generate a number of proposals using softmax sampling, run inference with each proposal
-    # and pick the one that yields lowest latency.
-    return propose_best_committee(model, suspicion_scores, tau, rng, NUM_CANDIDATES)
+    return propose_best_committee(model, suspicion_scores, tau, rng, NUM_CANDIDATES, X_rows[-1], y_values[-1])
 
 
 def main(argv: list[str]) -> int:
