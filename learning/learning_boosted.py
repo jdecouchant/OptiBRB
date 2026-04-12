@@ -17,6 +17,7 @@ TAU_MIN = 0.05                    # minimum temperature                         
 TAU_DECAY = 0.95                  # per-epoch decay rate
 NUM_CANDIDATES = 50               # surrogate evaluation candidates
 PREDICTED_VS_ACTUAL_LATENCY_ERROR = 0.2
+EXPLORATION_PROBABILITY = 0.10
 SHOULD_SHADOW = True
 
 DEBUG_ENABLED = True
@@ -151,6 +152,20 @@ def compute_suspicion_scores_linear_regression(model: Ridge, X: np.ndarray) -> n
 
     return scores
 
+def is_exploration_epoch(epoch: int) -> bool:
+    epoch_rng = np.random.default_rng(seed=epoch * 31337)
+    return epoch_rng.random() < EXPLORATION_PROBABILITY
+
+def generate_exploration_committee(epoch: int, X_rows: list[list[int]]) -> list[int]:
+    epoch_rng = np.random.default_rng(seed=epoch * 31337 + 1)
+    appearances = np.sum(np.array(X_rows, dtype=int), axis=0)
+    weights = 1.0 / (1.0 + appearances)
+    probabilities = weights / weights.sum()
+    selected = epoch_rng.choice(N, size=Q, replace=False, p=probabilities)
+    committee = np.zeros(N, dtype=int)
+    committee[selected] = 1
+    return committee.tolist()
+
 def generate_bootstrap_committee(n_epochs: int, rng: np.random.Generator) -> list[int]:
     latest_committee = []
     appearances = np.zeros(N, dtype=int)
@@ -249,7 +264,10 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
     X = np.array(X_rows, dtype=float)
     y = np.array(y_values)
 
-    # Part 1: XGBoost
+    if is_exploration_epoch(current_epoch):
+        committee = generate_exploration_committee(current_epoch, X_rows)
+        print(f"Exploration epoch (epoch {current_epoch}). Forcing exploration committee: {committee}")
+        return committee
     
     # 1. Train model
     model_xgboost = train_model_xgboost(X, y)
