@@ -5,6 +5,9 @@
 #include <random>
 #include <tuple>
 
+#include <thread>
+
+#include "byzantine_type.h"
 #include "constants.h"
 #include "message.h"
 #include "salticidae/network.h"
@@ -102,7 +105,7 @@ class Handler {
 
 	std::vector<std::string> nodes_names;
     
-	bool is_byzantine;
+	ByzantineType byzantine_type;
 	int f, n;
 	uint64_t broadcast_counter = 0;
 
@@ -111,11 +114,12 @@ class Handler {
 
 	std::mt19937 gen{std::random_device{}()};
     std::bernoulli_distribution dist{0.5};
+	std::uniform_int_distribution<int> slow_delay_dist{50, 300};
 
 	const std::string malicious_message = constants::MALICIOUS_MESSAGE;
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
-            std::vector<Peer> peers, bool is_byzantine, int f);
+            std::vector<Peer> peers, ByzantineType byzantine_type, int f);
 
 	template<typename Msg, typename SelfHandler>
 	void broadcast_to(const std::vector<std::string>& peers, const Msg& msg, SelfHandler on_self) {
@@ -157,43 +161,60 @@ class Handler {
 			payload_broadcast_id = message.payload.broadcast_id;
 		}
 
-        if (!is_byzantine) {
-            success = this->pnet.send_msg(message, pid);
-        } else {
-            if (dist(gen)) {
+        switch (byzantine_type) {
+            case ByzantineType::NONE:
                 success = this->pnet.send_msg(message, pid);
-            } else {
-				payload_message = malicious_message;
-				if constexpr (std::is_same<T, MsgSend>::value) {
-					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-					MsgSend send_message(this->id, current_payload);
-					success = this->pnet.send_msg(send_message, pid);
-				} else if constexpr (std::is_same<T, MsgSendWithTag>::value) {
-					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-					MsgSendWithTag send_message_with_tag(this->id, current_payload, message.tag);
-					success = this->pnet.send_msg(send_message_with_tag, pid);
-				} else if constexpr (std::is_same<T, MsgEcho>::value) {
-					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-					MsgEcho echo_message(this->id, current_payload);
-					success = this->pnet.send_msg(echo_message, pid);
-				} else if constexpr (std::is_same<T, MsgQEcho>::value) {
-					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-					MsgQEcho q_echo_message(this->id, current_payload);
-					success = this->pnet.send_msg(q_echo_message, pid);
-				} else if constexpr (std::is_same<T, MsgReady>::value) {
-					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-					MsgReady ready_message(this->id, current_payload);
-					success = this->pnet.send_msg(ready_message, pid);
-				} else if constexpr (std::is_same<T, MsgDelivered>::value) {
-					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-					MsgDelivered delivered_message(this->id, current_payload);
-					success = this->pnet.send_msg(delivered_message, pid);
-				} else if constexpr (std::is_same<T, MsgRecover>::value) {
-					Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-					MsgRecover recover_message(this->id, current_payload, message.tag);
-					success = this->pnet.send_msg(recover_message, pid);
-				}
-			}
+                break;
+
+            case ByzantineType::SILENT:
+                printf("[SILENT] Dropped <%s, bid=%s> to %s\n",
+                       msg_type.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());
+                fflush(stdout);
+                return;
+
+            case ByzantineType::SLOW: {
+                int delay_ms = slow_delay_dist(gen);
+                std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+                success = this->pnet.send_msg(message, pid);
+                break;
+            }
+
+            case ByzantineType::EQUIVOCATE:
+                if (dist(gen)) {
+                    success = this->pnet.send_msg(message, pid);
+                } else {
+                    payload_message = malicious_message;
+                    if constexpr (std::is_same<T, MsgSend>::value) {
+                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
+                        MsgSend send_message(this->id, current_payload);
+                        success = this->pnet.send_msg(send_message, pid);
+                    } else if constexpr (std::is_same<T, MsgSendWithTag>::value) {
+                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
+                        MsgSendWithTag send_message_with_tag(this->id, current_payload, message.tag);
+                        success = this->pnet.send_msg(send_message_with_tag, pid);
+                    } else if constexpr (std::is_same<T, MsgEcho>::value) {
+                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
+                        MsgEcho echo_message(this->id, current_payload);
+                        success = this->pnet.send_msg(echo_message, pid);
+                    } else if constexpr (std::is_same<T, MsgQEcho>::value) {
+                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
+                        MsgQEcho q_echo_message(this->id, current_payload);
+                        success = this->pnet.send_msg(q_echo_message, pid);
+                    } else if constexpr (std::is_same<T, MsgReady>::value) {
+                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
+                        MsgReady ready_message(this->id, current_payload);
+                        success = this->pnet.send_msg(ready_message, pid);
+                    } else if constexpr (std::is_same<T, MsgDelivered>::value) {
+                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
+                        MsgDelivered delivered_message(this->id, current_payload);
+                        success = this->pnet.send_msg(delivered_message, pid);
+                    } else if constexpr (std::is_same<T, MsgRecover>::value) {
+                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
+                        MsgRecover recover_message(this->id, current_payload, message.tag);
+                        success = this->pnet.send_msg(recover_message, pid);
+                    }
+                }
+                break;
         }
 		if (success) {
             printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, msg_type.c_str(), payload_message.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());

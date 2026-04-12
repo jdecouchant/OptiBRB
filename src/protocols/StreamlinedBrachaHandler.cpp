@@ -2,7 +2,7 @@
 #include "../message.h"
 #include "../constants.h"
 
-StreamlinedBrachaHandler::StreamlinedBrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
+StreamlinedBrachaHandler::StreamlinedBrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f) : Handler(id, addr, port, pconf, peers, byzantine_type, f) {
     this->pnet.reg_handler(salticidae::generic_bind(
         &StreamlinedBrachaHandler::handle_send, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(

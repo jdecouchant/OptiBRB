@@ -95,5 +95,5 @@ private:
     void build_phase_observation_for_recovery(const MsgKey& key);
 
 public:
-    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f, int num_messages, const std::vector<int>& committee = {}, bool run_consensus = false);
+    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f, int num_messages, const std::vector<int>& committee = {}, bool run_consensus = false);
 };

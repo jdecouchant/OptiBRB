@@ -2,6 +2,7 @@
 #include <sstream>
 #include <string>
 
+#include "byzantine_type.h"
 #include "constants.h"
 #include "protocols/BrachaHandler.h"
 #include "protocols/StreamlinedBrachaHandler.h"
@@ -23,7 +24,7 @@ int main(int argc, char *argv[]) {
 
     std::string my_name = argv[1];
     int mode = atoi(argv[2]);
-    bool is_byzantine = atoi(argv[3]);
+    ByzantineType byzantine_type = parse_byzantine_type(argv[3]);
     std::string addr = argv[4];
     int port = atoi(argv[5]);
     int f = atoi(argv[6]);
@@ -72,16 +73,16 @@ int main(int argc, char *argv[]) {
     switch (mode) {
         case mode::Bracha: {
             BrachaHandler bracha(my_name, addr, port, pconfig, peers,
-                                is_byzantine, f);
+                                byzantine_type, f);
             break;
         }
         case mode::StreamlinedBracha: {
             StreamlinedBrachaHandler streamlined_bracha(
-                my_name, addr, port, pconfig, peers, is_byzantine, f);
+                my_name, addr, port, pconfig, peers, byzantine_type, f);
             break;
         }
         case mode::OptiBRB: {
-            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, is_byzantine, f, num_messages, committee, run_consensus);
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, num_messages, committee, run_consensus);
             break;
         }
         default: {

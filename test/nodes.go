@@ -2,15 +2,14 @@ package main
 
 import (
 	"fmt"
-	"slices"
 )
 
 type Node struct {
-	Name        string
-	IP          string
-	Port        int
-	FullAddr    string
-	IsByzantine int
+	Name          string
+	IP            string
+	Port          int
+	FullAddr      string
+	ByzantineType string
 }
 
 func createNodes(config Config, testID int) []Node {
@@ -23,17 +22,17 @@ func createNodes(config Config, testID int) []Node {
 		ip := fmt.Sprintf("172.%d.0.%d", subnetPrefix, 10+i)
 		port := basePort + i
 
-		isByzantine := 0
-		if slices.Contains(config.ByzantineNodes, i) {
-			isByzantine = 1
+		byzantineType := "none"
+		if bt, ok := config.ByzantineNodes[i]; ok {
+			byzantineType = bt
 		}
 
 		nodes[i] = Node{
-			Name:        fmt.Sprintf("t%d-node-%d", testID, i),
-			IP:          ip,
-			Port:        port,
-			FullAddr:    fmt.Sprintf("%s:%d", ip, port),
-			IsByzantine: isByzantine,
+			Name:          fmt.Sprintf("t%d-node-%d", testID, i),
+			IP:            ip,
+			Port:          port,
+			FullAddr:      fmt.Sprintf("%s:%d", ip, port),
+			ByzantineType: byzantineType,
 		}
 	}
 	return nodes

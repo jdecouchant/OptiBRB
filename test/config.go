@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strconv"
 )
 
 type NetworkConfig struct {
@@ -15,7 +16,7 @@ type NetworkConfig struct {
 type Config struct {
 	NumberOfNodes    int              `json:"number_of_nodes"`
 	Mode             int              `json:"mode"`
-	ByzantineNodes   []int            `json:"byzantine_nodes"`
+	ByzantineNodes   map[int]string   `json:"-"`
 	F                int              `json:"f"`
 	NumberOfMessages int              `json:"number_of_messages"`
 	Committee        []int            `json:"committee"`
@@ -32,6 +33,27 @@ func loadConfig(path string) (*Config, error) {
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parsing config: %w", err)
+	}
+
+	// Parse byzantine_nodes as map[string]string: {"1": "silent", "3": "slow"}.
+	var raw struct {
+		ByzantineNodes map[string]string `json:"byzantine_nodes"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("parsing byzantine_nodes: %w", err)
+	}
+
+	cfg.ByzantineNodes = make(map[int]string)
+	validTypes := map[string]bool{"equivocate": true, "silent": true, "slow": true}
+	for k, v := range raw.ByzantineNodes {
+		idx, err := strconv.Atoi(k)
+		if err != nil {
+			return nil, fmt.Errorf("byzantine_nodes key %q is not a valid node index", k)
+		}
+		if !validTypes[v] {
+			return nil, fmt.Errorf("byzantine_nodes[%d] has invalid type %q (valid: equivocate, silent, slow)", idx, v)
+		}
+		cfg.ByzantineNodes[idx] = v
 	}
 
 	if len(cfg.ByzantineNodes) > cfg.F {

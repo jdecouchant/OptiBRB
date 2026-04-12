@@ -13,3 +13,6 @@ learning/__pycache__
 test/configs/config_learning.json
 test/learning_runs/
 test/docker-compose.t0.yml
+.claude/
+.mcp.json
+.mcp.json.bak

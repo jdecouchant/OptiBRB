@@ -24,7 +24,7 @@ const (
 	numIterations = 20
 )
 
-var byzantineNodes = []int{1}
+var byzantineNodes = map[int]string{1: "slow"}
 var network = []*NetworkConfig{
 	nil,
 	{DelayMs: 50, JitterMs: 25},
@@ -44,7 +44,7 @@ type Config struct {
 	NumberOfNodes    int              `json:"number_of_nodes"`
 	F                int              `json:"f"`
 	Mode             int              `json:"mode"`
-	ByzantineNodes   []int            `json:"byzantine_nodes"`
+	ByzantineNodes   map[int]string   `json:"byzantine_nodes"`
 	NumberOfMessages int              `json:"number_of_messages"`
 	Committee        []int            `json:"committee"`
 	Network          []*NetworkConfig `json:"network"`
@@ -117,7 +117,17 @@ func main() {
 	fmt.Printf("Python script : %s\n", pythonScript)
 	fmt.Printf("Learning dir  : %s\n", learningDir)
 	fmt.Printf("Exploration   : %d epochs\n", *explorationEpochs)
-	fmt.Printf("Run Consensus : %t\n\n", *runConsensus)
+	fmt.Printf("Run Consensus : %t\n", *runConsensus)
+	if len(byzantineNodes) > 0 {
+		fmt.Printf("Byzantine     :")
+		for idx, bt := range byzantineNodes {
+			fmt.Printf(" node-%d=%s", idx, bt)
+		}
+		fmt.Println()
+	} else {
+		fmt.Printf("Byzantine     : none\n")
+	}
+	fmt.Println()
 
 	for epoch := 0; epoch < numIterations; epoch++ {
 		printEpochStartLog(epoch, committee)

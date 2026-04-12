@@ -18,11 +18,11 @@ const uint8_t MsgRecover_DEPRECATED::opcode;
 const uint8_t MsgRecover::opcode;
 const uint8_t MsgReport::opcode;
 
-Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, bool is_byzantine, int f) : pnet(pec, pconf) {
+Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f) : pnet(pec, pconf) {
     this->id = id;
     this->address = addr;
     this->port = port;
-    this->is_byzantine = is_byzantine;
+    this->byzantine_type = byzantine_type;
     this->f = f;
     this->n = peers.size() + 1;
 

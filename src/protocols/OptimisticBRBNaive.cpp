@@ -8,8 +8,8 @@ OptimisticBRBHandlerNaive::OptimisticBRBHandlerNaive(std::string &id,
                                                      std::string addr, int port,
                                                      PeerNet::Config pconf,
                                                      std::vector<Peer> peers,
-                                                     bool is_byzantine, int f)
-    : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
+                                                     ByzantineType byzantine_type, int f)
+    : Handler(id, addr, port, pconf, peers, byzantine_type, f) {
     this->pnet.reg_handler(salticidae::generic_bind(
         &OptimisticBRBHandlerNaive::handle_send, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(

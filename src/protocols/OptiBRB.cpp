@@ -58,12 +58,12 @@ OptiBRB::OptiBRB(std::string &id,
                  int port,
                  PeerNet::Config pconf,
                  std::vector<Peer> peers,
-                 bool is_byzantine,
+                 ByzantineType byzantine_type,
                  int f,
                  int num_messages,
                  const std::vector<int>& committee,
                  bool run_consensus)
-    : Handler(id, addr, port, pconf, peers, is_byzantine, f) {
+    : Handler(id, addr, port, pconf, peers, byzantine_type, f) {
 
     this->run_consensus = run_consensus;
     this->register_handlers();

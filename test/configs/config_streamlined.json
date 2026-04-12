@@ -2,5 +2,5 @@
   "number_of_nodes": 4,
   "f": 1,
   "mode": 2,
-  "byzantine_nodes": [0]
+  "byzantine_nodes": {"0": "equivocate"}
 }

@@ -2,7 +2,7 @@
     "number_of_nodes": 7,
     "f": 1,
     "mode": 3,
-    "byzantine_nodes": [1],
+    "byzantine_nodes": {"1": "equivocate"},
     "number_of_messages": 3,
     "run_consensus": false,
     "committee": [1, 1, 1, 0, 0, 1, 1],

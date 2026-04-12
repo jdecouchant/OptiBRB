@@ -12,7 +12,7 @@ func verifyLogs(nodes []Node, config *Config) (bool, string) {
 	var honestNodes []Node
 	honestSet := make(map[string]bool)
 	for _, node := range nodes {
-		if node.IsByzantine == 0 {
+		if node.ByzantineType == "none" {
 			honestNodes = append(honestNodes, node)
 			honestSet[node.Name] = true
 		}
@@ -109,7 +109,7 @@ func verifyLogs(nodes []Node, config *Config) (bool, string) {
 func verifyConsensus(nodes []Node, config *Config) (bool, string) {
 	var honestNodes []Node
 	for _, node := range nodes {
-		if node.IsByzantine == 0 {
+		if node.ByzantineType == "none" {
 			honestNodes = append(honestNodes, node)
 		}
 	}
