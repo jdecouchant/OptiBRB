@@ -16,7 +16,7 @@ TAU_DECAY = 0.95                  # per-epoch decay rate
 NUM_CANDIDATES = 50               # surrogate evaluation candidates
 PREDICTED_VS_ACTUAL_LATENCY_ERROR = 0.2
 
-DEBUG_ENABLED = False
+DEBUG_ENABLED = True
 
 N = 7
 F = 1
@@ -93,26 +93,33 @@ def format_committee(committee: list[int]) -> list[str]:
     return ans
 
 def train_model(X: np.ndarray, y: np.ndarray) -> xgb.XGBRegressor:
-      model = xgb.XGBRegressor(
-          n_estimators=100,
-          max_depth=4,
-          learning_rate=0.1,
-      )
-      model.fit(X, y)
-      return model
+    model = xgb.XGBRegressor(
+        n_estimators=100,
+        max_depth=4,
+        learning_rate=0.1,
+    )
+    weights = np.exp(np.linspace(-2.0, 0.0, len(y)))
+    model.fit(X, y, sample_weight=weights)
+    return model
 
 def compute_suspicion_scores(model: xgb.XGBRegressor, X: np.ndarray) -> np.ndarray:
-      explainer = shap.TreeExplainer(model)
-      shap_values = explainer.shap_values(X)  # shape (num_samples, N)
+    explainer = shap.TreeExplainer(model)
+    shap_values = explainer.shap_values(X)  # shape (num_samples, N)
 
-      scores = np.zeros(N)
-      for i in range(N):
-          mask = X[:, i] == 1
-          if mask.any():
-              scores[i] = np.mean(shap_values[mask, i])
-          # else: stays 0.0 — no data for this process
+    scores = np.zeros(N)
+    for i in range(N):
+        mask = X[:, i] == 1
+        if mask.any():
+            scores[i] = np.mean(shap_values[mask, i])
+        # else: stays 0.0 — no data for this process
 
-      return scores
+    # Normalize scores
+    mean = np.mean(scores)
+    std = np.std(scores)
+    if std > 0:
+        scores = (scores - mean) / std
+
+    return scores
 
 def generate_bootstrap_committee(n_epochs: int, rng: np.random.Generator) -> list[int]:
     latest_committee = []
@@ -132,42 +139,49 @@ def generate_bootstrap_committee(n_epochs: int, rng: np.random.Generator) -> lis
     return latest_committee;
 
 def sample_committee_softmax(suspicion_scores: np.ndarray, tau: float, rng: np.random.Generator) -> list[int]:
-      logits = -suspicion_scores / tau
-      logits -= np.max(logits)  # numerical stability
-      weights = np.exp(logits)
-      probabilities = weights / weights.sum()
+    logits = -suspicion_scores / tau
+    logits -= np.max(logits)  # numerical stability
+    weights = np.exp(logits)
+    probabilities = weights / weights.sum()
 
-      selected = rng.choice(N, size=Q, replace=False, p=probabilities)
+    selected = rng.choice(N, size=Q, replace=False, p=probabilities)
 
-      committee = np.zeros(N, dtype=int)
-      committee[selected] = 1
-      return committee.tolist()
+    committee = np.zeros(N, dtype=int)
+    committee[selected] = 1
+    return committee.tolist()
 
 def propose_best_committee(
-      model: xgb.XGBRegressor,
-      suspicion_scores: np.ndarray,
-      tau: float,
-      rng: np.random.Generator,
-      num_candidates: int,
-      last_committee: list[int],
-      last_committee_latency: float
-  ) -> list[int]:
-      candidates = [sample_committee_softmax(suspicion_scores, tau, rng) for _ in range(num_candidates)]
-      X_candidates = np.array(candidates, dtype=float)
-      predicted_latencies = model.predict(X_candidates)
-      best_idx = np.argmin(predicted_latencies)
-      print(f"During committee generation, committee {candidates[best_idx]} yielded the best average predicted latency: {predicted_latencies[best_idx]:.2f}\n")
-      
-      if predicted_latencies[best_idx] >= 0.9 * last_committee_latency:
+    model: xgb.XGBRegressor,
+    suspicion_scores: np.ndarray,
+    tau: float,
+    rng: np.random.Generator,
+    num_candidates: int,
+    last_committee: list[int],
+    last_committee_latency: float
+) -> list[int]:
+    candidates = [sample_committee_softmax(suspicion_scores, tau, rng) for _ in range(num_candidates)]
+    X_candidates = np.array(candidates, dtype=float)
+    predicted_latencies = model.predict(X_candidates)
+
+    if DEBUG_ENABLED:
+        print("DEBUG ONLY: generated candidate, predicted latency")
+        for i, (candidate, latency) in enumerate(zip(candidates, predicted_latencies)):
+            print(f"{i}: {candidate}, {latency:.2f}")
+        print("\n")
+
+    best_idx = np.argmin(predicted_latencies)
+    print(f"During committee generation, committee {candidates[best_idx]} yielded the best average predicted latency: {predicted_latencies[best_idx]:.2f}ms.\n")
+    
+    if predicted_latencies[best_idx] >= 0.9 * last_committee_latency:
         print(f"New committee yields a predicted latency which is not significantly better than the previous recorded latency ({predicted_latencies[best_idx]:.2f} >= 0.9 * {last_committee_latency:.2f} = {(0.9 * last_committee_latency):.2f}).\nKeeping the same committee, that is, {last_committee}.\n")
         return last_committee
-      
-      improvement_percent = 100.0 * (last_committee_latency - predicted_latencies[best_idx]) / last_committee_latency
-      print(f"New committee yields a better predicted latency than the previous recorded latencies (predicted latency: {predicted_latencies[best_idx]:.2f}, previous recorded latency: {last_committee_latency:.2f}).\nThis yields an improvement of {improvement_percent:.2f}%.\nChoosing the new committee.")
-      return candidates[best_idx]
+    
+    improvement_percent = 100.0 * (last_committee_latency - predicted_latencies[best_idx]) / last_committee_latency
+    print(f"New committee yields a better predicted latency than the previous recorded latencies (predicted latency: {predicted_latencies[best_idx]:.2f}, previous recorded latency: {last_committee_latency:.2f}).\nThis yields an improvement of {improvement_percent:.2f}%.\nChoosing the new committee.")
+    return candidates[best_idx]
 
 def compute_temperature(epoch: int, bootstrapping_threshold: int) -> float:
-      return max(TAU_INIT * (TAU_DECAY ** (epoch - bootstrapping_threshold)), TAU_MIN)
+    return max(TAU_INIT * (TAU_DECAY ** (epoch - bootstrapping_threshold)), TAU_MIN)
 
 def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
     rng = np.random.default_rng(seed=42)
@@ -195,11 +209,6 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
     
     X = np.array(X_rows, dtype=float)
     y = np.array(y_values)
-
-    if DEBUG_ENABLED:
-        print("Training data:\n")
-        for x_data, y_data in zip(X, y):
-            print(x_data, y_data)
 
     # 1. Train model
     model = train_model(X, y)
