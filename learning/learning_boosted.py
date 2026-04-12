@@ -292,10 +292,12 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
     xgboost_committee, xgboost_latency = propose_best_committee(model_xgboost, suspicion_scores_xgboost, tau, rng, NUM_CANDIDATES, X_rows[-1], y_values[-1])
 
     if SHOULD_SHADOW:
+        print("\n=== SHADOWING ===\n")
         model_linear_regression = train_model_linear_regression(X, y)
         suspicion_scores_linear_regression = compute_suspicion_scores_linear_regression(model_linear_regression, X)
         linear_regression_committee, linear_regression_latency = propose_best_committee(model_linear_regression, suspicion_scores_linear_regression, tau, rng, NUM_CANDIDATES, X_rows[-1], y_values[-1])
         compareResults(suspicion_scores_xgboost, xgboost_committee, xgboost_latency, suspicion_scores_linear_regression, linear_regression_committee, linear_regression_latency)
+        print("\n=== END OF SHADOWING ===\n")
 
     return xgboost_committee
 
