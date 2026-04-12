@@ -6,6 +6,8 @@ import xgboost as xgb
 import shap
 import sys
 
+from sklearn.linear_model import Ridge
+
 import numpy as np
 import pandas as pd
 
@@ -15,6 +17,7 @@ TAU_MIN = 0.05                    # minimum temperature                         
 TAU_DECAY = 0.95                  # per-epoch decay rate
 NUM_CANDIDATES = 50               # surrogate evaluation candidates
 PREDICTED_VS_ACTUAL_LATENCY_ERROR = 0.2
+SHOULD_SHADOW = True
 
 DEBUG_ENABLED = True
 
@@ -92,7 +95,7 @@ def format_committee(committee: list[int]) -> list[str]:
             ans.append(f'node-{i}')
     return ans
 
-def train_model(X: np.ndarray, y: np.ndarray) -> xgb.XGBRegressor:
+def train_model_xgboost(X: np.ndarray, y: np.ndarray) -> xgb.XGBRegressor:
     model = xgb.XGBRegressor(
         n_estimators=100,
         max_depth=4,
@@ -102,8 +105,35 @@ def train_model(X: np.ndarray, y: np.ndarray) -> xgb.XGBRegressor:
     model.fit(X, y, sample_weight=weights)
     return model
 
-def compute_suspicion_scores(model: xgb.XGBRegressor, X: np.ndarray) -> np.ndarray:
+def train_model_linear_regression(X: np.ndarray, y: np.ndarray) -> Ridge:
+    lambda_reg = 1.0
+    
+    model = Ridge(alpha=lambda_reg, fit_intercept=False)
+    model.fit(X, y)
+    
+    return model
+
+def compute_suspicion_scores_xgboost(model: xgb.XGBRegressor, X: np.ndarray) -> np.ndarray:
     explainer = shap.TreeExplainer(model)
+    shap_values = explainer.shap_values(X)  # shape (num_samples, N)
+
+    scores = np.zeros(N)
+    for i in range(N):
+        mask = X[:, i] == 1
+        if mask.any():
+            scores[i] = np.mean(shap_values[mask, i])
+        # else: stays 0.0 — no data for this process
+
+    # Normalize scores
+    mean = np.mean(scores)
+    std = np.std(scores)
+    if std > 0:
+        scores = (scores - mean) / std
+
+    return scores
+
+def compute_suspicion_scores_linear_regression(model: Ridge, X: np.ndarray) -> np.ndarray:
+    explainer = shap.LinearExplainer(model, X)
     shap_values = explainer.shap_values(X)  # shape (num_samples, N)
 
     scores = np.zeros(N)
@@ -158,7 +188,7 @@ def propose_best_committee(
     num_candidates: int,
     last_committee: list[int],
     last_committee_latency: float
-) -> list[int]:
+) -> tuple[list[int], float]:
     candidates = [sample_committee_softmax(suspicion_scores, tau, rng) for _ in range(num_candidates)]
     X_candidates = np.array(candidates, dtype=float)
     predicted_latencies = model.predict(X_candidates)
@@ -174,14 +204,23 @@ def propose_best_committee(
     
     if predicted_latencies[best_idx] >= 0.9 * last_committee_latency:
         print(f"New committee yields a predicted latency which is not significantly better than the previous recorded latency ({predicted_latencies[best_idx]:.2f} >= 0.9 * {last_committee_latency:.2f} = {(0.9 * last_committee_latency):.2f}).\nKeeping the same committee, that is, {last_committee}.\n")
-        return last_committee
+        return last_committee, last_committee_latency
     
     improvement_percent = 100.0 * (last_committee_latency - predicted_latencies[best_idx]) / last_committee_latency
     print(f"New committee yields a better predicted latency than the previous recorded latencies (predicted latency: {predicted_latencies[best_idx]:.2f}, previous recorded latency: {last_committee_latency:.2f}).\nThis yields an improvement of {improvement_percent:.2f}%.\nChoosing the new committee.")
-    return candidates[best_idx]
+    return candidates[best_idx], predicted_latencies[best_idx]
 
 def compute_temperature(epoch: int, bootstrapping_threshold: int) -> float:
     return max(TAU_INIT * (TAU_DECAY ** (epoch - bootstrapping_threshold)), TAU_MIN)
+
+def compareResults(suspicion_scores_xgboost: np.ndarray, xgboost_committee: list[int], xgboost_latency: float, suspicion_scores_linear_regression: np.ndarray, linear_regression_committee: list[int], linear_regression_latency: float):
+    print("=== XGBoost ===")
+    print(f"Suspicion scores: {suspicion_scores_xgboost}")
+    print(f"Top candidate: {xgboost_committee}, predicted latency: {xgboost_latency:.2f}\n")
+
+    print("=== Linear Regression ===")
+    print(f"Suspicion scores: {suspicion_scores_linear_regression}")
+    print(f"Top candidate: {linear_regression_committee}, predicted latency: {linear_regression_latency:.2f}\n")
 
 def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
     rng = np.random.default_rng(seed=42)
@@ -210,12 +249,14 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
     X = np.array(X_rows, dtype=float)
     y = np.array(y_values)
 
+    # Part 1: XGBoost
+    
     # 1. Train model
-    model = train_model(X, y)
+    model_xgboost = train_model_xgboost(X, y)
 
     # 2. Extract SHAP-based suspicion scores
     # A positive mean SHAP value means inclusion of process i tends to increase latency — that's suspicious.
-    suspicion_scores = compute_suspicion_scores(model, X)
+    suspicion_scores_xgboost = compute_suspicion_scores_xgboost(model_xgboost, X)
 
     # 3. Temperature annealing
     tau = compute_temperature(current_epoch, BOOTSTRAPPING_THRESHOLD)
@@ -230,7 +271,15 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
     #     tau = TAU_INIT
 
     # 4. Committee proposal using Softmax sampling
-    return propose_best_committee(model, suspicion_scores, tau, rng, NUM_CANDIDATES, X_rows[-1], y_values[-1])
+    xgboost_committee, xgboost_latency = propose_best_committee(model_xgboost, suspicion_scores_xgboost, tau, rng, NUM_CANDIDATES, X_rows[-1], y_values[-1])
+
+    if SHOULD_SHADOW:
+        model_linear_regression = train_model_linear_regression(X, y)
+        suspicion_scores_linear_regression = compute_suspicion_scores_linear_regression(model_linear_regression, X)
+        linear_regression_committee, linear_regression_latency = propose_best_committee(model_linear_regression, suspicion_scores_linear_regression, tau, rng, NUM_CANDIDATES, X_rows[-1], y_values[-1])
+        compareResults(suspicion_scores_xgboost, xgboost_committee, xgboost_latency, suspicion_scores_linear_regression, linear_regression_committee, linear_regression_latency)
+
+    return xgboost_committee
 
 
 def main(argv: list[str]) -> int:
