@@ -18,7 +18,7 @@ TAU_DECAY = 0.95                  # per-epoch decay rate
 NUM_CANDIDATES = 50               # surrogate evaluation candidates
 PREDICTED_VS_ACTUAL_LATENCY_ERROR = 0.2
 EXPLORATION_PROBABILITY = 0.10
-SHOULD_SHADOW = True
+SHOULD_SHADOW = False
 NUM_BOOTSTRAP_MODELS = 10
 
 DEBUG_ENABLED = True
@@ -104,7 +104,7 @@ def train_model_xgboost(X: np.ndarray, y: np.ndarray) -> xgb.XGBRegressor:
 def train_model_linear_regression(X: np.ndarray, y: np.ndarray) -> Ridge:
     lambda_reg = 1.0
     
-    model = Ridge(alpha=lambda_reg, fit_intercept=False)
+    model = Ridge(alpha=lambda_reg, fit_intercept=True)
     model.fit(X, y)
     
     return model

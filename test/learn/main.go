@@ -3,10 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"math"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,14 +16,39 @@ import (
 	"time"
 )
 
-// Test setup.
+// === TEST SETUP ===
 const (
-	mode          = 3
-	numMessages   = 2
-	numIterations = 20
+	F           = 2
+	delta       = F
+	N           = 3*F + 1 + delta
+	mode        = 3
+	numMessages = 2
+
+	learnerName = "boosted"
+
+	explorationEpochs = 10
+	numIterations     = 30
+	windowSize        = 20
+
+	switchEpoch  = 15
+	runConsensus = false
 )
 
 var byzantineNodes = map[int]string{1: "silent"}
+
+var network = []*NetworkConfig{
+	nil,
+	{DelayMs: 50, JitterMs: 25},
+	{DelayMs: 50, JitterMs: 25},
+	nil,
+	{DelayMs: 50, JitterMs: 25},
+	nil,
+	nil,
+	nil,
+	nil,
+}
+
+// === END TEST SETUP ===
 
 type NetworkConfig struct {
 	DelayMs  int `json:"delay_ms"`
@@ -64,40 +89,13 @@ type BaseData struct {
 	learningRoot string
 	pythonScript string
 	pythonBin    string
-	windowSize   int
 }
 
-var N = -1
-var F = -1
-
 func main() {
-	learnerName := flag.String("learner", "iforest",
-		"python learning pipeline to run: iforest | adaptive | ridge")
-	explorationEpochs := flag.Int("exploration_epochs", 10,
-		"number of exploration epochs with pre-computed diverse committees")
-	runConsensus := flag.Bool("consensus", false,
-		"run HotStuff consensus inside OptiBRB")
-	numIterations := flag.Int("num_iterations", 30, "number of iterations")
-	windowSize := flag.Int("window_size", 20, "number of iterations")
-	f := flag.Int("f", 2, "number of byzantine processes")
-	flag.Parse()
 
-	// N = 3f + 1 + delta, where delta = f. Idea from Beware.
-	F = *f
-	delta := F
-	N = 3*F + 1 + delta
-
-	// Build per-node network config dynamically to match N.
-	network := make([]*NetworkConfig, N)
-	for i := 0; i < N; i++ {
-		if i%3 != 0 { // some nodes get delay/jitter, others don't
-			network[i] = &NetworkConfig{DelayMs: 50, JitterMs: 25}
-		}
-	}
-
-	learner, ok := learners[*learnerName]
+	learner, ok := learners[learnerName]
 	if !ok {
-		fatalf("unknown -learner=%q (valid: iforest, adaptive)", *learnerName)
+		fatalf("unknown -learner=%q (valid: iforest, adaptive)", learnerName)
 	}
 
 	testDir, err := filepath.Abs("..")
@@ -111,7 +109,7 @@ func main() {
 	pythonScript := filepath.Join(learningRoot, learner.scriptName)
 	pythonBin := filepath.Join(learningRoot, ".env", "bin", "python3")
 
-	baseData := BaseData{testDir: testDir, learningDir: learningDir, configPath: configPath, learningRoot: learningRoot, pythonScript: pythonScript, pythonBin: pythonBin, windowSize: *windowSize}
+	baseData := BaseData{testDir: testDir, learningDir: learningDir, configPath: configPath, learningRoot: learningRoot, pythonScript: pythonScript, pythonBin: pythonBin}
 
 	if err := os.RemoveAll(learningDir); err != nil {
 		fatalf("clearing learning dir %s: %v", learningDir, err)
@@ -131,12 +129,13 @@ func main() {
 	}
 
 	fmt.Printf("Learning loop: %d iterations, n=%d, f=%d\n", numIterations, N, F)
-	fmt.Printf("Learner       : %s (%s)\n", *learnerName, learner.label)
+	fmt.Printf("Learner       : %s (%s)\n", learnerName, learner.label)
 	fmt.Printf("Python script : %s\n", pythonScript)
 	fmt.Printf("Learning dir  : %s\n", learningDir)
-	fmt.Printf("Exploration   : %d epochs\n", *explorationEpochs)
-	fmt.Printf("Window size   : last %d epochs\n", *windowSize)
-	fmt.Printf("Run Consensus : %t\n", *runConsensus)
+	fmt.Printf("Exploration   : %d epochs\n", explorationEpochs)
+	fmt.Printf("Window size   : last %d epochs\n", windowSize)
+	fmt.Printf("Run Consensus : %t\n", runConsensus)
+	fmt.Printf("Switch byzantine processes at epoch: %d\n", switchEpoch)
 	if len(byzantineNodes) > 0 {
 		fmt.Printf("Byzantine     :")
 		for idx, bt := range byzantineNodes {
@@ -148,16 +147,18 @@ func main() {
 	}
 	fmt.Println()
 
-	for epoch := 0; epoch < *numIterations; epoch++ {
+	rng := rand.New(rand.NewSource(42))
+	for epoch := 0; epoch < numIterations; epoch++ {
+		selectByzantineProcesses(epoch, committee, rng)
 		printEpochStartLog(epoch, committee)
-		buildConfigFile(committee, baseData.configPath, *runConsensus, network)
+		buildConfigFile(committee, baseData.configPath)
 
 		startTime := time.Now()
 		RunProtocol(startTime, baseData.testDir)
 
 		MoveObservationsAndConfigToExpectedDir(epoch, committee, baseData, startTime)
 
-		output, err := RunLearningAlgorithm(learner, baseData, explorationEpochs)
+		output, err := RunLearningAlgorithm(learner, baseData)
 		if err != nil {
 			continue
 		}
@@ -166,6 +167,40 @@ func main() {
 		fmt.Printf("\n[Step 6] New committee: %v\n", committee)
 	}
 
+}
+
+func selectByzantineProcesses(epoch int, committee []int, rng *rand.Rand) {
+	if epoch != switchEpoch {
+		return
+	}
+	var members []int
+	var nonMembers []int
+	for i, v := range committee {
+		if v == 1 {
+			members = append(members, i)
+		} else {
+			nonMembers = append(nonMembers, i)
+		}
+	}
+
+	// Pick 1 random member as byzantine
+	// Pick f-1 random non-members as byzantine
+	var newByzantineProcesses []int
+	newByzantineProcesses = append(newByzantineProcesses, members[rng.Intn(len(members))])
+	if F-1 > 0 && len(nonMembers) >= F-1 {
+		perm := rng.Perm(len(nonMembers))
+		for i := 0; i < F-1; i++ {
+			newByzantineProcesses = append(newByzantineProcesses, nonMembers[perm[i]])
+		}
+	}
+
+	result := make(map[int]string, len(committee))
+	for _, v := range newByzantineProcesses {
+		result[v] = "silent"
+	}
+	byzantineNodes = result
+
+	fmt.Printf("Updated byzantineNodes: %v\n", byzantineNodes)
 }
 
 func fatalf(format string, args ...any) {
@@ -180,7 +215,7 @@ func printEpochStartLog(epoch int, committee []int) {
 	fmt.Printf("Committee: %v\n\n", committee)
 }
 
-func buildConfigFile(committee []int, configPath string, runConsensus bool, network []*NetworkConfig) {
+func buildConfigFile(committee []int, configPath string) {
 	cfg := Config{
 		NumberOfNodes:    N,
 		F:                F,
@@ -245,16 +280,16 @@ func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData
 	fmt.Printf("[Step 4] Config CSV    → %s\n", configCSV)
 }
 
-func RunLearningAlgorithm(learner learnerInfo, baseData BaseData, explorationEpochs *int) (LearningOutput, error) {
-	fmt.Printf("[Step 5] Running %s (window=%d)...\n\n", learner.label, baseData.windowSize)
+func RunLearningAlgorithm(learner learnerInfo, baseData BaseData) (LearningOutput, error) {
+	fmt.Printf("[Step 5] Running %s (window=%d)...\n\n", learner.label, windowSize)
 	var pyCmd *exec.Cmd
 	if learner.name == "boosted" {
-		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, "--learning_dir", baseData.learningDir, "--window_size", fmt.Sprintf("%d", baseData.windowSize), "--n", fmt.Sprintf("%d", N), "--f", fmt.Sprintf("%d", F))
+		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, "--learning_dir", baseData.learningDir, "--window_size", fmt.Sprintf("%d", windowSize), "--n", fmt.Sprintf("%d", N), "--f", fmt.Sprintf("%d", F))
 	} else if learner.name == "ridgerl" {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, "10")
 	} else {
-		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, fmt.Sprintf("%d", baseData.windowSize),
-			"--exploration-epochs", strconv.Itoa(*explorationEpochs))
+		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, fmt.Sprintf("%d", windowSize),
+			"--exploration-epochs", strconv.Itoa(explorationEpochs))
 	}
 
 	var pyBuf bytes.Buffer
