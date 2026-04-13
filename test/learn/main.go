@@ -17,11 +17,10 @@ import (
 
 // Test setup.
 const (
-	totalNodes    = 7
-	f             = 1
-	mode          = 3
-	numMessages   = 2
-	numIterations = 20
+	totalNodes  = 7
+	f           = 1
+	mode        = 3
+	numMessages = 2
 )
 
 var byzantineNodes = map[int]string{1: "slow"}
@@ -74,15 +73,18 @@ type BaseData struct {
 	learningRoot string
 	pythonScript string
 	pythonBin    string
+	windowSize   int
 }
 
 func main() {
 	learnerName := flag.String("learner", "iforest",
 		"python learning pipeline to run: iforest | adaptive | ridge")
-	explorationEpochs := flag.Int("exploration-epochs", 10,
+	explorationEpochs := flag.Int("exploration_epochs", 10,
 		"number of exploration epochs with pre-computed diverse committees")
 	runConsensus := flag.Bool("consensus", false,
 		"run HotStuff consensus inside OptiBRB")
+	numIterations := flag.Int("num_iterations", 30, "number of iterations")
+	windowSize := flag.Int("window_size", 20, "number of iterations")
 	flag.Parse()
 
 	learner, ok := learners[*learnerName]
@@ -101,7 +103,7 @@ func main() {
 	pythonScript := filepath.Join(learningRoot, learner.scriptName)
 	pythonBin := filepath.Join(learningRoot, ".env", "bin", "python3")
 
-	baseData := BaseData{testDir: testDir, learningDir: learningDir, configPath: configPath, learningRoot: learningRoot, pythonScript: pythonScript, pythonBin: pythonBin}
+	baseData := BaseData{testDir: testDir, learningDir: learningDir, configPath: configPath, learningRoot: learningRoot, pythonScript: pythonScript, pythonBin: pythonBin, windowSize: *windowSize}
 
 	if err := os.RemoveAll(learningDir); err != nil {
 		fatalf("clearing learning dir %s: %v", learningDir, err)
@@ -112,11 +114,12 @@ func main() {
 
 	committee := []int{1, 1, 1, 1, 1, 0, 0}
 
-	fmt.Printf("Learning loop: %d iterations, n=%d, f=%d\n", numIterations, totalNodes, f)
+	fmt.Printf("Learning loop: %d iterations, n=%d, f=%d\n", *numIterations, totalNodes, f)
 	fmt.Printf("Learner       : %s (%s)\n", *learnerName, learner.label)
 	fmt.Printf("Python script : %s\n", pythonScript)
 	fmt.Printf("Learning dir  : %s\n", learningDir)
 	fmt.Printf("Exploration   : %d epochs\n", *explorationEpochs)
+	fmt.Printf("Window size   : last %d epochs\n", *windowSize)
 	fmt.Printf("Run Consensus : %t\n", *runConsensus)
 	if len(byzantineNodes) > 0 {
 		fmt.Printf("Byzantine     :")
@@ -129,7 +132,7 @@ func main() {
 	}
 	fmt.Println()
 
-	for epoch := 0; epoch < numIterations; epoch++ {
+	for epoch := 0; epoch < *numIterations; epoch++ {
 		printEpochStartLog(epoch, committee)
 		buildConfigFile(committee, baseData.configPath, *runConsensus)
 
@@ -230,9 +233,9 @@ func RunLearningAlgorithm(learner learnerInfo, baseData BaseData, explorationEpo
 	fmt.Printf("[Step 5] Running %s (window=10)...\n\n", learner.label)
 	var pyCmd *exec.Cmd
 	if learner.name == "ridgerl" || learner.name == "boosted" {
-		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, "10")
+		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, fmt.Sprintf("%d", baseData.windowSize))
 	} else {
-		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, "10",
+		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, fmt.Sprintf("%d", baseData.windowSize),
 			"--exploration-epochs", strconv.Itoa(*explorationEpochs))
 	}
 
