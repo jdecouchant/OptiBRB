@@ -12,6 +12,7 @@ test/ciacu
 learning/__pycache__
 test/configs/config_learning.json
 test/learning_runs/
+test/learning_runs_aux/
 test/docker-compose.t0.yml
 .claude/
 .mcp.json

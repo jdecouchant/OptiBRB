@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,22 +18,12 @@ import (
 
 // Test setup.
 const (
-	totalNodes  = 7
-	f           = 1
-	mode        = 3
-	numMessages = 2
+	mode          = 3
+	numMessages   = 2
+	numIterations = 20
 )
 
-var byzantineNodes = map[int]string{1: "slow"}
-var network = []*NetworkConfig{
-	nil,
-	{DelayMs: 50, JitterMs: 25},
-	{DelayMs: 50, JitterMs: 25},
-	nil,
-	{DelayMs: 50, JitterMs: 25},
-	nil,
-	nil,
-}
+var byzantineNodes = map[int]string{1: "silent"}
 
 type NetworkConfig struct {
 	DelayMs  int `json:"delay_ms"`
@@ -76,6 +67,9 @@ type BaseData struct {
 	windowSize   int
 }
 
+var N = -1
+var F = -1
+
 func main() {
 	learnerName := flag.String("learner", "iforest",
 		"python learning pipeline to run: iforest | adaptive | ridge")
@@ -85,7 +79,21 @@ func main() {
 		"run HotStuff consensus inside OptiBRB")
 	numIterations := flag.Int("num_iterations", 30, "number of iterations")
 	windowSize := flag.Int("window_size", 20, "number of iterations")
+	f := flag.Int("f", 2, "number of byzantine processes")
 	flag.Parse()
+
+	// N = 3f + 1 + delta, where delta = f. Idea from Beware.
+	F = *f
+	delta := F
+	N = 3*F + 1 + delta
+
+	// Build per-node network config dynamically to match N.
+	network := make([]*NetworkConfig, N)
+	for i := 0; i < N; i++ {
+		if i%3 != 0 { // some nodes get delay/jitter, others don't
+			network[i] = &NetworkConfig{DelayMs: 50, JitterMs: 25}
+		}
+	}
 
 	learner, ok := learners[*learnerName]
 	if !ok {
@@ -112,9 +120,17 @@ func main() {
 		fatalf("creating learning dir: %v", err)
 	}
 
-	committee := []int{1, 1, 1, 1, 1, 0, 0}
+	committee := make([]int, N)
+	Q := int(math.Ceil(float64(N+F+1) / 2))
+	for i := 0; i < N; i++ {
+		if i < Q {
+			committee[i] = 1
+		} else {
+			committee[i] = 0
+		}
+	}
 
-	fmt.Printf("Learning loop: %d iterations, n=%d, f=%d\n", *numIterations, totalNodes, f)
+	fmt.Printf("Learning loop: %d iterations, n=%d, f=%d\n", numIterations, N, F)
 	fmt.Printf("Learner       : %s (%s)\n", *learnerName, learner.label)
 	fmt.Printf("Python script : %s\n", pythonScript)
 	fmt.Printf("Learning dir  : %s\n", learningDir)
@@ -134,7 +150,7 @@ func main() {
 
 	for epoch := 0; epoch < *numIterations; epoch++ {
 		printEpochStartLog(epoch, committee)
-		buildConfigFile(committee, baseData.configPath, *runConsensus)
+		buildConfigFile(committee, baseData.configPath, *runConsensus, network)
 
 		startTime := time.Now()
 		RunProtocol(startTime, baseData.testDir)
@@ -164,10 +180,10 @@ func printEpochStartLog(epoch int, committee []int) {
 	fmt.Printf("Committee: %v\n\n", committee)
 }
 
-func buildConfigFile(committee []int, configPath string, runConsensus bool) {
+func buildConfigFile(committee []int, configPath string, runConsensus bool, network []*NetworkConfig) {
 	cfg := Config{
-		NumberOfNodes:    totalNodes,
-		F:                f,
+		NumberOfNodes:    N,
+		F:                F,
 		Mode:             mode,
 		ByzantineNodes:   byzantineNodes,
 		NumberOfMessages: numMessages,
@@ -223,17 +239,19 @@ func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData
 
 	// ── Step 4: write config CSV ──────────────────────────────────────────
 	configCSV := filepath.Join(baseData.learningDir, fmt.Sprintf("config_%d.csv", epoch))
-	if err := writeConfigCSV(configCSV, committee, totalNodes); err != nil {
+	if err := writeConfigCSV(configCSV, committee, N); err != nil {
 		fatalf("writing config CSV: %v", err)
 	}
 	fmt.Printf("[Step 4] Config CSV    → %s\n", configCSV)
 }
 
 func RunLearningAlgorithm(learner learnerInfo, baseData BaseData, explorationEpochs *int) (LearningOutput, error) {
-	fmt.Printf("[Step 5] Running %s (window=10)...\n\n", learner.label)
+	fmt.Printf("[Step 5] Running %s (window=%d)...\n\n", learner.label, baseData.windowSize)
 	var pyCmd *exec.Cmd
-	if learner.name == "ridgerl" || learner.name == "boosted" {
-		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, fmt.Sprintf("%d", baseData.windowSize))
+	if learner.name == "boosted" {
+		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, "--learning_dir", baseData.learningDir, "--window_size", fmt.Sprintf("%d", baseData.windowSize), "--n", fmt.Sprintf("%d", N), "--f", fmt.Sprintf("%d", F))
+	} else if learner.name == "ridgerl" {
+		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, "10")
 	} else {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, fmt.Sprintf("%d", baseData.windowSize),
 			"--exploration-epochs", strconv.Itoa(*explorationEpochs))
@@ -257,15 +275,15 @@ func ParseOutput(pyBuf string) (LearningOutput, error) {
 		return LearningOutput{}, fmt.Errorf("no 'Suggested committee: [...]' line found in output")
 	}
 
-	committee := make([]int, totalNodes)
+	committee := make([]int, N)
 	nodeRe := regexp.MustCompile(`node-(\d+)`)
 	for _, hit := range nodeRe.FindAllStringSubmatch(m[1], -1) {
 		idx, err := strconv.Atoi(hit[1])
 		if err != nil {
 			return LearningOutput{}, fmt.Errorf("bad node index %q: %w", hit[1], err)
 		}
-		if idx < 0 || idx >= totalNodes {
-			return LearningOutput{}, fmt.Errorf("node-%d out of range [0, %d)", idx, totalNodes)
+		if idx < 0 || idx >= N {
+			return LearningOutput{}, fmt.Errorf("node-%d out of range [0, %d)", idx, N)
 		}
 		committee[idx] = 1
 	}

@@ -23,15 +23,9 @@ NUM_BOOTSTRAP_MODELS = 10
 
 DEBUG_ENABLED = True
 
-N = 7
-F = 1
-Q = int(np.ceil((N + F + 1) / 2))
-
-COMMITTEE_SIZES = {
-    "S_send":   Q,
-    "S_echo":   F + 1,
-    "S_q_echo": 2 * F + 1,
-}
+N: int = 0
+F: int = 0
+Q: int = 0
 
 def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str]]:
     """Return sorted (epoch_num, latency_csv, config_csv) triples."""
@@ -439,9 +433,24 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("learning_dir", help="directory with latency_*.csv and config_*.csv")
-    parser.add_argument("window_size", nargs="?", type=int, default=10)
+    parser.add_argument("--learning_dir", required=True, help="directory with latency_*.csv and config_*.csv")
+    parser.add_argument("--window_size", type=int, default=10)
+    parser.add_argument("--n", type=int, default=5)
+    parser.add_argument("--f", type=int, default=1)
     args = parser.parse_args(argv)
+
+    # Show the current flag/argument values for debugging and traceability
+    print(f"[learning_boosted.py] Arguments:")
+    print(f"  learning_dir = {args.learning_dir}")
+    print(f"  window_size  = {args.window_size}")
+    print(f"  n            = {args.n}")
+    print(f"  f            = {args.f}")
+
+    global N, F, Q
+    N = args.n
+    F = args.f
+    Q = int(np.ceil((N + F + 1) / 2))
+    assert N >= 3 * F + 1, "N needs to be at least 3f+1. Failing."
 
     committee = run_pipeline(args.learning_dir, args.window_size)
     print(f"Suggested committee: {format_committee(committee)}")
@@ -449,6 +458,3 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
-
-
-
