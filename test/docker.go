@@ -29,6 +29,11 @@ services:
       dockerfile: docker/Dockerfile
     container_name: {{ $node.Name }}-1
     command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.ByzantineType }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} {{ $.RunConsensus }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 400M
     cap_add:
       - NET_ADMIN
     networks:

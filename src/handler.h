@@ -5,8 +5,6 @@
 #include <random>
 #include <tuple>
 
-#include <thread>
-
 #include "byzantine_type.h"
 #include "constants.h"
 #include "message.h"
@@ -114,8 +112,6 @@ class Handler {
 
 	std::mt19937 gen{std::random_device{}()};
     std::bernoulli_distribution dist{0.5};
-	std::uniform_int_distribution<int> slow_delay_dist{50, 300};
-
 	const std::string malicious_message = constants::MALICIOUS_MESSAGE;
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
@@ -172,12 +168,9 @@ class Handler {
                 fflush(stdout);
                 return;
 
-            case ByzantineType::SLOW: {
-                int delay_ms = slow_delay_dist(gen);
-                std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+            case ByzantineType::SLOW:
                 success = this->pnet.send_msg(message, pid);
                 break;
-            }
 
             case ByzantineType::EQUIVOCATE:
                 if (dist(gen)) {

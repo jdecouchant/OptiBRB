@@ -6,23 +6,22 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // === TEST SETUP ===
 const (
-	F           = 2
-	delta       = F
-	N           = 3*F + 1 + delta
+	F           = 1
+	N           = 4*F + 1
 	mode        = 3
-	numMessages = 2
+	numMessages = 3 // per process. total number of messages broadcast: N * numMessages.
 
 	learnerName = "boosted"
 
@@ -34,7 +33,8 @@ const (
 	runConsensus = false
 )
 
-var byzantineNodes = map[int]string{1: "silent"}
+var byzantineNodes = map[int]string{1: "none"}
+var switchedByzantineNodes = map[int]string{1: "silent"}
 
 var network = []*NetworkConfig{
 	nil,
@@ -42,10 +42,6 @@ var network = []*NetworkConfig{
 	{DelayMs: 50, JitterMs: 25},
 	nil,
 	{DelayMs: 50, JitterMs: 25},
-	nil,
-	nil,
-	nil,
-	nil,
 }
 
 // === END TEST SETUP ===
@@ -135,7 +131,17 @@ func main() {
 	fmt.Printf("Exploration   : %d epochs\n", explorationEpochs)
 	fmt.Printf("Window size   : last %d epochs\n", windowSize)
 	fmt.Printf("Run Consensus : %t\n", runConsensus)
-	fmt.Printf("Switch byzantine processes at epoch: %d\n", switchEpoch)
+	if len(switchedByzantineNodes) > 0 {
+		if len(byzantineNodes) != len(switchedByzantineNodes) {
+			fatalf("switchedByzantineNodes targets different processes than byzantineNodes (mobile byzantine faults not supported)")
+		}
+		for k := range byzantineNodes {
+			if _, ok := switchedByzantineNodes[k]; !ok {
+				fatalf("switchedByzantineNodes targets different processes than byzantineNodes (mobile byzantine faults not supported)")
+			}
+		}
+	}
+
 	if len(byzantineNodes) > 0 {
 		fmt.Printf("Byzantine     :")
 		for idx, bt := range byzantineNodes {
@@ -145,11 +151,18 @@ func main() {
 	} else {
 		fmt.Printf("Byzantine     : none\n")
 	}
+	fmt.Printf("Switch epoch  : %d\n", switchEpoch)
+	if len(switchedByzantineNodes) > 0 {
+		fmt.Printf("To switch to   :")
+		for idx, bt := range switchedByzantineNodes {
+			fmt.Printf(" node-%d=%s", idx, bt)
+		}
+		fmt.Println()
+	}
 	fmt.Println()
 
-	rng := rand.New(rand.NewSource(42))
 	for epoch := 0; epoch < numIterations; epoch++ {
-		selectByzantineProcesses(epoch, committee, rng)
+		updateByzantineNodes(epoch)
 		printEpochStartLog(epoch, committee)
 		buildConfigFile(committee, baseData.configPath)
 
@@ -169,53 +182,49 @@ func main() {
 
 }
 
-func selectByzantineProcesses(epoch int, committee []int, rng *rand.Rand) {
-	if epoch != switchEpoch {
-		return
-	}
-	var members []int
-	var nonMembers []int
-	for i, v := range committee {
-		if v == 1 {
-			members = append(members, i)
-		} else {
-			nonMembers = append(nonMembers, i)
-		}
-	}
-
-	// Pick 1 random member as byzantine
-	// Pick f-1 random non-members as byzantine
-	var newByzantineProcesses []int
-	newByzantineProcesses = append(newByzantineProcesses, members[rng.Intn(len(members))])
-	if F-1 > 0 && len(nonMembers) >= F-1 {
-		perm := rng.Perm(len(nonMembers))
-		for i := 0; i < F-1; i++ {
-			newByzantineProcesses = append(newByzantineProcesses, nonMembers[perm[i]])
-		}
-	}
-
-	result := make(map[int]string, len(committee))
-	for _, v := range newByzantineProcesses {
-		result[v] = "silent"
-	}
-	byzantineNodes = result
-
-	fmt.Printf("Updated byzantineNodes: %v\n", byzantineNodes)
-}
-
 func fatalf(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "FATAL: "+format+"\n", args...)
 	os.Exit(1)
+}
+
+func updateByzantineNodes(epoch int) {
+	if epoch == switchEpoch && len(switchedByzantineNodes) > 0 {
+		byzantineNodes = switchedByzantineNodes
+		fmt.Printf("[Byzantine] Switched at epoch %d:", epoch)
+		for idx, bt := range byzantineNodes {
+			fmt.Printf(" node-%d=%s", idx, bt)
+		}
+		fmt.Println()
+	}
 }
 
 func printEpochStartLog(epoch int, committee []int) {
 	fmt.Printf("\n╔══════════════════════════════════════╗\n")
 	fmt.Printf("║            EPOCH %-3d                 ║\n", epoch)
 	fmt.Printf("╚══════════════════════════════════════╝\n")
-	fmt.Printf("Committee: %v\n\n", committee)
+	fmt.Printf("Committee: %v\n", committee)
+	fmt.Printf("Byzantine:")
+	if len(byzantineNodes) == 0 {
+		fmt.Printf(" none")
+	}
+	for idx, bt := range byzantineNodes {
+		fmt.Printf(" node-%d=%s", idx, bt)
+	}
+	fmt.Printf("\n\n")
 }
 
 func buildConfigFile(committee []int, configPath string) {
+	// Copy network config and merge slow:NNN delays into it.
+	mergedNetwork := make([]*NetworkConfig, len(network))
+	copy(mergedNetwork, network)
+	for idx, v := range byzantineNodes {
+		if delayMs, ok := parseSlowDelay(v); ok {
+			if idx < len(mergedNetwork) {
+				mergedNetwork[idx] = &NetworkConfig{DelayMs: delayMs, JitterMs: 0}
+			}
+		}
+	}
+
 	cfg := Config{
 		NumberOfNodes:    N,
 		F:                F,
@@ -223,7 +232,7 @@ func buildConfigFile(committee []int, configPath string) {
 		ByzantineNodes:   byzantineNodes,
 		NumberOfMessages: numMessages,
 		Committee:        committee,
-		Network:          network,
+		Network:          mergedNetwork,
 		RunConsensus:     runConsensus,
 	}
 
@@ -235,6 +244,17 @@ func buildConfigFile(committee []int, configPath string) {
 		fatalf("writing config: %v", err)
 	}
 	fmt.Printf("[Step 1] Config written → %s\n", configPath)
+}
+
+func parseSlowDelay(s string) (int, bool) {
+	if !strings.HasPrefix(s, "slow:") {
+		return 0, false
+	}
+	ms, err := strconv.Atoi(s[5:])
+	if err != nil || ms <= 0 {
+		return 0, false
+	}
+	return ms, true
 }
 
 func RunProtocol(startTime time.Time, testDir string) {

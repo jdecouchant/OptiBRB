@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 )
 
 type NetworkConfig struct {
@@ -44,14 +45,14 @@ func loadConfig(path string) (*Config, error) {
 	}
 
 	cfg.ByzantineNodes = make(map[int]string)
-	validTypes := map[string]bool{"equivocate": true, "silent": true, "slow": true}
+	validTypes := map[string]bool{"none": true, "equivocate": true, "silent": true}
 	for k, v := range raw.ByzantineNodes {
 		idx, err := strconv.Atoi(k)
 		if err != nil {
 			return nil, fmt.Errorf("byzantine_nodes key %q is not a valid node index", k)
 		}
-		if !validTypes[v] {
-			return nil, fmt.Errorf("byzantine_nodes[%d] has invalid type %q (valid: equivocate, silent, slow)", idx, v)
+		if !validTypes[v] && !isSlowType(v) {
+			return nil, fmt.Errorf("byzantine_nodes[%d] has invalid type %q (valid: none, equivocate, silent, slow:NNN)", idx, v)
 		}
 		cfg.ByzantineNodes[idx] = v
 	}
@@ -105,5 +106,33 @@ func loadConfig(path string) (*Config, error) {
 		}
 	}
 
+	// For slow:NNN byzantine nodes, merge the delay into the Network config.
+	for idx, v := range cfg.ByzantineNodes {
+		delayMs, ok := parseSlowDelay(v)
+		if !ok {
+			continue
+		}
+		if cfg.Network == nil {
+			cfg.Network = make([]*NetworkConfig, cfg.NumberOfNodes)
+		}
+		cfg.Network[idx] = &NetworkConfig{DelayMs: delayMs, JitterMs: 0}
+	}
+
 	return &cfg, nil
+}
+
+func isSlowType(s string) bool {
+	_, ok := parseSlowDelay(s)
+	return ok
+}
+
+func parseSlowDelay(s string) (int, bool) {
+	if !strings.HasPrefix(s, "slow:") {
+		return 0, false
+	}
+	ms, err := strconv.Atoi(s[5:])
+	if err != nil || ms <= 0 {
+		return 0, false
+	}
+	return ms, true
 }

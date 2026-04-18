@@ -10,7 +10,7 @@ inline ByzantineType parse_byzantine_type(const std::string& s) {
     if (s == "none") return ByzantineType::NONE;
     if (s == "equivocate") return ByzantineType::EQUIVOCATE;
     if (s == "silent") return ByzantineType::SILENT;
-    if (s == "slow") return ByzantineType::SLOW;
+    if (s.rfind("slow:", 0) == 0) return ByzantineType::SLOW;
     throw std::invalid_argument("unknown byzantine type: " + s);
 }
 
