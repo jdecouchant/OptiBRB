@@ -1,6 +1,8 @@
 import argparse
 import csv
+import json
 import os
+import tempfile
 from collections import defaultdict
 import xgboost as xgb
 import shap
@@ -21,11 +23,55 @@ EXPLORATION_PROBABILITY = 0.10
 SHOULD_SHADOW = False
 NUM_BOOTSTRAP_MODELS = 10
 
+# Page-Hinkley change-point detector parameters.
+# Tracks one-sided drift (latency increases). Tune empirically.
+PH_DELTA = 50.0                       # ms tolerance: ignore drifts smaller than this
+PH_LAMBDA = 200.0                     # alarm threshold on PH statistic
+FORCED_EXPLORATION_AFTER_CP = 5       # epochs of forced exploration after a change-point
+
+# UCB / LCB acquisition: lower-confidence bound = mean - beta * std.
+# Higher beta = more exploration of uncertain candidates.
+LCB_BETA = 1.0
+
+PH_STATE_FILENAME = "ph_state.json"
+
 DEBUG_ENABLED = True
 
 N: int = 0
 F: int = 0
 Q: int = 0
+
+
+def _ph_state_path(learning_dir: str) -> str:
+    return os.path.join(learning_dir, PH_STATE_FILENAME)
+
+
+def load_ph_state(learning_dir: str) -> dict:
+    path = _ph_state_path(learning_dir)
+    if not os.path.exists(path):
+        return {
+            "cum_sum": 0.0,
+            "min_sum": 0.0,
+            "epoch_last_alarm": -1,
+            "forced_exploration_remaining": 0,
+            "last_predicted_latency": None,
+            "last_prediction_epoch": -1,
+        }
+    with open(path) as fh:
+        return json.load(fh)
+
+
+def save_ph_state(learning_dir: str, state: dict) -> None:
+    path = _ph_state_path(learning_dir)
+    fd, tmp = tempfile.mkstemp(prefix=".ph_state_", dir=learning_dir)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            json.dump(state, fh, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str]]:
     """Return sorted (epoch_num, latency_csv, config_csv) triples."""
@@ -315,16 +361,14 @@ def propose_best_committee_thompson(
     suspicion_scores: np.ndarray,
     rng: np.random.Generator,
     num_candidates: int,
-    last_committee: list[int],
-    last_committee_latency: float,
+    beta: float = LCB_BETA,
 ) -> tuple[list[int], float]:
-    """Thompson-sampled candidate scoring.
+    """Pick the candidate that minimises the lower-confidence bound.
 
-    For scoring, we sample ONE model from the ensemble and use it to
-    score all candidates. Using one model (rather than the ensemble mean)
-    is what makes this Thompson sampling rather than just ensemble
-    averaging — it preserves the "sample from posterior, then act greedily
-    w.r.t. the sample" structure.
+    LCB = mean(predictions across bootstrap models) - beta * std.
+    Lower latency is better, so the optimistic estimate is `mean - beta*std`.
+    This favours candidates that are either predicted-good or high-uncertainty,
+    giving natural exploration without an explicit improvement-threshold guard.
     """
     candidates = [
         sample_committee_from_scores(suspicion_scores, rng)
@@ -332,43 +376,28 @@ def propose_best_committee_thompson(
     ]
     X_candidates = np.array(candidates, dtype=float)
 
-    # Thompson sample: pick one model, score all candidates with it.
-    scoring_model = rng.choice(models)
-    sampled_latencies = scoring_model.predict(X_candidates)
-
-    # For logging/debugging, also compute ensemble mean + std.
     all_predictions = np.array([m.predict(X_candidates) for m in models])
     mean_latencies = all_predictions.mean(axis=0)
     std_latencies = all_predictions.std(axis=0)
+    lcb = mean_latencies - beta * std_latencies
 
     if DEBUG_ENABLED:
-        print("DEBUG: candidate, sampled_latency, mean±std")
-        for i, (c, s, m, sd) in enumerate(
-            zip(candidates, sampled_latencies, mean_latencies, std_latencies)
+        print("DEBUG: candidate, mean±std, lcb")
+        for i, (c, m, sd, l) in enumerate(
+            zip(candidates, mean_latencies, std_latencies, lcb)
         ):
-            print(f"{i}: {c}, sampled={s:.2f}, mean={m:.2f}±{sd:.2f}")
+            print(f"{i}: {c}, mean={m:.2f}±{sd:.2f}, lcb={l:.2f}")
 
-    best_idx = np.argmin(sampled_latencies)
+    best_idx = int(np.argmin(lcb))
     best_committee = candidates[best_idx]
-    best_mean = mean_latencies[best_idx]  # report mean, not sample
+    best_mean = float(mean_latencies[best_idx])
+    best_std = float(std_latencies[best_idx])
+    best_lcb = float(lcb[best_idx])
 
-    print(f"During committee generation, committee {best_committee} yielded the best average predicted latency (across the bootstrapped models): {best_mean:.2f}ms.\n")
-
-    # Keep your improvement-threshold guard, but compare on ENSEMBLE MEAN,
-    # not the sampled prediction (the sample is noisy by design).
-    if best_mean >= 0.9 * last_committee_latency:
-        print(
-            f"New committee predicted mean {best_mean:.2f} not significantly "
-            f"better than last {last_committee_latency:.2f}. Keeping previous."
-        )
-        return last_committee, last_committee_latency
-
-    improvement = 100.0 * (last_committee_latency - best_mean) / last_committee_latency
     print(
-        f"New committee: predicted mean latency {best_mean:.2f} "
-        f"(sampled: {sampled_latencies[best_idx]:.2f}, "
-        f"ensemble std: {std_latencies[best_idx]:.2f}), "
-        f"improvement {improvement:.2f}%."
+        f"[LCB] best candidate {best_committee} "
+        f"(mean={best_mean:.2f}, std={best_std:.2f}, "
+        f"lcb={best_lcb:.2f}, β={beta:.2f})."
     )
     return best_committee, best_mean
 
@@ -379,13 +408,46 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
     if not files:
         raise ValueError(f"no latency_*.csv files found in {learning_dir}")
 
-    # Keep only the last `window_size` epochs.
     n_epochs = len(files)
-    current_epoch = n_epochs - 1
+    current_epoch = files[-1][0]
     if current_epoch < BOOTSTRAPPING_THRESHOLD:
         print(f"Bootstrapping period. Current epoch {current_epoch} < {BOOTSTRAPPING_THRESHOLD} (BOOTSTRAPPING_THRESHOLD).")
         return generate_bootstrap_committee(n_epochs, rng)
 
+    # Page-Hinkley change-point detection on the last epoch's prediction error.
+    state = load_ph_state(learning_dir)
+    # Snapshot the alarm epoch BEFORE the PH update — if the update fires a new
+    # alarm, we still want to use the old cutoff for filtering the current
+    # round's training window (otherwise the window becomes empty).
+    epoch_last_alarm = int(state.get("epoch_last_alarm", -1))
+    latest_latency = aggregate_latencies_per_epoch(parse_latencies(files[-1][1]))
+    last_pred = state.get("last_predicted_latency")
+    if last_pred is not None:
+        residual = latest_latency - float(last_pred)
+        state["cum_sum"] = float(state["cum_sum"]) + residual - PH_DELTA
+        state["min_sum"] = min(float(state["min_sum"]), state["cum_sum"])
+        ph_stat = state["cum_sum"] - state["min_sum"]
+        print(
+            f"[PH] residual={residual:.1f} cum={state['cum_sum']:.1f} "
+            f"stat={ph_stat:.1f} / λ={PH_LAMBDA:.1f}"
+        )
+        if ph_stat > PH_LAMBDA:
+            print(
+                f"[CHANGE-POINT] alarm at epoch {current_epoch}: dropping window, "
+                f"forcing {FORCED_EXPLORATION_AFTER_CP} exploration epochs."
+            )
+            state["epoch_last_alarm"] = current_epoch
+            state["forced_exploration_remaining"] = FORCED_EXPLORATION_AFTER_CP
+            state["cum_sum"] = 0.0
+            state["min_sum"] = 0.0
+    else:
+        print("[PH] no prior prediction, skipping residual update.")
+
+    # Truncate window to post-change-point data only (using the snapshot above).
+    if epoch_last_alarm >= 0:
+        post_cp = [f for f in files if f[0] > epoch_last_alarm]
+        # Fall back to the latest file if nothing post-CP yet (defensive).
+        files = post_cp if post_cp else files[-1:]
     files = files[-window_size:]
 
     X_rows = []
@@ -396,15 +458,28 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
         X_curr, y_curr = build_training_data(committee, latencies)
         X_rows.extend(X_curr)
         y_values.extend(y_curr)
-    
+
     X = np.array(X_rows, dtype=float)
     y = np.array(y_values)
 
-    if is_exploration_epoch(current_epoch):
+    # Forced exploration (after change-point) takes precedence over scheduled exploration.
+    forced_remaining = int(state.get("forced_exploration_remaining", 0))
+    if forced_remaining > 0 or is_exploration_epoch(current_epoch):
         committee = generate_exploration_committee(current_epoch, X_rows)
-        print(f"Exploration epoch (epoch {current_epoch}). Forcing exploration committee: {committee}")
+        if forced_remaining > 0:
+            state["forced_exploration_remaining"] = forced_remaining - 1
+            print(
+                f"Forced post-CP exploration ({forced_remaining} remaining before this epoch). "
+                f"Committee: {committee}"
+            )
+        else:
+            print(f"Exploration epoch (epoch {current_epoch}). Forcing exploration committee: {committee}")
+        # Skip the next residual update — we don't have a model prediction for this committee.
+        state["last_predicted_latency"] = None
+        state["last_prediction_epoch"] = current_epoch
+        save_ph_state(learning_dir, state)
         return committee
-    
+
     # 1. Train model
     ensemble = train_bootstrap_ensemble(X, y, rng)
 
@@ -412,21 +487,27 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
     # A positive mean SHAP value means inclusion of process i tends to increase latency — that's suspicious.
     suspicion_scores_xgboost = compute_suspicion_scores_sampled(ensemble, X, rng)
 
-    # 3. Thompson-sampled candidate scoring.
-    xgboost_committee, xgboost_latency = propose_best_committee_thompson(ensemble, suspicion_scores_xgboost, rng, NUM_CANDIDATES, X_rows[-1], y_values[-1])
+    # 3. LCB-based candidate scoring (replaces the old improvement-threshold guard).
+    xgboost_committee, xgboost_latency = propose_best_committee_thompson(
+        ensemble, suspicion_scores_xgboost, rng, NUM_CANDIDATES
+    )
 
     if SHOULD_SHADOW:
         print("\n=== SHADOWING ===\n")
-        
+
         model_linear_regression = train_model_linear_regression(X, y)
         suspicion_scores_linear_regression = compute_suspicion_scores_linear_regression(model_linear_regression, X)
-        
+
         tau = compute_temperature(current_epoch, BOOTSTRAPPING_THRESHOLD)
         linear_regression_committee, linear_regression_latency = propose_best_committee(model_linear_regression, suspicion_scores_linear_regression, tau, rng, NUM_CANDIDATES, X_rows[-1], y_values[-1])
-        
+
         compareResults(suspicion_scores_xgboost, xgboost_committee, xgboost_latency, suspicion_scores_linear_regression, linear_regression_committee, linear_regression_latency)
-        
+
         print("\n=== END OF SHADOWING ===\n")
+
+    state["last_predicted_latency"] = float(xgboost_latency)
+    state["last_prediction_epoch"] = current_epoch
+    save_ph_state(learning_dir, state)
 
     return xgboost_committee
 
