@@ -104,7 +104,7 @@ OptiBRB::OptiBRB(std::string &id,
         }
     });
 
-    const double wait_time = replica_id + 1.0;
+    const double wait_time = replica_id + 3.0;
     this->startup_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, wait_time](salticidae::TimerEvent &) {
         this->broadcast_timer->add(wait_time);
     });
@@ -158,6 +158,12 @@ void OptiBRB::init_broadcast() {
 }
 
 void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
+    if (msg.sender != msg.payload.sender) {
+        printf("[DROP] SEND message: the sender and original sender of the message do not match.\n");
+        fflush(stdout);
+        return;
+    }
+
     log_recv(constants::msg_type::SEND_TYPE,
              SendTagToString(msg.tag),
              msg.payload,
@@ -167,53 +173,55 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     const MsgKey key = std::make_tuple(
         broadcast_id, msg.payload.sender, msg.payload.message);
 
-    // Store the first SEND message received per broadcast instance. This is
-    // going to be used during recovery (if needed).
-    if (this->first_received_send_per_bid.find(broadcast_id) ==
+    // Other SEND messages with an already seen broadcast id should be ignored.
+    // They are likely coming from a byzantine process.
+    if (this->first_received_send_per_bid.find(broadcast_id) !=
         this->first_received_send_per_bid.end()) {
-        this->first_received_send_per_bid[broadcast_id] = key;
+        printf("Received another SEND message with payload: %s for the same "
+               "broadcast id: %s.",
+               msg.payload.message.c_str(),
+               broadcast_id.c_str());
+        fflush(stdout);
+
+        // TODO: should record equivocation if the payload is also different.
+        return;
     }
+    
+    // Store the first SEND message received per broadcast instance.
+    this->first_received_send_per_bid[broadcast_id] = key;
 
     // Record the time when the first SEND for this broadcast_id is received.
-    if (send_receive_time.find(broadcast_id) == send_receive_time.end()) {
-        send_receive_time[broadcast_id] = std::chrono::steady_clock::now();
-    }
+    send_receive_time[broadcast_id] = std::chrono::steady_clock::now();
 
     // Initialize observation record for this broadcast instance.
-    // If a SEND message was already received for this broadcast_id, then it's
-    // likely that the broadcaster process is equivocating. So skip the
-    // initialization for the subsequent SEND messages with the same broadcast
-    // id.
-    if (bid_to_observation.find(broadcast_id) == bid_to_observation.end()) {
-        auto& obs = bid_to_observation[broadcast_id];
-        const std::string& broadcaster = msg.sender;
-        const bool self_in_s_echo = is_element_in_vector(this->id, echo_peers_names_optimistic);
+    auto& obs = bid_to_observation[broadcast_id];
+    const std::string& broadcaster = msg.sender;
+    const bool self_in_s_echo = is_element_in_vector(this->id, echo_peers_names_optimistic);
 
-        for (const auto& target : nodes_names) {
-            if (target == this->id) {
-                continue;
-            }
-            if (target == broadcaster) {
-                obs[target][ObsPhase::OBS_SEND].was_expected = true;
-            }
-            const bool target_in_s_send = is_element_in_vector(target, send_peers_names_optimistic);
-            if (target_in_s_send && self_in_s_echo) {
-                obs[target][ObsPhase::OBS_ECHO].was_expected = true;
-            }
-
-            const bool target_in_s_echo = is_element_in_vector(target, echo_peers_names_optimistic);
-            const bool self_in_s_q_echo = is_element_in_vector(this->id, q_echo_peers_names_optimistic);
-            if (target_in_s_echo && self_in_s_q_echo) {
-                obs[target][ObsPhase::OBS_Q_ECHO].was_expected = true;
-            }
-
-            const bool target_in_s_q_echo = is_element_in_vector(target, q_echo_peers_names_optimistic);
-            if (target_in_s_q_echo) {
-                obs[target][ObsPhase::OBS_READY].was_expected = true;
-            }
+    for (const auto& target : nodes_names) {
+        if (target == this->id) {
+            continue;
         }
-        bid_to_recovery_triggered[broadcast_id] = false;
+        if (target == broadcaster) {
+            obs[target][ObsPhase::OBS_SEND].was_expected = true;
+        }
+        const bool target_in_s_send = is_element_in_vector(target, send_peers_names_optimistic);
+        if (target_in_s_send && self_in_s_echo) {
+            obs[target][ObsPhase::OBS_ECHO].was_expected = true;
+        }
+
+        const bool target_in_s_echo = is_element_in_vector(target, echo_peers_names_optimistic);
+        const bool self_in_s_q_echo = is_element_in_vector(this->id, q_echo_peers_names_optimistic);
+        if (target_in_s_echo && self_in_s_q_echo) {
+            obs[target][ObsPhase::OBS_Q_ECHO].was_expected = true;
+        }
+
+        const bool target_in_s_q_echo = is_element_in_vector(target, q_echo_peers_names_optimistic);
+        if (target_in_s_q_echo) {
+            obs[target][ObsPhase::OBS_READY].was_expected = true;
+        }
     }
+    bid_to_recovery_triggered[broadcast_id] = false;
 
     // Record SEND observation.
     {
@@ -407,7 +415,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     }
 
     if (received_readies[key].size() >= 2 * f + 1 &&
-        delivered_messages.find(key) == delivered_messages.end()) {
+        delivered_payload_by_bid.find(broadcast_id) == delivered_payload_by_bid.end()) {
         log_deliver(msg.payload);
         delivered_messages.insert(key);
         delivered_payload_by_bid[broadcast_id] = msg.payload;
@@ -476,18 +484,24 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
         // in recovery by the other processes (e.g., processes in S_ECHO_REC
         // sending their echoes).
         this->process_messages_received_prior_recovery(broadcast_id);
+
+        // Ready amplification during recovery protocol.
+        this->try_amplify_ready(broadcast_id);
     }
 
     if (this->recovery_enabled[broadcast_id] && received_recoveries_with_recovery_tag[key].size() >= (f + 1) &&
         !sent_echoes_in_recovery[broadcast_id]) {
         
-        sent_echoes_in_recovery[broadcast_id] = true;
-
+            
         if (first_received_send_per_bid.find(broadcast_id) == first_received_send_per_bid.end()) {
             printf("For broadcast id %s, no SEND message was previously received.", broadcast_id.c_str());
             fflush(stdout);
             return;
         }
+
+        // Once we confirmed that a SEND message was received for this broadcast
+        // id, then we can go ahead and send the echoes during recovery.
+        sent_echoes_in_recovery[broadcast_id] = true;
         
         const MsgKey current_key = first_received_send_per_bid[broadcast_id];
         Payload payload(std::get<1>(current_key),
@@ -564,8 +578,8 @@ void OptiBRB::handle_delivered(MsgDelivered &&msg,
 }
 
 void OptiBRB::handle_timeout(const MsgKey &key, const Payload &payload) {
-    if (this->delivered_messages.find(key) == this->delivered_messages.end()) {
-        const std::string broadcast_id = std::get<0>(key);
+    const std::string broadcast_id = std::get<0>(key);
+    if (this->delivered_payload_by_bid.find(broadcast_id) == this->delivered_payload_by_bid.end()) {
         this->recovery_enabled[broadcast_id] = true;
         this->build_phase_observation_for_recovery(key);
 
@@ -574,6 +588,9 @@ void OptiBRB::handle_timeout(const MsgKey &key, const Payload &payload) {
         // recovery and this process' timeout are silently dropped (or at least
         // added to te queue and never processed).
         this->process_messages_received_prior_recovery(broadcast_id);
+
+        // Ready amplification during recovery protocol.
+        this->try_amplify_ready(broadcast_id);
 
         // Send [RECOVERY, Q] to the peers in S_SEND_RECOVERY.
         MsgRecover recover_msg_to_recovery_committee(
@@ -843,5 +860,32 @@ void OptiBRB::print_latency_for_bid(const std::string& broadcast_id, const int e
         printf("[LATENCY] %s epoch %d bid=%s latency=%.2f ms\n",
             id.c_str(), epoch, broadcast_id.c_str(), latency_ms);
         fflush(stdout);
+    }
+}
+
+void OptiBRB::try_amplify_ready(const std::string& target_broadcast_id) {
+    if (!recovery_enabled[target_broadcast_id] || sent_ready[target_broadcast_id]) {
+        return;
+    }
+
+    for (const auto& [key, senders] : received_readies) {
+        const std::string curr_broadcast_id = std::get<0>(key);
+        if (curr_broadcast_id != target_broadcast_id) {
+            continue;
+        }
+        if ((int)senders.size() < f + 1) {
+            continue;
+        }
+
+        sent_ready[target_broadcast_id] = true;
+        Payload payload(/*sender=*/std::get<1>(key),
+                        /*message=*/std::get<2>(key),
+                        /*broadcast_id=*/target_broadcast_id);
+        MsgReady ready_message(this->id, payload);
+        broadcast_to(nodes_names, ready_message, [this](MsgReady m) {
+            log_send_self(constants::msg_type::READY_TYPE, m.payload, this->id);
+            handle_ready(std::move(m), PeerNet::conn_t{});
+        });
+        return;
     }
 }

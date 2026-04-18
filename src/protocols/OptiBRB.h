@@ -94,6 +94,8 @@ private:
     void build_committees(const std::vector<int>& committee, std::vector<std::string>& committee_pool, std::vector<std::string>& non_pool);
     void build_phase_observation_for_recovery(const MsgKey& key);
 
+    void try_amplify_ready(const std::string& broadcast_id);
+
 public:
     OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f, int num_messages, const std::vector<int>& committee = {}, bool run_consensus = false);
 };
