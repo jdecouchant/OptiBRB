@@ -142,22 +142,29 @@ func main() {
 		}
 	}
 
-	if len(byzantineNodes) > 0 {
-		fmt.Printf("Byzantine     :")
+	fmt.Print("\n")
+	if len(switchedByzantineNodes) > 0 && switchEpoch > 0 {
+		fmt.Printf("Byzantine     : ADAPTIVE\n")
+		fmt.Printf("  Initial     :")
+		for idx, bt := range byzantineNodes {
+			fmt.Printf(" node-%d=%s", idx, bt)
+		}
+		fmt.Println()
+		fmt.Printf("  Switch epoch: %d\n", switchEpoch)
+		fmt.Printf("  Switch to   :")
+		for idx, bt := range switchedByzantineNodes {
+			fmt.Printf(" node-%d=%s", idx, bt)
+		}
+		fmt.Println()
+	} else if len(byzantineNodes) > 0 {
+		fmt.Printf("Byzantine     : STATIC\n")
+		fmt.Printf("  Nodes       :")
 		for idx, bt := range byzantineNodes {
 			fmt.Printf(" node-%d=%s", idx, bt)
 		}
 		fmt.Println()
 	} else {
 		fmt.Printf("Byzantine     : none\n")
-	}
-	fmt.Printf("Switch epoch  : %d\n", switchEpoch)
-	if len(switchedByzantineNodes) > 0 {
-		fmt.Printf("To switch to   :")
-		for idx, bt := range switchedByzantineNodes {
-			fmt.Printf(" node-%d=%s", idx, bt)
-		}
-		fmt.Println()
 	}
 	fmt.Println()
 
