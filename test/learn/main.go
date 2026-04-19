@@ -33,6 +33,7 @@ const (
 	explorationEpochs = 10
 	numIterations     = 20
 	windowSize        = 20
+	seed              = 42
 
 	switchEpoch  = -1
 	runConsensus = false
@@ -329,7 +330,7 @@ func RunLearningAlgorithm(learner learnerInfo, baseData BaseData) (LearningOutpu
 	fmt.Printf("[Step 5] Running %s (window=%d)...\n\n", learner.label, windowSize)
 	var pyCmd *exec.Cmd
 	if learner.name == "boosted" {
-		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, "--learning_dir", baseData.learningDir, "--window_size", fmt.Sprintf("%d", windowSize), "--n", fmt.Sprintf("%d", N), "--f", fmt.Sprintf("%d", F))
+		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, "--learning_dir", baseData.learningDir, "--window_size", fmt.Sprintf("%d", windowSize), "--n", fmt.Sprintf("%d", N), "--f", fmt.Sprintf("%d", F), "--seed", fmt.Sprintf("%d", seed))
 	} else if learner.name == "ridgerl" {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, "10")
 	} else {

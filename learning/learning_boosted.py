@@ -402,8 +402,8 @@ def propose_best_committee_thompson(
     return best_committee, best_mean
 
 
-def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
-    rng = np.random.default_rng(seed=42)
+def run_pipeline(learning_dir: str, window_size: int, seed: int) -> list[int]:
+    rng = np.random.default_rng(seed=seed)
     files = get_epoch_files(learning_dir)
     if not files:
         raise ValueError(f"no latency_*.csv files found in {learning_dir}")
@@ -518,6 +518,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--window_size", type=int, default=10)
     parser.add_argument("--n", type=int, default=5)
     parser.add_argument("--f", type=int, default=1)
+    parser.add_argument("--seed", type=int, default=42, help="seed for the numpy RNG")
     args = parser.parse_args(argv)
 
     # Show the current flag/argument values for debugging and traceability
@@ -526,6 +527,7 @@ def main(argv: list[str]) -> int:
     print(f"  window_size  = {args.window_size}")
     print(f"  n            = {args.n}")
     print(f"  f            = {args.f}")
+    print(f"  seed         = {args.seed}")
 
     global N, F, Q
     N = args.n
@@ -533,7 +535,7 @@ def main(argv: list[str]) -> int:
     Q = int(np.ceil((N + F + 1) / 2))
     assert N >= 3 * F + 1, "N needs to be at least 3f+1. Failing."
 
-    committee = run_pipeline(args.learning_dir, args.window_size)
+    committee = run_pipeline(args.learning_dir, args.window_size, args.seed)
     print(f"Suggested committee: {format_committee(committee)}")
     return 0
 
