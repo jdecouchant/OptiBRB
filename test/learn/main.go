@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"math"
@@ -16,45 +17,85 @@ import (
 	"time"
 )
 
-// === TEST SETUP ===
-const (
-	F           = 1
-	N           = 4*F + 1
-	mode        = 3
-	numMessages = 3 // per process. total number of messages broadcast: N * numMessages.
+// Populated from the experiment JSON loaded via -config in main().
+var (
+	F                int
+	N                int
+	mode             int
+	numMessages      int
+	targetThroughput int
 
-	// targetThroughput is the aggregate cluster broadcast rate (msg/s).
-	// Load is distributed evenly: each process broadcasts targetThroughput/N msg/s.
-	// Leave at N to preserve the default 1 msg/s per process.
-	targetThroughput = N
+	learnerName string
 
-	learnerName = "boosted"
+	explorationEpochs int
+	numIterations     int
+	windowSize        int
+	seed              int
 
-	explorationEpochs = 10
-	numIterations     = 20
-	windowSize        = 20
-	seed              = 42
+	switchEpoch  int
+	runConsensus bool
 
-	switchEpoch  = -1
-	runConsensus = false
+	byzantineNodes         map[int]string
+	switchedByzantineNodes map[int]string
+	network                []*NetworkConfig
 )
-
-var byzantineNodes = map[int]string{1: "silent"}
-var switchedByzantineNodes = map[int]string{}
-
-var network = []*NetworkConfig{
-	{DelayMs: 50, JitterMs: 0},
-	{DelayMs: 50, JitterMs: 0},
-	{DelayMs: 50, JitterMs: 0},
-	{DelayMs: 50, JitterMs: 0},
-	{DelayMs: 50, JitterMs: 0},
-}
-
-// === END TEST SETUP ===
 
 type NetworkConfig struct {
 	DelayMs  int `json:"delay_ms"`
 	JitterMs int `json:"jitter_ms"`
+}
+
+type RunConfig struct {
+	F                      int              `json:"f"`
+	N                      int              `json:"n"`
+	Mode                   int              `json:"mode"`
+	NumMessages            int              `json:"num_messages"`
+	TargetThroughput       int              `json:"target_throughput"`
+	LearnerName            string           `json:"learner_name"`
+	ExplorationEpochs      int              `json:"exploration_epochs"`
+	NumIterations          int              `json:"num_iterations"`
+	WindowSize             int              `json:"window_size"`
+	Seed                   int              `json:"seed"`
+	SwitchEpoch            int              `json:"switch_epoch"`
+	RunConsensus           bool             `json:"run_consensus"`
+	ByzantineNodes         map[int]string   `json:"byzantine_nodes"`
+	SwitchedByzantineNodes map[int]string   `json:"switched_byzantine_nodes"`
+	Network                []*NetworkConfig `json:"network"`
+}
+
+func loadRunConfig(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fatalf("reading config %s: %v", path, err)
+	}
+	var cfg RunConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		fatalf("parsing config %s: %v", path, err)
+	}
+	if cfg.N < 3*cfg.F+1 {
+		fatalf("invalid config: n=%d must be >= 3*f+1 = %d", cfg.N, 3*cfg.F+1)
+	}
+	F = cfg.F
+	N = cfg.N
+	mode = cfg.Mode
+	numMessages = cfg.NumMessages
+	targetThroughput = cfg.TargetThroughput
+	learnerName = cfg.LearnerName
+	explorationEpochs = cfg.ExplorationEpochs
+	numIterations = cfg.NumIterations
+	windowSize = cfg.WindowSize
+	seed = cfg.Seed
+	switchEpoch = cfg.SwitchEpoch
+	runConsensus = cfg.RunConsensus
+	byzantineNodes = cfg.ByzantineNodes
+	switchedByzantineNodes = cfg.SwitchedByzantineNodes
+	network = cfg.Network
+	if byzantineNodes == nil {
+		byzantineNodes = map[int]string{}
+	}
+	if switchedByzantineNodes == nil {
+		switchedByzantineNodes = map[int]string{}
+	}
 }
 
 type Config struct {
@@ -96,6 +137,17 @@ type BaseData struct {
 
 func main() {
 
+	configFlag := flag.String("config", "", "path to experiment JSON (required)")
+	flag.Parse()
+	if *configFlag == "" {
+		fatalf("-config is required (e.g. -config=experiments/default.json)")
+	}
+	experimentConfigPath, err := filepath.Abs(*configFlag)
+	if err != nil {
+		fatalf("resolving config path: %v", err)
+	}
+	loadRunConfig(experimentConfigPath)
+
 	learner, ok := learners[learnerName]
 	if !ok {
 		fatalf("unknown -learner=%q (valid: iforest, adaptive)", learnerName)
@@ -119,6 +171,9 @@ func main() {
 	}
 	if err := os.MkdirAll(learningDir, 0755); err != nil {
 		fatalf("creating learning dir: %v", err)
+	}
+	if err := copyFile(experimentConfigPath, filepath.Join(learningDir, "experiment_config.json")); err != nil {
+		fatalf("saving experiment config: %v", err)
 	}
 
 	committee := make([]int, N)
