@@ -263,6 +263,7 @@ type latencyEntry struct {
 	Epoch       int
 	BroadcastID string
 	LatencyMs   float64
+	Timestamp   time.Time // docker log timestamp when [LATENCY] was printed (delivery time)
 }
 
 // parseLatencies extracts per-message [LATENCY] lines from raw docker logs.
@@ -276,11 +277,16 @@ func parseLatencies(rawLogs string, testID int) []latencyEntry {
 		if m := latencyRegex.FindStringSubmatch(clean); m != nil {
 			epoch, _ := strconv.Atoi(m[2])
 			latency, _ := strconv.ParseFloat(m[4], 64)
+			var ts time.Time
+			if tsm := timestampRegex.FindStringSubmatch(line); tsm != nil {
+				ts, _ = time.Parse(time.RFC3339Nano, tsm[1])
+			}
 			entries = append(entries, latencyEntry{
 				Process:     m[1],
 				Epoch:       epoch,
 				BroadcastID: m[3],
 				LatencyMs:   latency,
+				Timestamp:   ts,
 			})
 		}
 	}
@@ -330,6 +336,171 @@ func saveLatencyCSVs(allEntries []latencyEntry, dir string, testID int) error {
 			fmt.Fprintf(f, "%s,%s,%.2f\n", e.Process, e.BroadcastID, e.LatencyMs)
 		}
 		f.Close()
+	}
+	return nil
+}
+
+// writeLatencySummary aggregates all per-bid latencies from the run into a
+// single summary.csv with mean / p50 / p95 / p99 and achieved throughput
+// (total deliveries divided by the span between the earliest and latest
+// [LATENCY] log timestamps across all processes). It also reports the
+// total number of messages sent across all processes (summed from
+// allSendCounts) and the average sends per delivery.
+func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targetThroughput int, sendCounts []sendCountEntry) error {
+	if len(allEntries) == 0 {
+		return nil
+	}
+	latencyDir := filepath.Join(dir, fmt.Sprintf("test_%d_latency", testID))
+	if err := os.MkdirAll(latencyDir, 0755); err != nil {
+		return err
+	}
+
+	latencies := make([]float64, 0, len(allEntries))
+	var sum float64
+	var minT, maxT time.Time
+	for _, e := range allEntries {
+		latencies = append(latencies, e.LatencyMs)
+		sum += e.LatencyMs
+		if !e.Timestamp.IsZero() {
+			if minT.IsZero() || e.Timestamp.Before(minT) {
+				minT = e.Timestamp
+			}
+			if e.Timestamp.After(maxT) {
+				maxT = e.Timestamp
+			}
+		}
+	}
+	sort.Float64s(latencies)
+	mean := sum / float64(len(latencies))
+	p := func(q float64) float64 {
+		if len(latencies) == 0 {
+			return 0
+		}
+		idx := int(q * float64(len(latencies)-1))
+		return latencies[idx]
+	}
+
+	achieved := 0.0
+	if !minT.IsZero() && !maxT.IsZero() && maxT.After(minT) {
+		achieved = float64(len(latencies)) / maxT.Sub(minT).Seconds()
+	}
+
+	totalSends := 0
+	for _, s := range sendCounts {
+		totalSends += s.Total
+	}
+	sendsPerDelivery := 0.0
+	if len(latencies) > 0 {
+		sendsPerDelivery = float64(totalSends) / float64(len(latencies))
+	}
+
+	csvPath := filepath.Join(latencyDir, "summary.csv")
+	f, err := os.Create(csvPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fmt.Fprintln(f, "target_throughput,achieved_throughput,n_samples,mean_ms,p50_ms,p95_ms,p99_ms,total_sends,sends_per_delivery")
+	fmt.Fprintf(f, "%d,%.2f,%d,%.2f,%.2f,%.2f,%.2f,%d,%.2f\n",
+		targetThroughput, achieved, len(latencies), mean, p(0.50), p(0.95), p(0.99), totalSends, sendsPerDelivery)
+	return nil
+}
+
+type sendCountEntry struct {
+	Process     string
+	BroadcastID string
+	Send        int
+	Echo        int
+	QEcho       int
+	Ready       int
+	Recover     int
+	Delivered   int
+	Total       int
+}
+
+// parseSendCounts walks the raw docker logs of a single process and counts,
+// per broadcast_id, how many messages this process *sent* (only [SEND]
+// lines, not [RECV]) broken down by phase. The process name is taken from
+// the caller because docker log lines do not carry it.
+func parseSendCounts(rawLogs string, testID int, nodeName string) []sendCountEntry {
+	testPrefix := fmt.Sprintf("t%d-", testID)
+	rawLogs = strings.ReplaceAll(rawLogs, testPrefix, "")
+	lines := strings.Split(rawLogs, "\n")
+
+	type bucket struct {
+		send, echo, qecho, ready, recover, delivered int
+	}
+	counts := make(map[string]*bucket)
+	var bidOrder []string
+
+	for _, line := range lines {
+		clean := ansiRegex.ReplaceAllString(line, "")
+		m := msgRegex.FindStringSubmatch(clean)
+		if m == nil || m[1] != "SEND" {
+			continue
+		}
+		phase := m[2]
+		bid := m[5]
+		b, ok := counts[bid]
+		if !ok {
+			b = &bucket{}
+			counts[bid] = b
+			bidOrder = append(bidOrder, bid)
+		}
+		switch phase {
+		case "SEND":
+			b.send++
+		case "ECHO":
+			b.echo++
+		case "Q-ECHO":
+			b.qecho++
+		case "READY":
+			b.ready++
+		case "RECOVER":
+			b.recover++
+		case "DELIVERED":
+			b.delivered++
+		}
+	}
+
+	entries := make([]sendCountEntry, 0, len(bidOrder))
+	for _, bid := range bidOrder {
+		b := counts[bid]
+		total := b.send + b.echo + b.qecho + b.ready + b.recover + b.delivered
+		entries = append(entries, sendCountEntry{
+			Process: nodeName, BroadcastID: bid,
+			Send: b.send, Echo: b.echo, QEcho: b.qecho,
+			Ready: b.ready, Recover: b.recover, Delivered: b.delivered,
+			Total: total,
+		})
+	}
+	return entries
+}
+
+// saveSendCountsCSV writes one row per (process, broadcast_id) with the
+// per-phase send counts and the total. Sorted by process then broadcast_id
+// for deterministic output.
+func saveSendCountsCSV(allEntries []sendCountEntry, dir string, testID int) error {
+	if len(allEntries) == 0 {
+		return nil
+	}
+	sort.Slice(allEntries, func(i, j int) bool {
+		if allEntries[i].Process != allEntries[j].Process {
+			return allEntries[i].Process < allEntries[j].Process
+		}
+		return allEntries[i].BroadcastID < allEntries[j].BroadcastID
+	})
+	csvPath := filepath.Join(dir, fmt.Sprintf("test_%d_messages_per_bid.csv", testID))
+	f, err := os.Create(csvPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fmt.Fprintln(f, "process,broadcast_id,send,echo,q_echo,ready,recover,delivered,total")
+	for _, e := range allEntries {
+		fmt.Fprintf(f, "%s,%s,%d,%d,%d,%d,%d,%d,%d\n",
+			e.Process, e.BroadcastID, e.Send, e.Echo, e.QEcho,
+			e.Ready, e.Recover, e.Delivered, e.Total)
 	}
 	return nil
 }
@@ -424,7 +595,7 @@ func saveObservationCSVs(allEntries []observationEntry, dir string, testID int) 
 	return nil
 }
 
-func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
+func saveLogs(nodes []Node, outputDir, timestamp string, testID int, config *Config) error {
 	dir := filepath.Join(outputDir, timestamp)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
@@ -444,6 +615,7 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 
 	var allLatencies []latencyEntry
 	var allObservations []observationEntry
+	var allSendCounts []sendCountEntry
 
 	for _, node := range nodes {
 		container := fmt.Sprintf("%s-1", node.Name)
@@ -469,6 +641,9 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 
 		// Collect observation entries from this node's logs.
 		allObservations = append(allObservations, parseObservations(string(out), testID)...)
+
+		// Collect per-bid send counts from this node's logs.
+		allSendCounts = append(allSendCounts, parseSendCounts(string(out), testID, displayName)...)
 	}
 
 	// Write per-epoch latency CSV files.
@@ -476,6 +651,14 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int) error {
 		if err := saveLatencyCSVs(allLatencies, dir, testID); err != nil {
 			fmt.Printf("  [Test %d] warning: failed to save latency CSVs: %v\n", testID, err)
 		}
+		if err := writeLatencySummary(allLatencies, dir, testID, config.TargetThroughput, allSendCounts); err != nil {
+			fmt.Printf("  [Test %d] warning: failed to save latency summary: %v\n", testID, err)
+		}
+	}
+
+	// Write per-bid send count CSV.
+	if err := saveSendCountsCSV(allSendCounts, dir, testID); err != nil {
+		fmt.Printf("  [Test %d] warning: failed to save send count CSV: %v\n", testID, err)
 	}
 
 	// Write per-epoch observation CSV files.

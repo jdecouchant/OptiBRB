@@ -63,6 +63,7 @@ private:
     std::unique_ptr<salticidae::TimerEvent> startup_timer;
 
     int num_messages;
+    int broadcast_interval_ms = 1000;
 
     std::map<std::string, std::chrono::steady_clock::time_point> send_receive_time;
     std::map<std::string, double> bid_to_latency;
@@ -97,5 +98,5 @@ private:
     void try_amplify_ready(const std::string& broadcast_id);
 
 public:
-    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f, int num_messages, const std::vector<int>& committee = {}, bool run_consensus = false);
+    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f, int num_messages, const std::vector<int>& committee = {}, bool run_consensus = false, int broadcast_interval_ms = 1000);
 };

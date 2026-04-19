@@ -135,7 +135,7 @@ countdown:
 		if t.initErr != nil {
 			continue
 		}
-		if err := saveLogs(t.nodes, *outputDir, timestamp, t.testID); err != nil {
+		if err := saveLogs(t.nodes, *outputDir, timestamp, t.testID, t.config); err != nil {
 			fmt.Printf("  [Test %d] ⚠️ Failed to save logs: %v\n", t.testID, err)
 		}
 	}

@@ -23,6 +23,7 @@ type Config struct {
 	Committee        []int            `json:"committee"`
 	Network          []*NetworkConfig `json:"network"`
 	RunConsensus     bool             `json:"run_consensus"`
+	TargetThroughput int              `json:"target_throughput"`
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -67,6 +68,13 @@ func loadConfig(path string) (*Config, error) {
 
 	if cfg.NumberOfMessages == 0 {
 		cfg.NumberOfMessages = 1
+	}
+
+	if cfg.TargetThroughput == 0 {
+		cfg.TargetThroughput = cfg.NumberOfNodes
+	}
+	if cfg.TargetThroughput < 1 {
+		return nil, fmt.Errorf("target_throughput must be >= 1, got %d", cfg.TargetThroughput)
 	}
 
 	if cfg.Committee != nil {

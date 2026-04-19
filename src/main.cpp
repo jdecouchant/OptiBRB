@@ -39,6 +39,8 @@ int main(int argc, char *argv[]) {
         }
     }
     bool run_consensus = atoi(argv[9]) != 0;
+    int broadcast_interval_ms = std::atoi(argv[10]);
+    if (broadcast_interval_ms <= 0) broadcast_interval_ms = 1000;
     const int number_of_peers = argc - constants::ARGUMENT_THRESHOLD;
 
     std::vector<Peer> peers;
@@ -82,7 +84,7 @@ int main(int argc, char *argv[]) {
             break;
         }
         case mode::OptiBRB: {
-            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, num_messages, committee, run_consensus);
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, num_messages, committee, run_consensus, broadcast_interval_ms);
             break;
         }
         default: {

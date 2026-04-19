@@ -344,7 +344,7 @@ def sample_committee_from_scores(
     via compute_suspicion_scores_sampled. Temperature here just controls
     how sharply we trust a *given* sampled suspicion vector.
     """
-    TAU = 0.5  # fixed; tune empirically, but never decay
+    TAU = 1.0  # fixed; tune empirically, but never decay
     logits = -suspicion_scores / TAU
     logits -= np.max(logits)
     weights = np.exp(logits)
@@ -410,7 +410,7 @@ def run_pipeline(learning_dir: str, window_size: int) -> list[int]:
 
     n_epochs = len(files)
     current_epoch = files[-1][0]
-    if current_epoch < BOOTSTRAPPING_THRESHOLD:
+    if current_epoch < BOOTSTRAPPING_THRESHOLD - 1:
         print(f"Bootstrapping period. Current epoch {current_epoch} < {BOOTSTRAPPING_THRESHOLD} (BOOTSTRAPPING_THRESHOLD).")
         return generate_bootstrap_committee(n_epochs, rng)
 

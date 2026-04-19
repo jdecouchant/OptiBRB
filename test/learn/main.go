@@ -23,25 +23,30 @@ const (
 	mode        = 3
 	numMessages = 3 // per process. total number of messages broadcast: N * numMessages.
 
+	// targetThroughput is the aggregate cluster broadcast rate (msg/s).
+	// Load is distributed evenly: each process broadcasts targetThroughput/N msg/s.
+	// Leave at N to preserve the default 1 msg/s per process.
+	targetThroughput = N
+
 	learnerName = "boosted"
 
 	explorationEpochs = 10
-	numIterations     = 30
+	numIterations     = 20
 	windowSize        = 20
 
-	switchEpoch  = 15
+	switchEpoch  = -1
 	runConsensus = false
 )
 
-var byzantineNodes = map[int]string{1: "none"}
-var switchedByzantineNodes = map[int]string{1: "silent"}
+var byzantineNodes = map[int]string{1: "silent"}
+var switchedByzantineNodes = map[int]string{}
 
 var network = []*NetworkConfig{
-	nil,
-	{DelayMs: 50, JitterMs: 25},
-	{DelayMs: 50, JitterMs: 25},
-	nil,
-	{DelayMs: 50, JitterMs: 25},
+	{DelayMs: 50, JitterMs: 0},
+	{DelayMs: 50, JitterMs: 0},
+	{DelayMs: 50, JitterMs: 0},
+	{DelayMs: 50, JitterMs: 0},
+	{DelayMs: 50, JitterMs: 0},
 }
 
 // === END TEST SETUP ===
@@ -60,6 +65,7 @@ type Config struct {
 	Committee        []int            `json:"committee"`
 	Network          []*NetworkConfig `json:"network"`
 	RunConsensus     bool             `json:"run_consensus"`
+	TargetThroughput int              `json:"target_throughput"`
 }
 
 type LearningOutput struct {
@@ -187,6 +193,7 @@ func main() {
 		fmt.Printf("\n[Step 6] New committee: %v\n", committee)
 	}
 
+	RenderSummaryPlot(baseData)
 }
 
 func fatalf(format string, args ...any) {
@@ -241,6 +248,7 @@ func buildConfigFile(committee []int, configPath string) {
 		Committee:        committee,
 		Network:          mergedNetwork,
 		RunConsensus:     runConsensus,
+		TargetThroughput: targetThroughput,
 	}
 
 	data, err := json.MarshalIndent(cfg, "", "  ")
@@ -299,6 +307,16 @@ func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData
 		fmt.Printf("         Latencies    → %s\n", destLat)
 	}
 
+	// Append the per-run aggregate (summary.csv) to a single consolidated
+	// summary.csv in learning_runs, prepending an `epoch` column.
+	sumFile := filepath.Join(latestDir, "test_0_latency", "summary.csv")
+	sumDst := filepath.Join(baseData.learningDir, "summary.csv")
+	if err := appendSummaryRow(sumFile, sumDst, epoch); err != nil {
+		fmt.Printf("  ⚠ summary CSV not appended (%v)\n", err)
+	} else {
+		fmt.Printf("         Summary row  → %s\n", sumDst)
+	}
+
 	// ── Step 4: write config CSV ──────────────────────────────────────────
 	configCSV := filepath.Join(baseData.learningDir, fmt.Sprintf("config_%d.csv", epoch))
 	if err := writeConfigCSV(configCSV, committee, N); err != nil {
@@ -351,6 +369,25 @@ func ParseOutput(pyBuf string) (LearningOutput, error) {
 	}
 
 	return LearningOutput{Committee: committee}, nil
+}
+
+// RenderSummaryPlot invokes learning/plot_summary.py to render a
+// latency-per-epoch chart from the consolidated summary.csv. Best-effort:
+// any failure is logged but does not abort the run.
+func RenderSummaryPlot(baseData BaseData) {
+	summaryCSV := filepath.Join(baseData.learningDir, "summary.csv")
+	if _, err := os.Stat(summaryCSV); err != nil {
+		fmt.Printf("  ⚠ summary.csv not found at %s, skipping plot\n", summaryCSV)
+		return
+	}
+	plotScript := filepath.Join(baseData.learningRoot, "plot_summary.py")
+	fmt.Printf("\n[Plot] Rendering summary plot from %s\n", summaryCSV)
+	cmd := exec.Command(baseData.pythonBin, plotScript, summaryCSV)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("  ⚠ plot script failed: %v\n", err)
+	}
 }
 
 func findLatestRunDir(runsRoot string, startTime time.Time) (string, error) {
@@ -414,6 +451,40 @@ func copyFile(src, dst string) error {
 		return fmt.Errorf("copying: %w", err)
 	}
 	return nil
+}
+
+// appendSummaryRow reads the per-run summary.csv produced by the test
+// harness (header + a single data row) and appends the data row, with an
+// `epoch` column prepended, to a consolidated summary.csv in the learning
+// directory. The header is written only the first time the destination
+// file is created.
+func appendSummaryRow(summarySrc, summaryDst string, epoch int) error {
+	data, err := os.ReadFile(summarySrc)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", summarySrc, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) < 2 {
+		return fmt.Errorf("%s: expected header + data row, got %d line(s)", summarySrc, len(lines))
+	}
+	header, row := lines[0], lines[1]
+
+	_, statErr := os.Stat(summaryDst)
+	exists := statErr == nil
+
+	dst, err := os.OpenFile(summaryDst, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", summaryDst, err)
+	}
+	defer dst.Close()
+
+	if !exists {
+		if _, err := fmt.Fprintf(dst, "epoch,%s\n", header); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprintf(dst, "%d,%s\n", epoch, row)
+	return err
 }
 
 // writeConfigCSV writes the committee membership CSV expected by learning_if.py.

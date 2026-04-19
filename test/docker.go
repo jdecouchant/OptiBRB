@@ -28,7 +28,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     container_name: {{ $node.Name }}-1
-    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.ByzantineType }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} {{ $.RunConsensus }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
+    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.ByzantineType }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} {{ $.RunConsensus }} {{ $.BroadcastIntervalMs }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
     deploy:
       resources:
         limits:
@@ -50,14 +50,15 @@ networks:
 `))
 
 type composeData struct {
-	Nodes        []Node
-	Mode         int
-	F            int
-	NumMessages  int
-	Committee    string
-	RunConsensus int
-	TestID       int
-	Subnet       string
+	Nodes               []Node
+	Mode                int
+	F                   int
+	NumMessages         int
+	Committee           string
+	RunConsensus        int
+	TestID              int
+	Subnet              string
+	BroadcastIntervalMs int
 }
 
 func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, testID int, config *Config) error {
@@ -75,15 +76,24 @@ func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, test
 		runConsensus = 1
 	}
 
+	// broadcast_interval_ms = ceil(1000 * N / target_throughput).
+	// Each of the N processes broadcasts at 1000/interval_ms msg/s, so the
+	// aggregate cluster throughput ≈ target_throughput msg/s.
+	intervalMs := (1000*config.NumberOfNodes + config.TargetThroughput - 1) / config.TargetThroughput
+	if intervalMs < 1 {
+		intervalMs = 1
+	}
+
 	data := composeData{
-		Nodes:        nodes,
-		Mode:         mode,
-		F:            config.F,
-		NumMessages:  config.NumberOfMessages,
-		Committee:    committeeStr,
-		RunConsensus: runConsensus,
-		TestID:       testID,
-		Subnet:       subnet,
+		Nodes:               nodes,
+		Mode:                mode,
+		F:                   config.F,
+		NumMessages:         config.NumberOfMessages,
+		Committee:           committeeStr,
+		RunConsensus:        runConsensus,
+		TestID:              testID,
+		Subnet:              subnet,
+		BroadcastIntervalMs: intervalMs,
 	}
 
 	var buf bytes.Buffer

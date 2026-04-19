@@ -62,12 +62,14 @@ OptiBRB::OptiBRB(std::string &id,
                  int f,
                  int num_messages,
                  const std::vector<int>& committee,
-                 bool run_consensus)
+                 bool run_consensus,
+                 int broadcast_interval_ms)
     : Handler(id, addr, port, pconf, peers, byzantine_type, f) {
 
     this->run_consensus = run_consensus;
     this->register_handlers();
     this->num_messages = num_messages;
+    this->broadcast_interval_ms = broadcast_interval_ms > 0 ? broadcast_interval_ms : 1000;
 
     // Process' id is of form `t%d-node-%d`, so derive ReplicaID from sorted position in nodes_names.
     const auto it_self = std::find(this->nodes_names.begin(), this->nodes_names.end(), id);
@@ -99,8 +101,8 @@ OptiBRB::OptiBRB(std::string &id,
     this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
         if (this->broadcast_counter < this->num_messages) {
             this->init_broadcast();
-            // Re-arm the timer for 1 second later
-            this->broadcast_timer->add(1.0); 
+            // Re-arm the timer according to the configured per-process interval.
+            this->broadcast_timer->add(this->broadcast_interval_ms / 1000.0);
         }
     });
 
