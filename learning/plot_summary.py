@@ -48,6 +48,14 @@ def main(argv: list[str]) -> int:
         sub = sub.sort_values("epoch")
         style = STYLE.get(method, {"linestyle": "-", "marker": "o"})
         ax.plot(sub["epoch"], sub["mean_ms"], label=method, **style)
+        if "std_ms" in sub.columns:
+            ax.fill_between(
+                sub["epoch"],
+                sub["mean_ms"] - sub["std_ms"],
+                sub["mean_ms"] + sub["std_ms"],
+                alpha=0.15,
+                color=style.get("color", None),
+            )
 
     # Mark the boundary between bootstrap (random committees) and learning.
     if (df["method"] == "adaptive").any():

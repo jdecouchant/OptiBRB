@@ -1,0 +1,1385 @@
+~/Desktop/OptiBRB/test/learn main !2 ?3 ❯ go run . -config=experiments/f_1_static_silent_seed_12345/config.json
+Learning loop: 20 iterations, n=5, f=1
+Learner       : boosted (XGBoost)
+Python script : /Users/ciacu/Desktop/OptiBRB/learning/learning_boosted.py
+Learning dir  : /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+Exploration   : 10 epochs
+Window size   : last 20 epochs
+Run Consensus : false
+
+Byzantine     : STATIC
+  Nodes       : node-1=silent
+
+
+╔══════════════════════════════════════╗
+║            EPOCH 0                   ║
+╚══════════════════════════════════════╝
+Committee: [1 1 1 1 0]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-50-07
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_0.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_0.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_0.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+Bootstrapping period. Current epoch 0 < 10 (BOOTSTRAPPING_THRESHOLD).
+Suggested committee: ['node-0', 'node-1', 'node-2', 'node-3']
+
+[Step 6] New committee: [1 1 1 1 0]
+
+╔══════════════════════════════════════╗
+║            EPOCH 1                   ║
+╚══════════════════════════════════════╝
+Committee: [1 1 1 1 0]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-51-02
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_1.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_1.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_1.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+Bootstrapping period. Current epoch 1 < 10 (BOOTSTRAPPING_THRESHOLD).
+Suggested committee: ['node-0', 'node-1', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 1 0 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 2                   ║
+╚══════════════════════════════════════╝
+Committee: [1 1 0 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-51-58
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_2.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_2.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_2.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+Bootstrapping period. Current epoch 2 < 10 (BOOTSTRAPPING_THRESHOLD).
+Suggested committee: ['node-0', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 0 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 3                   ║
+╚══════════════════════════════════════╝
+Committee: [1 0 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-52-54
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_3.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_3.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_3.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+Bootstrapping period. Current epoch 3 < 10 (BOOTSTRAPPING_THRESHOLD).
+Suggested committee: ['node-0', 'node-1', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 1 0 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 4                   ║
+╚══════════════════════════════════════╝
+Committee: [1 1 0 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-53-49
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_4.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_4.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_4.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+Bootstrapping period. Current epoch 4 < 10 (BOOTSTRAPPING_THRESHOLD).
+Suggested committee: ['node-0', 'node-1', 'node-2', 'node-3']
+
+[Step 6] New committee: [1 1 1 1 0]
+
+╔══════════════════════════════════════╗
+║            EPOCH 5                   ║
+╚══════════════════════════════════════╝
+Committee: [1 1 1 1 0]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-54-45
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_5.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_5.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_5.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+Bootstrapping period. Current epoch 5 < 10 (BOOTSTRAPPING_THRESHOLD).
+Suggested committee: ['node-0', 'node-1', 'node-2', 'node-4']
+
+[Step 6] New committee: [1 1 1 0 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 6                   ║
+╚══════════════════════════════════════╝
+Committee: [1 1 1 0 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-55-41
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_6.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_6.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_6.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+Bootstrapping period. Current epoch 6 < 10 (BOOTSTRAPPING_THRESHOLD).
+Suggested committee: ['node-1', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [0 1 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 7                   ║
+╚══════════════════════════════════════╝
+Committee: [0 1 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-56-36
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_7.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_7.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_7.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+Bootstrapping period. Current epoch 7 < 10 (BOOTSTRAPPING_THRESHOLD).
+Suggested committee: ['node-1', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [0 1 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 8                   ║
+╚══════════════════════════════════════╝
+Committee: [0 1 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-57-32
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_8.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_8.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_8.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+Bootstrapping period. Current epoch 8 < 10 (BOOTSTRAPPING_THRESHOLD).
+Suggested committee: ['node-0', 'node-1', 'node-2', 'node-4']
+
+[Step 6] New committee: [1 1 1 0 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 9                   ║
+╚══════════════════════════════════════╝
+Committee: [1 1 1 0 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-58-28
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_9.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_9.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_9.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] no prior prediction, skipping residual update.
+Exploration epoch (epoch 9). Forcing exploration committee: [0, 1, 1, 1, 1]
+Suggested committee: ['node-1', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [0 1 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 10                  ║
+╚══════════════════════════════════════╝
+Committee: [0 1 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_20-59-23
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_10.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_10.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_10.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] no prior prediction, skipping residual update.
+Exploration epoch (epoch 10). Forcing exploration committee: [1, 1, 0, 1, 1]
+Suggested committee: ['node-0', 'node-1', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 1 0 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 11                  ║
+╚══════════════════════════════════════╝
+Committee: [1 1 0 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_21-00-19
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_11.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_11.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_11.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] no prior prediction, skipping residual update.
+DEBUG: candidate, mean±std, lcb
+0: [1, 0, 1, 1, 1], mean=7213.42±4582.67, lcb=2630.75
+1: [1, 1, 0, 1, 1], mean=10213.08±0.42, lcb=10212.66
+2: [1, 1, 0, 1, 1], mean=10213.08±0.42, lcb=10212.66
+3: [1, 1, 0, 1, 1], mean=10213.08±0.42, lcb=10212.66
+4: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+5: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+6: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+7: [1, 0, 1, 1, 1], mean=7213.42±4582.67, lcb=2630.75
+8: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+9: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+10: [1, 0, 1, 1, 1], mean=7213.42±4582.67, lcb=2630.75
+11: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+12: [1, 1, 0, 1, 1], mean=10213.08±0.42, lcb=10212.66
+13: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+14: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+15: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+16: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+17: [1, 0, 1, 1, 1], mean=7213.42±4582.67, lcb=2630.75
+18: [1, 0, 1, 1, 1], mean=7213.42±4582.67, lcb=2630.75
+19: [1, 1, 0, 1, 1], mean=10213.08±0.42, lcb=10212.66
+20: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+21: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+22: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+23: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+24: [1, 0, 1, 1, 1], mean=7213.42±4582.67, lcb=2630.75
+25: [1, 0, 1, 1, 1], mean=7213.42±4582.67, lcb=2630.75
+26: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+27: [1, 0, 1, 1, 1], mean=7213.42±4582.67, lcb=2630.75
+28: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+29: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+30: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+31: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+32: [1, 1, 0, 1, 1], mean=10213.08±0.42, lcb=10212.66
+33: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+34: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+35: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+36: [1, 0, 1, 1, 1], mean=7213.42±4582.67, lcb=2630.75
+37: [1, 1, 0, 1, 1], mean=10213.08±0.42, lcb=10212.66
+38: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+39: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+40: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+41: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+42: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+43: [1, 0, 1, 1, 1], mean=7213.42±4582.67, lcb=2630.75
+44: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+45: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+46: [1, 1, 0, 1, 1], mean=10213.08±0.42, lcb=10212.66
+47: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+48: [1, 1, 1, 0, 1], mean=10213.48±0.13, lcb=10213.34
+49: [0, 1, 1, 1, 1], mean=10212.67±0.68, lcb=10211.99
+[LCB] best candidate [1, 0, 1, 1, 1] (mean=7213.42, std=4582.67, lcb=2630.75, β=1.00).
+Suggested committee: ['node-0', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 0 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 12                  ║
+╚══════════════════════════════════════╝
+Committee: [1 0 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_21-01-16
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_12.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_12.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_12.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] residual=-7056.4 cum=-7106.4 stat=0.0 / λ=200.0
+DEBUG: candidate, mean±std, lcb
+0: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+1: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+2: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+3: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+4: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+5: [0, 1, 1, 1, 1], mean=10212.43±0.72, lcb=10211.71
+6: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+7: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+8: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+9: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+10: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+11: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+12: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+13: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+14: [1, 1, 1, 0, 1], mean=10213.33±0.14, lcb=10213.20
+15: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+16: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+17: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+18: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+19: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+20: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+21: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+22: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+23: [1, 1, 1, 0, 1], mean=10213.33±0.14, lcb=10213.20
+24: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+25: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+26: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+27: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+28: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+29: [1, 1, 0, 1, 1], mean=10212.79±1.06, lcb=10211.73
+30: [1, 1, 0, 1, 1], mean=10212.79±1.06, lcb=10211.73
+31: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+32: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+33: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+34: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+35: [1, 1, 1, 0, 1], mean=10213.33±0.14, lcb=10213.20
+36: [1, 1, 1, 0, 1], mean=10213.33±0.14, lcb=10213.20
+37: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+38: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+39: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+40: [1, 1, 1, 1, 0], mean=10217.51±3.01, lcb=10214.50
+41: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+42: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+43: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+44: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+45: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+46: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+47: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+48: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+49: [1, 0, 1, 1, 1], mean=1176.79±3012.32, lcb=-1835.53
+[LCB] best candidate [1, 0, 1, 1, 1] (mean=1176.79, std=3012.32, lcb=-1835.53, β=1.00).
+Suggested committee: ['node-0', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 0 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 13                  ║
+╚══════════════════════════════════════╝
+Committee: [1 0 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_21-02-12
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_13.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_13.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_13.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] residual=-1019.9 cum=-8176.3 stat=0.0 / λ=200.0
+DEBUG: candidate, mean±std, lcb
+0: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+1: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+2: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+3: [0, 1, 1, 1, 1], mean=10212.20±0.52, lcb=10211.68
+4: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+5: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+6: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+7: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+8: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+9: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+10: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+11: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+12: [1, 1, 1, 0, 1], mean=10213.11±0.43, lcb=10212.68
+13: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+14: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+15: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+16: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+17: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+18: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+19: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+20: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+21: [1, 1, 1, 0, 1], mean=10213.11±0.43, lcb=10212.68
+22: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+23: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+24: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+25: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+26: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+27: [1, 1, 0, 1, 1], mean=10212.81±1.04, lcb=10211.77
+28: [1, 1, 0, 1, 1], mean=10212.81±1.04, lcb=10211.77
+29: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+30: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+31: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+32: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+33: [1, 1, 1, 0, 1], mean=10213.11±0.43, lcb=10212.68
+34: [1, 1, 1, 0, 1], mean=10213.11±0.43, lcb=10212.68
+35: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+36: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+37: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+38: [1, 1, 1, 1, 0], mean=10216.98±2.80, lcb=10214.18
+39: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+40: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+41: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+42: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+43: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+44: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+45: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+46: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+47: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+48: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+49: [1, 0, 1, 1, 1], mean=170.01±21.26, lcb=148.75
+[LCB] best candidate [1, 0, 1, 1, 1] (mean=170.01, std=21.26, lcb=148.75, β=1.00).
+Suggested committee: ['node-0', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 0 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 14                  ║
+╚══════════════════════════════════════╝
+Committee: [1 0 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_21-03-09
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_14.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_14.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_14.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] residual=-12.2 cum=-8238.4 stat=0.0 / λ=200.0
+DEBUG: candidate, mean±std, lcb
+0: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+1: [1, 1, 1, 0, 1], mean=10212.75±0.59, lcb=10212.16
+2: [1, 1, 0, 1, 1], mean=10212.37±0.92, lcb=10211.46
+3: [0, 1, 1, 1, 1], mean=10212.15±0.30, lcb=10211.84
+4: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+5: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+6: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+7: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+8: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+9: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+10: [1, 1, 1, 0, 1], mean=10212.75±0.59, lcb=10212.16
+11: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+12: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+13: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+14: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+15: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+16: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+17: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+18: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+19: [1, 1, 1, 0, 1], mean=10212.75±0.59, lcb=10212.16
+20: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+21: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+22: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+23: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+24: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+25: [1, 1, 0, 1, 1], mean=10212.37±0.92, lcb=10211.46
+26: [1, 1, 0, 1, 1], mean=10212.37±0.92, lcb=10211.46
+27: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+28: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+29: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+30: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+31: [1, 1, 1, 0, 1], mean=10212.75±0.59, lcb=10212.16
+32: [1, 1, 1, 0, 1], mean=10212.75±0.59, lcb=10212.16
+33: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+34: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+35: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+36: [1, 1, 1, 1, 0], mean=10215.61±2.95, lcb=10212.66
+37: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+38: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+39: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+40: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+41: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+42: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+43: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+44: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+45: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+46: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+47: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+48: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+49: [1, 0, 1, 1, 1], mean=159.16±2.25, lcb=156.91
+[LCB] best candidate [1, 0, 1, 1, 1] (mean=159.16, std=2.25, lcb=156.91, β=1.00).
+Suggested committee: ['node-0', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 0 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 15                  ║
+╚══════════════════════════════════════╝
+Committee: [1 0 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_21-04-05
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_15.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_15.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_15.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] residual=1.6 cum=-8286.9 stat=0.0 / λ=200.0
+DEBUG: candidate, mean±std, lcb
+0: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+1: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+2: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+3: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+4: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+5: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+6: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+7: [1, 1, 1, 0, 1], mean=10212.85±0.47, lcb=10212.37
+8: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+9: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+10: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+11: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+12: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+13: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+14: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+15: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+16: [1, 1, 1, 0, 1], mean=10212.85±0.47, lcb=10212.37
+17: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+18: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+19: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+20: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+21: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+22: [1, 1, 0, 1, 1], mean=10212.51±0.57, lcb=10211.94
+23: [1, 1, 0, 1, 1], mean=10212.51±0.57, lcb=10211.94
+24: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+25: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+26: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+27: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+28: [1, 1, 1, 0, 1], mean=10212.85±0.47, lcb=10212.37
+29: [1, 1, 1, 0, 1], mean=10212.85±0.47, lcb=10212.37
+30: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+31: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+32: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+33: [1, 1, 1, 1, 0], mean=10213.92±2.27, lcb=10211.66
+34: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+35: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+36: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+37: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+38: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+39: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+40: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+41: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+42: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+43: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+44: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+45: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+46: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+47: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+48: [1, 1, 1, 0, 1], mean=10212.85±0.47, lcb=10212.37
+49: [1, 0, 1, 1, 1], mean=159.51±0.89, lcb=158.63
+[LCB] best candidate [1, 0, 1, 1, 1] (mean=159.51, std=0.89, lcb=158.63, β=1.00).
+Suggested committee: ['node-0', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 0 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 16                  ║
+╚══════════════════════════════════════╝
+Committee: [1 0 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_21-05-02
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_16.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_16.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_16.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] residual=-2.4 cum=-8339.2 stat=0.0 / λ=200.0
+DEBUG: candidate, mean±std, lcb
+0: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+1: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+2: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+3: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+4: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+5: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+6: [1, 1, 1, 0, 1], mean=10212.81±0.36, lcb=10212.45
+7: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+8: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+9: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+10: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+11: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+12: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+13: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+14: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+15: [1, 1, 1, 0, 1], mean=10212.81±0.36, lcb=10212.45
+16: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+17: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+18: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+19: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+20: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+21: [1, 1, 0, 1, 1], mean=10212.55±0.44, lcb=10212.11
+22: [1, 1, 0, 1, 1], mean=10212.55±0.44, lcb=10212.11
+23: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+24: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+25: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+26: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+27: [1, 1, 1, 0, 1], mean=10212.81±0.36, lcb=10212.45
+28: [1, 1, 1, 0, 1], mean=10212.81±0.36, lcb=10212.45
+29: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+30: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+31: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+32: [1, 1, 1, 1, 0], mean=10214.00±2.24, lcb=10211.76
+33: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+34: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+35: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+36: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+37: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+38: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+39: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+40: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+41: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+42: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+43: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+44: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+45: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+46: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+47: [1, 1, 1, 0, 1], mean=10212.81±0.36, lcb=10212.45
+48: [1, 0, 1, 1, 1], mean=158.30±0.39, lcb=157.91
+49: [0, 1, 1, 1, 1], mean=10212.13±0.44, lcb=10211.69
+[LCB] best candidate [1, 0, 1, 1, 1] (mean=158.30, std=0.39, lcb=157.91, β=1.00).
+Suggested committee: ['node-0', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 0 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 17                  ║
+╚══════════════════════════════════════╝
+Committee: [1 0 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_21-05-58
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_17.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_17.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_17.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] residual=-0.4 cum=-8389.7 stat=0.0 / λ=200.0
+DEBUG: candidate, mean±std, lcb
+0: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+1: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+2: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+3: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+4: [1, 1, 1, 0, 1], mean=10213.03±0.51, lcb=10212.52
+5: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+6: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+7: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+8: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+9: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+10: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+11: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+12: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+13: [1, 1, 1, 0, 1], mean=10213.03±0.51, lcb=10212.52
+14: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+15: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+16: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+17: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+18: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+19: [1, 1, 0, 1, 1], mean=10212.99±0.55, lcb=10212.44
+20: [1, 1, 0, 1, 1], mean=10212.99±0.55, lcb=10212.44
+21: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+22: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+23: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+24: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+25: [1, 1, 1, 0, 1], mean=10213.03±0.51, lcb=10212.52
+26: [1, 1, 1, 0, 1], mean=10213.03±0.51, lcb=10212.52
+27: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+28: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+29: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+30: [1, 1, 1, 1, 0], mean=10213.60±1.46, lcb=10212.14
+31: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+32: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+33: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+34: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+35: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+36: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+37: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+38: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+39: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+40: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+41: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+42: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+43: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+44: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+45: [1, 1, 1, 0, 1], mean=10213.03±0.51, lcb=10212.52
+46: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+47: [0, 1, 1, 1, 1], mean=10212.29±0.61, lcb=10211.68
+48: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+49: [1, 0, 1, 1, 1], mean=158.41±0.42, lcb=157.99
+[LCB] best candidate [1, 0, 1, 1, 1] (mean=158.41, std=0.42, lcb=157.99, β=1.00).
+Suggested committee: ['node-0', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 0 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 18                  ║
+╚══════════════════════════════════════╝
+Committee: [1 0 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_21-06-54
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_18.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_18.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_18.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] residual=0.7 cum=-8439.0 stat=0.0 / λ=200.0
+DEBUG: candidate, mean±std, lcb
+0: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+1: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+2: [1, 1, 1, 0, 1], mean=10212.67±0.72, lcb=10211.95
+3: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+4: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+5: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+6: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+7: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+8: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+9: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+10: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+11: [1, 1, 1, 0, 1], mean=10212.67±0.72, lcb=10211.95
+12: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+13: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+14: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+15: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+16: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+17: [1, 1, 0, 1, 1], mean=10212.72±0.81, lcb=10211.91
+18: [1, 1, 0, 1, 1], mean=10212.72±0.81, lcb=10211.91
+19: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+20: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+21: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+22: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+23: [1, 1, 1, 0, 1], mean=10212.67±0.72, lcb=10211.95
+24: [1, 1, 1, 0, 1], mean=10212.67±0.72, lcb=10211.95
+25: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+26: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+27: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+28: [1, 1, 1, 1, 0], mean=10213.62±1.86, lcb=10211.76
+29: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+30: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+31: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+32: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+33: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+34: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+35: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+36: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+37: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+38: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+39: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+40: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+41: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+42: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+43: [1, 1, 1, 0, 1], mean=10212.67±0.72, lcb=10211.95
+44: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+45: [0, 1, 1, 1, 1], mean=10212.01±0.68, lcb=10211.33
+46: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+47: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+48: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+49: [1, 0, 1, 1, 1], mean=158.66±0.44, lcb=158.22
+[LCB] best candidate [1, 0, 1, 1, 1] (mean=158.66, std=0.44, lcb=158.22, β=1.00).
+Suggested committee: ['node-0', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 0 1 1 1]
+
+╔══════════════════════════════════════╗
+║            EPOCH 19                  ║
+╚══════════════════════════════════════╝
+Committee: [1 0 1 1 1]
+Byzantine: node-1=silent
+
+[Step 1] Config written → /Users/ciacu/Desktop/OptiBRB/test/configs/config_learning.json
+[Step 2] Running: go run . -runs=1 -config=configs/config_learning.json
+🚀 Starting 1 test(s)
+⏳ Initializing...
+✅ All 1 test(s) initialized.
+📊 Results:
+  [Test 0] ✅ PASSED:
+    bid=t0-node-0:0: All honest processes BRB-delivered message "Message 0 from process node-0"
+    bid=t0-node-0:1: All honest processes BRB-delivered message "Message 1 from process node-0"
+    bid=t0-node-0:2: All honest processes BRB-delivered message "Message 2 from process node-0"
+    bid=t0-node-2:0: All honest processes BRB-delivered message "Message 0 from process node-2"
+    bid=t0-node-2:1: All honest processes BRB-delivered message "Message 1 from process node-2"
+    bid=t0-node-2:2: All honest processes BRB-delivered message "Message 2 from process node-2"
+    bid=t0-node-3:0: All honest processes BRB-delivered message "Message 0 from process node-3"
+    bid=t0-node-3:1: All honest processes BRB-delivered message "Message 1 from process node-3"
+    bid=t0-node-3:2: All honest processes BRB-delivered message "Message 2 from process node-3"
+    bid=t0-node-4:0: All honest processes BRB-delivered message "Message 0 from process node-4"
+    bid=t0-node-4:1: All honest processes BRB-delivered message "Message 1 from process node-4"
+    bid=t0-node-4:2: All honest processes BRB-delivered message "Message 2 from process node-4"
+    [CONSENSUS] No consensus logs found.
+🏁 All tests completed.
+[Step 3] Latest run dir: /Users/ciacu/Desktop/OptiBRB/test/runs/2026-04-19_21-07-51
+         Observations → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/epoch_19.csv
+         Latencies    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/latency_19.csv
+         Summary row  → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+[Step 4] Config CSV    → /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/config_19.csv
+[Step 5] Running XGBoost (window=20)...
+
+[learning_boosted.py] Arguments:
+  learning_dir = /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data
+  window_size  = 20
+  n            = 5
+  f            = 1
+  seed         = 12345
+[PH] residual=-1.4 cum=-8490.3 stat=0.0 / λ=200.0
+DEBUG: candidate, mean±std, lcb
+0: [1, 1, 1, 0, 1], mean=10212.69±0.49, lcb=10212.19
+1: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+2: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+3: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+4: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+5: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+6: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+7: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+8: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+9: [1, 1, 1, 0, 1], mean=10212.69±0.49, lcb=10212.19
+10: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+11: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+12: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+13: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+14: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+15: [1, 1, 0, 1, 1], mean=10212.73±0.56, lcb=10212.17
+16: [1, 1, 0, 1, 1], mean=10212.73±0.56, lcb=10212.17
+17: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+18: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+19: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+20: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+21: [1, 1, 1, 0, 1], mean=10212.69±0.49, lcb=10212.19
+22: [1, 1, 1, 0, 1], mean=10212.69±0.49, lcb=10212.19
+23: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+24: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+25: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+26: [1, 1, 1, 1, 0], mean=10213.65±1.48, lcb=10212.17
+27: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+28: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+29: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+30: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+31: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+32: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+33: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+34: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+35: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+36: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+37: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+38: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+39: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+40: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+41: [1, 1, 1, 0, 1], mean=10212.69±0.49, lcb=10212.19
+42: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+43: [0, 1, 1, 1, 1], mean=10211.93±0.69, lcb=10211.24
+44: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+45: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+46: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+47: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+48: [1, 0, 1, 1, 1], mean=158.24±0.38, lcb=157.86
+49: [0, 1, 1, 1, 1], mean=10211.93±0.69, lcb=10211.24
+[LCB] best candidate [1, 0, 1, 1, 1] (mean=158.24, std=0.38, lcb=157.86, β=1.00).
+Suggested committee: ['node-0', 'node-2', 'node-3', 'node-4']
+
+[Step 6] New committee: [1 0 1 1 1]
+
+[Plot] Rendering summary plot from /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.csv
+Wrote /Users/ciacu/Desktop/OptiBRB/test/learn/experiments/f_1_static_silent_seed_12345/data/summary.png

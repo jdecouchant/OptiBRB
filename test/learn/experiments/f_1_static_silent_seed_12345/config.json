@@ -1,0 +1,26 @@
+{
+  "f": 1,
+  "n": 5,
+  "mode": 3,
+  "num_messages": 3,
+  "target_throughput": 5,
+  "learner_name": "boosted",
+  "exploration_epochs": 10,
+  "num_iterations": 20,
+  "window_size": 20,
+  "seed": 12345,
+  "switch_epoch": -1,
+  "run_consensus": false,
+  "byzantine_nodes": {
+    "1": "silent"
+  },
+  "switched_byzantine_nodes": {},
+  "network": [
+    {"delay_ms": 50, "jitter_ms": 0},
+    {"delay_ms": 50, "jitter_ms": 0},
+    {"delay_ms": 50, "jitter_ms": 0},
+    {"delay_ms": 50, "jitter_ms": 0},
+    {"delay_ms": 50, "jitter_ms": 0}
+  ]
+}
+  

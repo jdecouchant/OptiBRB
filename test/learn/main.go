@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -38,6 +39,9 @@ var (
 	byzantineNodes         map[int]string
 	switchedByzantineNodes map[int]string
 	network                []*NetworkConfig
+
+	throughputSweep []int
+	fixedCommittee  []int
 )
 
 type NetworkConfig struct {
@@ -61,6 +65,8 @@ type RunConfig struct {
 	ByzantineNodes         map[int]string   `json:"byzantine_nodes"`
 	SwitchedByzantineNodes map[int]string   `json:"switched_byzantine_nodes"`
 	Network                []*NetworkConfig `json:"network"`
+	ThroughputSweep        []int            `json:"throughput_sweep"`
+	FixedCommittee         []int            `json:"fixed_committee"`
 }
 
 func loadRunConfig(path string) {
@@ -90,6 +96,8 @@ func loadRunConfig(path string) {
 	byzantineNodes = cfg.ByzantineNodes
 	switchedByzantineNodes = cfg.SwitchedByzantineNodes
 	network = cfg.Network
+	throughputSweep = cfg.ThroughputSweep
+	fixedCommittee = cfg.FixedCommittee
 	if byzantineNodes == nil {
 		byzantineNodes = map[int]string{}
 	}
@@ -148,23 +156,22 @@ func main() {
 	}
 	loadRunConfig(experimentConfigPath)
 
-	learner, ok := learners[learnerName]
-	if !ok {
-		fatalf("unknown -learner=%q (valid: iforest, adaptive)", learnerName)
-	}
-
 	testDir, err := filepath.Abs("..")
 	if err != nil {
 		fatalf("resolving testDir: %v", err)
 	}
-	learningDir := filepath.Join(testDir, "learning_runs")
+	learningDir := filepath.Join(filepath.Dir(experimentConfigPath), "data")
 	configPath := filepath.Join(testDir, "configs", "config_learning.json")
 	learningRoot := filepath.Join(testDir, "..", "learning")
 	learningRoot, _ = filepath.Abs(learningRoot)
-	pythonScript := filepath.Join(learningRoot, learner.scriptName)
-	pythonBin := filepath.Join(learningRoot, ".env", "bin", "python3")
 
-	baseData := BaseData{testDir: testDir, learningDir: learningDir, configPath: configPath, learningRoot: learningRoot, pythonScript: pythonScript, pythonBin: pythonBin}
+	baseData := BaseData{
+		testDir:      testDir,
+		learningDir:  learningDir,
+		configPath:   configPath,
+		learningRoot: learningRoot,
+		pythonBin:    filepath.Join(learningRoot, ".env", "bin", "python3"),
+	}
 
 	if err := os.RemoveAll(learningDir); err != nil {
 		fatalf("clearing learning dir %s: %v", learningDir, err)
@@ -172,24 +179,68 @@ func main() {
 	if err := os.MkdirAll(learningDir, 0755); err != nil {
 		fatalf("creating learning dir: %v", err)
 	}
-	if err := copyFile(experimentConfigPath, filepath.Join(learningDir, "experiment_config.json")); err != nil {
-		fatalf("saving experiment config: %v", err)
-	}
 
 	committee := make([]int, N)
-	Q := int(math.Ceil(float64(N+F+1) / 2))
-	for i := 0; i < N; i++ {
-		if i < Q {
-			committee[i] = 1
-		} else {
-			committee[i] = 0
+	if len(fixedCommittee) > 0 {
+		if len(fixedCommittee) != N {
+			fatalf("fixed_committee length %d does not match n=%d", len(fixedCommittee), N)
+		}
+		copy(committee, fixedCommittee)
+	} else {
+		Q := int(math.Ceil(float64(N+F+1) / 2))
+		for i := 0; i < N; i++ {
+			if i < Q {
+				committee[i] = 1
+			} else {
+				committee[i] = 0
+			}
 		}
 	}
 
+	if len(throughputSweep) > 0 {
+		runThroughputSweep(committee, baseData)
+		RenderLatencyThroughputPlot(baseData)
+	} else {
+		runLearningLoop(committee, baseData)
+		RenderSummaryPlot(baseData)
+	}
+}
+
+func runThroughputSweep(committee []int, baseData BaseData) {
+	fmt.Printf("Throughput sweep: %d points, n=%d, f=%d\n", len(throughputSweep), N, F)
+	fmt.Printf("Committee     : %v\n", committee)
+	fmt.Printf("Learning dir  : %s\n", baseData.learningDir)
+	fmt.Printf("Run Consensus : %t\n", runConsensus)
+	fmt.Println()
+
+	for epoch, tp := range throughputSweep {
+		targetThroughput = tp
+		fmt.Printf("\n╔══════════════════════════════════════╗\n")
+		fmt.Printf("║  SWEEP POINT %-3d  (target %6d msg/s) ║\n", epoch, tp)
+		fmt.Printf("╚══════════════════════════════════════╝\n")
+		fmt.Printf("Committee: %v\n\n", committee)
+
+		buildConfigFile(committee, baseData.configPath)
+
+		startTime := time.Now()
+		RunProtocol(startTime, baseData.testDir)
+
+		MoveObservationsAndConfigToExpectedDir(epoch, committee, baseData, startTime)
+	}
+}
+
+func runLearningLoop(committee []int, baseData BaseData) {
+	learner, ok := learners[learnerName]
+	if !ok {
+		fatalf("unknown -learner=%q (valid: iforest, adaptive)", learnerName)
+	}
+	baseData.pythonScript = filepath.Join(baseData.learningRoot, learner.scriptName)
+	baseData.pythonBin = filepath.Join(baseData.learningRoot, ".env", "bin", "python3")
+
 	fmt.Printf("Learning loop: %d iterations, n=%d, f=%d\n", numIterations, N, F)
 	fmt.Printf("Learner       : %s (%s)\n", learnerName, learner.label)
-	fmt.Printf("Python script : %s\n", pythonScript)
-	fmt.Printf("Learning dir  : %s\n", learningDir)
+	fmt.Printf("Python script : %s\n", baseData.pythonScript)
+	fmt.Printf("Learning dir  : %s\n", baseData.learningDir)
 	fmt.Printf("Exploration   : %d epochs\n", explorationEpochs)
 	fmt.Printf("Window size   : last %d epochs\n", windowSize)
 	fmt.Printf("Run Consensus : %t\n", runConsensus)
@@ -248,8 +299,6 @@ func main() {
 		committee = output.Committee
 		fmt.Printf("\n[Step 6] New committee: %v\n", committee)
 	}
-
-	RenderSummaryPlot(baseData)
 }
 
 func fatalf(format string, args ...any) {
@@ -350,9 +399,17 @@ func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData
 	obsFile := filepath.Join(latestDir, "test_0_observations", "observations_epoch_0.csv")
 	destEpoch := filepath.Join(baseData.learningDir, fmt.Sprintf("epoch_%d.csv", epoch))
 	if err := copyFile(obsFile, destEpoch); err != nil {
-		fatalf("copying observations: %v", err)
+		if errors.Is(err, os.ErrNotExist) {
+			if writeErr := writeEmptyObservationsCSV(destEpoch); writeErr != nil {
+				fatalf("creating empty observations fallback: %v", writeErr)
+			}
+			fmt.Printf("  ⚠ observations CSV missing (%v), wrote empty fallback → %s\n", err, destEpoch)
+		} else {
+			fatalf("copying observations: %v", err)
+		}
+	} else {
+		fmt.Printf("         Observations → %s\n", destEpoch)
 	}
-	fmt.Printf("         Observations → %s\n", destEpoch)
 
 	// Copy latency CSV (needed by the ridge learner).
 	latFile := filepath.Join(latestDir, "test_0_latency", "latency_epoch_0.csv")
@@ -379,6 +436,13 @@ func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData
 		fatalf("writing config CSV: %v", err)
 	}
 	fmt.Printf("[Step 4] Config CSV    → %s\n", configCSV)
+}
+
+// writeEmptyObservationsCSV writes a header-only observations CSV so learners
+// can continue when a run does not produce observations.
+func writeEmptyObservationsCSV(path string) error {
+	const header = "process,target,send_silence_rate,q_echo_silence_rate,ready_silence_rate,equivocation_count,instances_observed,recovery_rate,avg_q_echo_latency_ms,avg_ready_latency_ms\n"
+	return os.WriteFile(path, []byte(header), 0644)
 }
 
 func RunLearningAlgorithm(learner learnerInfo, baseData BaseData) (LearningOutput, error) {
@@ -438,6 +502,22 @@ func RenderSummaryPlot(baseData BaseData) {
 	}
 	plotScript := filepath.Join(baseData.learningRoot, "plot_summary.py")
 	fmt.Printf("\n[Plot] Rendering summary plot from %s\n", summaryCSV)
+	cmd := exec.Command(baseData.pythonBin, plotScript, summaryCSV)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Printf("  ⚠ plot script failed: %v\n", err)
+	}
+}
+
+func RenderLatencyThroughputPlot(baseData BaseData) {
+	summaryCSV := filepath.Join(baseData.learningDir, "summary.csv")
+	if _, err := os.Stat(summaryCSV); err != nil {
+		fmt.Printf("  ⚠ summary.csv not found at %s, skipping plot\n", summaryCSV)
+		return
+	}
+	plotScript := filepath.Join(baseData.learningRoot, "plot_latency_throughput.py")
+	fmt.Printf("\n[Plot] Rendering latency-throughput plot from %s\n", summaryCSV)
 	cmd := exec.Command(baseData.pythonBin, plotScript, summaryCSV)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

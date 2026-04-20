@@ -3,19 +3,35 @@
 #include "salticidae/network.h"
 
 #include <cmath>
+#include <iterator>
 #include <utility>
 
-BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f) : Handler(id, addr, port, pconf, peers, byzantine_type, f) {
+BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f, int broadcast_interval_ms) : Handler(id, addr, port, pconf, peers, byzantine_type, f) {
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_send, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_echo, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_ready, this, _1, _2));
 
+    this->broadcast_interval_ms = broadcast_interval_ms > 0 ? broadcast_interval_ms : 1000;
+
     usleep(constants::STARTUP_DELAY_US);
 
-    // TODO: Maybe the broadcast node should be set in the config file.
-    if (id.find(constants::BROADCASTER_NODE_ID) != std::string::npos) {
-        init_broadcast();
-    }
+    // Schedule the first broadcast
+    const int number_of_messages = 40 * (1.0 / (this->broadcast_interval_ms / 1000.0));
+    this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, number_of_messages](salticidae::TimerEvent &) {
+        if (this->broadcast_counter < number_of_messages) {
+            this->init_broadcast();
+            // Re-arm the timer according to the configured per-process interval.
+            this->broadcast_timer->add(this->broadcast_interval_ms / 1000.0);
+        }
+    });
+
+    const auto it_self = std::find(this->nodes_names.begin(), this->nodes_names.end(), this->id);
+    const long replica_id = std::distance(this->nodes_names.begin(), it_self);
+    const double wait_time = replica_id + 3.0;
+    this->startup_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, wait_time](salticidae::TimerEvent &) {
+        this->broadcast_timer->add(wait_time);
+    });
+    this->startup_timer->add(0);
 
     auto shutdown = [&](int) { pec.stop(); };
     salticidae::SigEvent ev_sigint(pec, shutdown);
@@ -32,43 +48,65 @@ void BrachaHandler::init_broadcast() {
     Payload payload(id, message, broadcast_id);
     MsgSend msg(id, payload);
 
-    for (auto &x : name_to_peer) {
-        this->SendMessage(msg, (salticidae::PeerId) x.second, x.first);
-    }
-
-    log_send_self(constants::msg_type::SEND_TYPE, payload, this->id);
-    handle_send(std::move(msg), PeerNet::conn_t{});
+    broadcast_to(nodes_names, msg, [this](MsgSend m) {
+        log_send_self(constants::msg_type::SEND_TYPE,
+            m.payload,
+            this->id);
+        handle_send(std::move(m), PeerNet::conn_t{});
+    });
 }
 
 void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::SEND_TYPE, msg.payload, msg.sender);
-    MsgEcho echo_message(id, msg.payload);
 
-    for (auto const& x : name_to_peer) {
-        this->SendMessage(echo_message, x.second, x.first);
+    const std::string broadcast_id = msg.payload.broadcast_id;
+    const MsgKey key = std::make_tuple(
+        broadcast_id, msg.payload.sender, msg.payload.message);
+
+    // Other SEND messages with an already seen broadcast id should be ignored.
+    // They are likely coming from a byzantine process.
+    if (this->first_received_send_per_bid.find(broadcast_id) !=
+        this->first_received_send_per_bid.end()) {
+        printf("Received another SEND message with payload: %s for the same "
+               "broadcast id: %s.",
+               msg.payload.message.c_str(),
+               broadcast_id.c_str());
+        fflush(stdout);
+
+        // TODO: should record equivocation if the payload is also different.
+        return;
     }
+    
+    // Store the first SEND message received per broadcast instance.
+    this->first_received_send_per_bid[broadcast_id] = key;
 
-    log_send_self(constants::msg_type::ECHO_TYPE, msg.payload, this->id);
-    handle_echo(std::move(echo_message), PeerNet::conn_t{});
+    // Record the time when the first SEND for this broadcast_id is received.
+    this->send_receive_time[broadcast_id] = std::chrono::steady_clock::now();
+
+    MsgEcho echo_message(id, msg.payload);
+    broadcast_to(nodes_names, echo_message, [this](MsgEcho m) {
+        log_send_self(constants::msg_type::ECHO_TYPE,
+            m.payload,
+            this->id);
+        handle_echo(std::move(m), PeerNet::conn_t{});
+    });
 }
 
 void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::ECHO_TYPE, msg.payload, msg.sender);
 
     MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
-    {
-        std::lock_guard<std::mutex> lock(state_mtx);
-        received_echos[key].insert(msg.sender);
-    }
+    received_echos[key].insert(msg.sender);
 
     if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_ready[msg.payload.broadcast_id]) {
         sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
-        for (auto const& x : name_to_peer) {
-            this->SendMessage(ready_message, x.second, x.first);
-        }
-        log_send_self(constants::msg_type::READY_TYPE, msg.payload, this->id);
-        handle_ready(std::move(ready_message), PeerNet::conn_t{});
+        broadcast_to(this->nodes_names, ready_message, [this](MsgReady m) {
+            log_send_self(constants::msg_type::READY_TYPE,
+                m.payload,
+                this->id);
+            handle_ready(std::move(m), PeerNet::conn_t{});
+        });
     }
 }
 
@@ -84,18 +122,39 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     if (received_readys[key].size() >= f + 1 && !sent_ready[msg.payload.broadcast_id]) {
         sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
-        for (auto const& x : name_to_peer) {
-            this->SendMessage(ready_message, x.second, x.first);
-        }
-        log_send_self(constants::msg_type::READY_TYPE, msg.payload, this->id);
-        handle_ready(std::move(ready_message), PeerNet::conn_t{});
+        broadcast_to(this->nodes_names, ready_message, [this](MsgReady m) {
+            log_send_self(constants::msg_type::READY_TYPE,
+                m.payload,
+                this->id);
+            handle_ready(std::move(m), PeerNet::conn_t{});
+        });
     }
 
     if (received_readys[key].size() >= 2 * f + 1 && delivered_messages.find(key) == delivered_messages.end()) {
         log_deliver(msg.payload);
-        {
-            std::lock_guard<std::mutex> lock(state_mtx);
-            delivered_messages.insert(key);
+        delivered_messages.insert(key);
+
+        const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
+        const std::string broadcast_id = msg.payload.broadcast_id;
+        epoch_to_bids[epoch].push_back(broadcast_id);
+
+        // Compute and store the latency for this payload.
+        this->print_latency_for_bid(broadcast_id, epoch);
+
+        if (delivered_messages.size() % constants::TRIGGER_CONSENSUS_THRESHOLD == 0) {
+            print_epoch_latency(this->id, epoch, epoch_to_bids, bid_to_latency);
         }
+    }
+}
+
+void BrachaHandler::print_latency_for_bid(const std::string& broadcast_id, const int epoch) {
+    auto it = send_receive_time.find(broadcast_id);
+    if (it != send_receive_time.end()) {
+        auto elapsed = std::chrono::steady_clock::now() - it->second;
+        const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
+        bid_to_latency[broadcast_id] = latency_ms;
+        printf("[LATENCY] %s epoch %d bid=%s latency=%.2f ms\n",
+            id.c_str(), epoch, broadcast_id.c_str(), latency_ms);
+        fflush(stdout);
     }
 }

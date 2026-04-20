@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -346,7 +347,7 @@ func saveLatencyCSVs(allEntries []latencyEntry, dir string, testID int) error {
 // [LATENCY] log timestamps across all processes). It also reports the
 // total number of messages sent across all processes (summed from
 // allSendCounts) and the average sends per delivery.
-func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targetThroughput int, sendCounts []sendCountEntry) error {
+func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targetThroughput int, n int, sendCounts []sendCountEntry) error {
 	if len(allEntries) == 0 {
 		return nil
 	}
@@ -372,6 +373,15 @@ func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targ
 	}
 	sort.Float64s(latencies)
 	mean := sum / float64(len(latencies))
+	var variance float64
+	for _, v := range latencies {
+		d := v - mean
+		variance += d * d
+	}
+	if len(latencies) > 1 {
+		variance /= float64(len(latencies) - 1)
+	}
+	stdDev := math.Sqrt(variance)
 	p := func(q float64) float64 {
 		if len(latencies) == 0 {
 			return 0
@@ -381,8 +391,8 @@ func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targ
 	}
 
 	achieved := 0.0
-	if !minT.IsZero() && !maxT.IsZero() && maxT.After(minT) {
-		achieved = float64(len(latencies)) / maxT.Sub(minT).Seconds()
+	if !minT.IsZero() && !maxT.IsZero() && maxT.After(minT) && n > 0 {
+		achieved = float64(len(latencies)) / maxT.Sub(minT).Seconds() / float64(n)
 	}
 
 	totalSends := 0
@@ -400,9 +410,9 @@ func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targ
 		return err
 	}
 	defer f.Close()
-	fmt.Fprintln(f, "target_throughput,achieved_throughput,n_samples,mean_ms,p50_ms,p95_ms,p99_ms,total_sends,sends_per_delivery")
-	fmt.Fprintf(f, "%d,%.2f,%d,%.2f,%.2f,%.2f,%.2f,%d,%.2f\n",
-		targetThroughput, achieved, len(latencies), mean, p(0.50), p(0.95), p(0.99), totalSends, sendsPerDelivery)
+	fmt.Fprintln(f, "target_throughput,achieved_throughput,n_samples,mean_ms,std_ms,p50_ms,p95_ms,p99_ms,total_sends,sends_per_delivery")
+	fmt.Fprintf(f, "%d,%.2f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.2f\n",
+		targetThroughput, achieved, len(latencies), mean, stdDev, p(0.50), p(0.95), p(0.99), totalSends, sendsPerDelivery)
 	return nil
 }
 
@@ -651,7 +661,7 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int, config *Con
 		if err := saveLatencyCSVs(allLatencies, dir, testID); err != nil {
 			fmt.Printf("  [Test %d] warning: failed to save latency CSVs: %v\n", testID, err)
 		}
-		if err := writeLatencySummary(allLatencies, dir, testID, config.TargetThroughput, allSendCounts); err != nil {
+		if err := writeLatencySummary(allLatencies, dir, testID, config.TargetThroughput, config.NumberOfNodes, allSendCounts); err != nil {
 			fmt.Printf("  [Test %d] warning: failed to save latency summary: %v\n", testID, err)
 		}
 	}

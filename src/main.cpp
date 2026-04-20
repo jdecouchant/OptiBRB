@@ -75,7 +75,7 @@ int main(int argc, char *argv[]) {
     switch (mode) {
         case mode::Bracha: {
             BrachaHandler bracha(my_name, addr, port, pconfig, peers,
-                                byzantine_type, f);
+                                byzantine_type, f, broadcast_interval_ms);
             break;
         }
         case mode::StreamlinedBracha: {

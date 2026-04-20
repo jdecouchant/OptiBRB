@@ -98,8 +98,10 @@ OptiBRB::OptiBRB(std::string &id,
     }
 
     // Schedule the first broadcast
-    this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
-        if (this->broadcast_counter < this->num_messages) {
+    // Send messages to meet the desired throughout for 40 seconds.
+    const int number_of_messages = 40 * (1.0 / (this->broadcast_interval_ms / 1000.0));
+    this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, number_of_messages](salticidae::TimerEvent &) {
+        if (this->broadcast_counter < number_of_messages) {
             this->init_broadcast();
             // Re-arm the timer according to the configured per-process interval.
             this->broadcast_timer->add(this->broadcast_interval_ms / 1000.0);
