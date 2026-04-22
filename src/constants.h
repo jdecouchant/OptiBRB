@@ -46,6 +46,7 @@ namespace constants {
                                         "<peer2_addr> ...\n";
 
     constexpr int TRIGGER_CONSENSUS_THRESHOLD = 10;
+    constexpr bool ENABLE_EPOCH_OBSERVATIONS = false;
 
     constexpr const char* NaN = "nan";
 }

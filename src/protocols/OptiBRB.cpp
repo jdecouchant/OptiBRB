@@ -84,6 +84,10 @@ OptiBRB::OptiBRB(std::string &id,
     std::vector<std::string> non_pool;
     this->build_committees(committee, committee_pool, non_pool);
 
+    send_peers_set_optimistic  = {send_peers_names_optimistic.begin(),  send_peers_names_optimistic.end()};
+    echo_peers_set_optimistic  = {echo_peers_names_optimistic.begin(),  echo_peers_names_optimistic.end()};
+    q_echo_peers_set_optimistic = {q_echo_peers_names_optimistic.begin(), q_echo_peers_names_optimistic.end()};
+
     usleep(constants::STARTUP_DELAY_US);
 
     if (run_consensus) {
@@ -200,7 +204,8 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     // Initialize observation record for this broadcast instance.
     auto& obs = bid_to_observation[broadcast_id];
     const std::string& broadcaster = msg.sender;
-    const bool self_in_s_echo = is_element_in_vector(this->id, echo_peers_names_optimistic);
+    const bool self_in_s_echo   = echo_peers_set_optimistic.count(this->id);
+    const bool self_in_s_q_echo = q_echo_peers_set_optimistic.count(this->id);
 
     for (const auto& target : nodes_names) {
         if (target == this->id) {
@@ -209,19 +214,13 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
         if (target == broadcaster) {
             obs[target][ObsPhase::OBS_SEND].was_expected = true;
         }
-        const bool target_in_s_send = is_element_in_vector(target, send_peers_names_optimistic);
-        if (target_in_s_send && self_in_s_echo) {
+        if (send_peers_set_optimistic.count(target) && self_in_s_echo) {
             obs[target][ObsPhase::OBS_ECHO].was_expected = true;
         }
-
-        const bool target_in_s_echo = is_element_in_vector(target, echo_peers_names_optimistic);
-        const bool self_in_s_q_echo = is_element_in_vector(this->id, q_echo_peers_names_optimistic);
-        if (target_in_s_echo && self_in_s_q_echo) {
+        if (echo_peers_set_optimistic.count(target) && self_in_s_q_echo) {
             obs[target][ObsPhase::OBS_Q_ECHO].was_expected = true;
         }
-
-        const bool target_in_s_q_echo = is_element_in_vector(target, q_echo_peers_names_optimistic);
-        if (target_in_s_q_echo) {
+        if (q_echo_peers_set_optimistic.count(target)) {
             obs[target][ObsPhase::OBS_READY].was_expected = true;
         }
     }
@@ -249,7 +248,7 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
         this->handle_timeout(key, payload);
     });
     timer->add(static_cast<double>(constants::RECOVERY_TIMEOUT_S));
-    this->timeout_timers.push_back(std::move(timer));
+    this->timeout_timers[broadcast_id] = std::move(timer);
 
     if (msg.tag == SendTag::OPTIMISTIC && !sent_echo[broadcast_id]) {
         sent_echo[broadcast_id] = true;
@@ -269,7 +268,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
         broadcast_id, msg.payload.sender, msg.payload.message);
     
     // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
-    const bool sender_is_in_S_SEND = is_element_in_vector(msg.sender, send_peers_names_optimistic);
+    const bool sender_is_in_S_SEND = send_peers_set_optimistic.count(msg.sender);
     if (!this->recovery_enabled[broadcast_id] && !sender_is_in_S_SEND) {
         this->messages_received_prior_recovery[broadcast_id].push(MsgEcho(msg.sender, msg.payload));
         return;
@@ -423,6 +422,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         log_deliver(msg.payload);
         delivered_messages.insert(key);
         delivered_payload_by_bid[broadcast_id] = msg.payload;
+        this->timeout_timers.erase(broadcast_id);
 
         const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
         epoch_to_bids[epoch].push_back(broadcast_id);
@@ -432,7 +432,9 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 
         if (delivered_messages.size() % constants::TRIGGER_CONSENSUS_THRESHOLD == 0) {
             print_epoch_latency(this->id, epoch, epoch_to_bids, bid_to_latency);
-            print_epoch_observations(epoch);
+            if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+                print_epoch_observations(epoch);
+            }
             try_trigger_consensus();
         }
     }
@@ -566,6 +568,7 @@ void OptiBRB::handle_delivered(MsgDelivered &&msg,
         log_deliver(msg.payload);
         delivered_messages.insert(key);
         delivered_payload_by_bid[broadcast_id] = msg.payload;
+        this->timeout_timers.erase(broadcast_id);
 
         const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
         epoch_to_bids[epoch].push_back(broadcast_id);
@@ -575,7 +578,9 @@ void OptiBRB::handle_delivered(MsgDelivered &&msg,
 
         if (delivered_messages.size() % constants::TRIGGER_CONSENSUS_THRESHOLD == 0) {
             print_epoch_latency(this->id, epoch, epoch_to_bids, bid_to_latency);
-            print_epoch_observations(epoch);
+            if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+                print_epoch_observations(epoch);
+            }
             try_trigger_consensus();
         }
     }
@@ -694,7 +699,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             // This assumes that the order in which processes are added to a
             // committee is the same (i.e. first f+1 processes -> S_ECHO, first
             // 2f+1 -> S_Q-ECHO and first Q -> S_SEND).
-            const bool in_committee = is_element_in_vector(target, send_peers_names_optimistic);
+            const bool in_committee = send_peers_set_optimistic.count(target);
             for (const auto& [phase, report] : target_it->second) {
                 if (phase == ObsPhase::OBS_SEND || phase == ObsPhase::OBS_ECHO) {
                     continue;
@@ -829,8 +834,8 @@ void OptiBRB::try_trigger_consensus() {
             consensus->exec_command(salticidae::get_hash(std::string("__flush_1")), [](const hotstuff::Finality &) {});
         });
         flush_timer->add(15.0);
-        // Move it into your existing timer vector so it isn't destroyed when this function exits
-        this->timeout_timers.push_back(std::move(flush_timer));
+        // Move it into flush_timers so it isn't destroyed when this function exits
+        this->flush_timers.push_back(std::move(flush_timer));
     }
 }
 

@@ -3,6 +3,8 @@
 #include <memory>
 #include <queue>
 #include <set>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <optional>
 
@@ -52,12 +54,17 @@ private:
     std::vector<std::string> q_echo_peers_names_optimistic;
     std::vector<std::string> q_echo_peers_names_recovery;
 
+    std::unordered_set<std::string> send_peers_set_optimistic;
+    std::unordered_set<std::string> echo_peers_set_optimistic;
+    std::unordered_set<std::string> q_echo_peers_set_optimistic;
+
     std::map<std::string, std::queue<MsgEcho>> messages_received_prior_recovery;
 
     // Key: Broadcast id.
     std::map<std::string, bool> recovery_enabled;
 
-    std::vector<std::unique_ptr<salticidae::TimerEvent>> timeout_timers;
+    std::unordered_map<std::string, std::unique_ptr<salticidae::TimerEvent>> timeout_timers;
+    std::vector<std::unique_ptr<salticidae::TimerEvent>> flush_timers;
 
     std::unique_ptr<salticidae::TimerEvent> broadcast_timer;
     std::unique_ptr<salticidae::TimerEvent> startup_timer;
