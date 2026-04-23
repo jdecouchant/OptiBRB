@@ -185,7 +185,7 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     // They are likely coming from a byzantine process.
     if (this->first_received_send_per_bid.find(broadcast_id) !=
         this->first_received_send_per_bid.end()) {
-        LOG_INFO(this->logger, "Received another SEND message with payload: {} for the same broadcast id: {}.", msg.payload.message, broadcast_id);
+        LOG_DEBUG(this->logger, "Received another SEND message with payload: {} for the same broadcast id: {}.", msg.payload.message, broadcast_id);
 
         // TODO: should record equivocation if the payload is also different.
         return;
@@ -770,14 +770,14 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         const double ready_latencies_average = ready_latencies.size() > 0 ? (double)std::accumulate(ready_latencies.begin(), ready_latencies.end(), 0.0) / ready_latencies.size() : -1;
         const std::string avg_ready_latency = ready_latencies.size() > 0 ? doubleToString(ready_latencies_average) : constants::NaN;
         
-        LOG_INFO(this->logger, "[OBSERVATION] {} epoch {} target={} q_echo_silence={} ready_silence={} equiv={} observed={} recovery_rate={} avg_q_echo_latency={} avg_ready_latency={}",
+        LOG_DEBUG(this->logger, "[OBSERVATION] {} epoch {} target={} q_echo_silence={} ready_silence={} equiv={} observed={} recovery_rate={} avg_q_echo_latency={} avg_ready_latency={}",
                id, epoch, target, q_echo_silence, ready_silence, equiv_counter,
                number_of_observations, recovery_rate, avg_q_echo_latency, avg_ready_latency);
     }
 }
 
 void OptiBRB::handle_report(MsgReport &&msg, const PeerNet::conn_t &conn) {
-    LOG_INFO(this->logger, "[REPORT] Received: \"{}\" from {}", msg.observation, msg.sender);
+    LOG_DEBUG(this->logger, "[REPORT] Received: \"{}\" from {}", msg.observation, msg.sender);
 
     if (!run_consensus) {
         return;
@@ -786,7 +786,7 @@ void OptiBRB::handle_report(MsgReport &&msg, const PeerNet::conn_t &conn) {
     hotstuff::uint256_t hash = salticidae::get_hash(msg.observation);
     const std::string observation = msg.observation;
     consensus->exec_command(hash, [this, observation](const hotstuff::Finality &fin) {
-        LOG_INFO(this->logger, "[CONSENSUS] ordered observation={} with hash={}", observation, hotstuff::get_hex(fin.cmd_hash));
+        LOG_DEBUG(this->logger, "[CONSENSUS] ordered observation={} with hash={}", observation, hotstuff::get_hex(fin.cmd_hash));
     });
 }
 
@@ -795,7 +795,7 @@ void OptiBRB::try_trigger_consensus() {
         return;
     }
     std::string hello = "Epoch: " + std::to_string(delivered_messages.size() / constants::TRIGGER_CONSENSUS_THRESHOLD) + ", message: " + "Hello:" + this->id;
-    LOG_INFO(this->logger, "[REPORT] broadcasting \"{}\"", hello);
+    LOG_DEBUG(this->logger, "[REPORT] broadcasting \"{}\"", hello);
     MsgReport msg(this->id, hello);
     for (const auto &name : this->nodes_names) {
         if (name == this->id) {

@@ -147,9 +147,9 @@ class Handler {
 		if constexpr (std::is_same<T, MsgRecover_DEPRECATED>::value) {
 			success = this->pnet.send_msg(message, pid);
 			if (success) {
-				LOG_INFO(this->logger, "{} <{}, bid={}> to {}", constants::log::SEND_LOG, msg_type, message.broadcast_id, peer_name);
+				LOG_DEBUG(this->logger, "{} <{}, bid={}> to {}", constants::log::SEND_LOG, msg_type, message.broadcast_id, peer_name);
 			} else {
-				LOG_INFO(this->logger, "{} <{}, bid={}> to {}", constants::log::FAIL_LOG, msg_type, message.broadcast_id, peer_name);
+				LOG_DEBUG(this->logger, "{} <{}, bid={}> to {}", constants::log::FAIL_LOG, msg_type, message.broadcast_id, peer_name);
 			}
 			return;
 		}
@@ -167,7 +167,7 @@ class Handler {
                 break;
 
             case ByzantineType::SILENT:
-                LOG_INFO(this->logger, "[SILENT] Dropped <{}, bid={}> to {}", msg_type, payload_broadcast_id, peer_name);
+                LOG_DEBUG(this->logger, "[SILENT] Dropped <{}, bid={}> to {}", msg_type, payload_broadcast_id, peer_name);
                 return;
 
             case ByzantineType::SLOW:
@@ -212,9 +212,9 @@ class Handler {
                 break;
         }
 		if (success) {
-            LOG_INFO(this->logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::SEND_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
+            LOG_DEBUG(this->logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::SEND_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
         } else {
-            LOG_INFO(this->logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::FAIL_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
+            LOG_DEBUG(this->logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::FAIL_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
         }
     }
 

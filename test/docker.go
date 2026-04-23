@@ -79,7 +79,7 @@ func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, test
 	// broadcast_interval_ms = ceil(1000 * N / target_throughput).
 	// Each of the N processes broadcasts at 1000/interval_ms msg/s, so the
 	// aggregate cluster throughput ≈ target_throughput msg/s.
-	intervalMs := (1000*config.NumberOfNodes + config.TargetThroughput - 1) / config.TargetThroughput
+	intervalMs := (1000*(config.NumberOfNodes-config.F) + config.TargetThroughput - 1) / config.TargetThroughput
 	if intervalMs < 1 {
 		intervalMs = 1
 	}

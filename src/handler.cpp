@@ -33,7 +33,7 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
     salticidae::NetAddr net_addr(full_address);
     this->pnet.listen(net_addr);
     logger = quill::Frontend::get_logger("root");
-    LOG_INFO(logger, "Started listening.");
+    LOG_DEBUG(logger, "Started listening.");
 
     usleep(constants::STARTUP_DELAY_US);
 
@@ -59,28 +59,28 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
 }
 
 void Handler::log_recv(const char* type, const Payload& p, const std::string& from) {
-    LOG_INFO(logger, "{} <{}, \"{}\", bid={}> from {}", constants::log::RECV_LOG, type, p.message, p.broadcast_id, from);
+    LOG_DEBUG(logger, "{} <{}, \"{}\", bid={}> from {}", constants::log::RECV_LOG, type, p.message, p.broadcast_id, from);
 }
 
 void Handler::log_recv(const char* type, const std::string& tag, const Payload& p, const std::string& from) {
-    LOG_INFO(logger, "{} <{}, {}, \"{}\", bid={}> from {}", constants::log::RECV_LOG, type, tag, p.message, p.broadcast_id, from);
+    LOG_DEBUG(logger, "{} <{}, {}, \"{}\", bid={}> from {}", constants::log::RECV_LOG, type, tag, p.message, p.broadcast_id, from);
 }
 
 void Handler::log_recv_recover(const std::string& tag, const std::string& bid, const std::string& from) {
-    LOG_INFO(logger, "{} <{}, {}, bid={}> from {}", constants::log::RECV_LOG, constants::msg_type::RECOVER_TYPE, tag, bid, from);
+    LOG_DEBUG(logger, "{} <{}, {}, bid={}> from {}", constants::log::RECV_LOG, constants::msg_type::RECOVER_TYPE, tag, bid, from);
 }
 
 void Handler::log_send_self(const char* type, const Payload& p, const std::string& to) {
-    LOG_INFO(logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::SEND_LOG, type, p.message, p.broadcast_id, to);
+    LOG_DEBUG(logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::SEND_LOG, type, p.message, p.broadcast_id, to);
 }
 
 void Handler::log_send_self(const char* type, const std::string& tag, const Payload& p, const std::string& to) {
-    LOG_INFO(logger, "{} <{}, {}, \"{}\", bid={}> to {}", constants::log::SEND_LOG, type, tag, p.message, p.broadcast_id, to);
+    LOG_DEBUG(logger, "{} <{}, {}, \"{}\", bid={}> to {}", constants::log::SEND_LOG, type, tag, p.message, p.broadcast_id, to);
 }
 
 // Log sending RECOVER to the process itself.
 void Handler::log_send_self_recover(const std::string& tag, const std::string& bid, const std::string& to) {
-    LOG_INFO(logger, "{} <{}, {}, bid={}> to {}", constants::log::SEND_LOG, constants::msg_type::RECOVER_TYPE, tag, bid, to);
+    LOG_DEBUG(logger, "{} <{}, {}, bid={}> to {}", constants::log::SEND_LOG, constants::msg_type::RECOVER_TYPE, tag, bid, to);
 }
 
 void Handler::log_deliver(const Payload& p) {
