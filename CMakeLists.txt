@@ -4,6 +4,8 @@ project(brb_protocols LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+add_subdirectory(quill)
+
 add_executable(main
     src/main.cpp
     src/handler.cpp
@@ -35,4 +37,5 @@ target_link_libraries(main PRIVATE
     uv
     ssl
     crypto
+    quill::quill
 )

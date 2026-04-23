@@ -1,8 +1,11 @@
 #include <chrono>
+#include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
 #include <queue>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -14,6 +17,17 @@
 #include "salticidae/event.h"
 
 enum class ObsPhase { OBS_SEND = 0, OBS_ECHO = 1, OBS_READY = 2, OBS_Q_ECHO = 3 };
+
+struct MsgKeyHash {
+    std::size_t operator()(const MsgKey& k) const noexcept {
+        std::size_t h = std::hash<std::string>{}(std::get<0>(k));
+        const std::size_t h2 = std::hash<std::string>{}(std::get<1>(k));
+        const std::size_t h3 = std::hash<std::string>{}(std::get<2>(k));
+        h ^= h2 + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        h ^= h3 + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h;
+    }
+};
 
 struct PhaseObs {
     bool was_expected = false;
@@ -29,23 +43,23 @@ struct PhaseObs {
 
 class OptiBRB: public Handler {
 private:
-    std::map<std::string, MsgKey> first_received_send_per_bid;
+    std::unordered_map<std::string, MsgKey> first_received_send_per_bid;
 
-    std::set<MsgKey> delivered_messages;
-    std::map<std::string, Payload> delivered_payload_by_bid;
-    std::map<MsgKey, std::set<std::string>> received_echos;
-    std::map<MsgKey, std::set<std::string>> received_q_echos;
-    std::map<MsgKey, std::set<std::string>> received_readies;
-    std::map<MsgKey, std::set<std::string>> received_recoveries;
-    std::map<MsgKey, std::set<std::string>> received_recoveries_with_recovery_tag;
-    std::map<MsgKey, std::set<std::string>> received_deliveries;
+    std::unordered_set<MsgKey, MsgKeyHash> delivered_messages;
+    std::unordered_map<std::string, Payload> delivered_payload_by_bid;
+    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_echos;
+    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_q_echos;
+    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_readies;
+    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_recoveries;
+    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_recoveries_with_recovery_tag;
+    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_deliveries;
 
-    std::map<std::string, bool> sent_echo;
-    std::map<std::string, bool> sent_echoes_in_recovery;
-    std::map<std::string, bool> sent_q_echo;
-    std::map<std::string, bool> sent_q_echoes_in_recovery;
-    std::map<std::string, bool> sent_ready;
-    std::map<std::string, std::map<std::string, bool>> sent_delivered;
+    std::unordered_set<std::string> sent_echo;
+    std::unordered_set<std::string> sent_echoes_in_recovery;
+    std::unordered_set<std::string> sent_q_echo;
+    std::unordered_set<std::string> sent_q_echoes_in_recovery;
+    std::unordered_set<std::string> sent_ready;
+    std::unordered_map<std::string, std::unordered_set<std::string>> sent_delivered;
 
     std::vector<std::string> send_peers_names_optimistic;
     std::vector<std::string> send_peers_names_recovery;
@@ -58,10 +72,10 @@ private:
     std::unordered_set<std::string> echo_peers_set_optimistic;
     std::unordered_set<std::string> q_echo_peers_set_optimistic;
 
-    std::map<std::string, std::queue<MsgEcho>> messages_received_prior_recovery;
+    std::unordered_map<std::string, std::queue<MsgEcho>> messages_received_prior_recovery;
 
     // Key: Broadcast id.
-    std::map<std::string, bool> recovery_enabled;
+    std::unordered_set<std::string> recovery_enabled;
 
     std::unordered_map<std::string, std::unique_ptr<salticidae::TimerEvent>> timeout_timers;
     std::vector<std::unique_ptr<salticidae::TimerEvent>> flush_timers;
@@ -72,12 +86,13 @@ private:
     int num_messages;
     int broadcast_interval_ms = 1000;
 
-    std::map<std::string, std::chrono::steady_clock::time_point> send_receive_time;
-    std::map<std::string, double> bid_to_latency;
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> send_receive_time;
+    std::unordered_map<std::string, double> bid_to_latency;
 
     // Observation tracking: per broadcast_id -> per target -> per phase -> PhaseObs.
-    std::map<std::string, std::map<std::string, std::map<ObsPhase, PhaseObs>>> bid_to_observation;
-    std::map<std::string, bool> bid_to_recovery_triggered;
+    // Inner ObsPhase map is kept as std::map (small, fixed enum keyset).
+    std::unordered_map<std::string, std::unordered_map<std::string, std::map<ObsPhase, PhaseObs>>> bid_to_observation;
+    std::unordered_set<std::string> bid_to_recovery_triggered;
     std::map<int, std::vector<std::string>> epoch_to_bids; // store the bids that happened during the epoch.
 
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);

@@ -1,12 +1,14 @@
 #include "handler.h"
 #include "message.h"
 #include "constants.h"
+#include "quill/LogMacros.h"
 #include "salticidae/netaddr.h"
 #include "salticidae/network.h"
-#include <cstdio>
 #include <string>
 #include <unistd.h>
 #include <utility>
+
+#include "quill/Frontend.h"
 
 const uint8_t MsgSend::opcode;
 const uint8_t MsgEcho::opcode;
@@ -30,8 +32,8 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
     const std::string full_address = this->address + ":" + std::to_string(this->port);
     salticidae::NetAddr net_addr(full_address);
     this->pnet.listen(net_addr);
-    printf("Started listening.\n");
-    fflush(stdout);
+    logger = quill::Frontend::get_logger("root");
+    LOG_INFO(logger, "Started listening.");
 
     usleep(constants::STARTUP_DELAY_US);
 
@@ -53,42 +55,36 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
         this->nodes_names.push_back(peers[i].id);
     }
     std::sort(this->nodes_names.begin(), this->nodes_names.end());
+
 }
 
 void Handler::log_recv(const char* type, const Payload& p, const std::string& from) {
-    printf("%s <%s, \"%s\", bid=%s> from %s\n", constants::log::RECV_LOG, type, p.message.c_str(), p.broadcast_id.c_str(), from.c_str());
-    fflush(stdout);
+    LOG_INFO(logger, "{} <{}, \"{}\", bid={}> from {}", constants::log::RECV_LOG, type, p.message, p.broadcast_id, from);
 }
 
 void Handler::log_recv(const char* type, const std::string& tag, const Payload& p, const std::string& from) {
-    printf("%s <%s, %s, \"%s\", bid=%s> from %s\n", constants::log::RECV_LOG, type, tag.c_str(), p.message.c_str(), p.broadcast_id.c_str(), from.c_str());
-    fflush(stdout);
+    LOG_INFO(logger, "{} <{}, {}, \"{}\", bid={}> from {}", constants::log::RECV_LOG, type, tag, p.message, p.broadcast_id, from);
 }
 
 void Handler::log_recv_recover(const std::string& tag, const std::string& bid, const std::string& from) {
-    printf("%s <%s, %s, bid=%s> from %s\n", constants::log::RECV_LOG, constants::msg_type::RECOVER_TYPE, tag.c_str(), bid.c_str(), from.c_str());
-    fflush(stdout);
+    LOG_INFO(logger, "{} <{}, {}, bid={}> from {}", constants::log::RECV_LOG, constants::msg_type::RECOVER_TYPE, tag, bid, from);
 }
 
 void Handler::log_send_self(const char* type, const Payload& p, const std::string& to) {
-    printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, type, p.message.c_str(), p.broadcast_id.c_str(), to.c_str());
-    fflush(stdout);
+    LOG_INFO(logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::SEND_LOG, type, p.message, p.broadcast_id, to);
 }
 
 void Handler::log_send_self(const char* type, const std::string& tag, const Payload& p, const std::string& to) {
-    printf("%s <%s, %s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, type, tag.c_str(), p.message.c_str(), p.broadcast_id.c_str(), to.c_str());
-    fflush(stdout);
+    LOG_INFO(logger, "{} <{}, {}, \"{}\", bid={}> to {}", constants::log::SEND_LOG, type, tag, p.message, p.broadcast_id, to);
 }
 
 // Log sending RECOVER to the process itself.
 void Handler::log_send_self_recover(const std::string& tag, const std::string& bid, const std::string& to) {
-    printf("%s <%s, %s, bid=%s> to %s\n", constants::log::SEND_LOG, constants::msg_type::RECOVER_TYPE, tag.c_str(), bid.c_str(), to.c_str());
-    fflush(stdout);
+    LOG_INFO(logger, "{} <{}, {}, bid={}> to {}", constants::log::SEND_LOG, constants::msg_type::RECOVER_TYPE, tag, bid, to);
 }
 
 void Handler::log_deliver(const Payload& p) {
-    printf("%sMessage <%s, \"%s\", bid=%s> was delivered.%s\n", constants::K_GREEN, p.sender.c_str(), p.message.c_str(), p.broadcast_id.c_str(), constants::K_RESET);
-    fflush(stdout);
+    LOG_INFO(logger, "Message <{}, \"{}\", bid={}> was delivered.", p.sender, p.message, p.broadcast_id);
 }
 
 std::string Handler::SendTagToString(SendTag st) {

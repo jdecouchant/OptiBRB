@@ -11,6 +11,9 @@
 #include "salticidae/network.h"
 #include "utils.h"
 
+#include "quill/Logger.h"
+#include "quill/LogMacros.h"
+
 using salticidae::bytearray_t;
 using PeerNet = salticidae::PeerNetwork<uint8_t>;
 
@@ -110,6 +113,8 @@ class Handler {
 	salticidae::EventContext pec;
 	PeerNet pnet;
 
+	quill::Logger* logger;
+
 	std::mt19937 gen{std::random_device{}()};
     std::bernoulli_distribution dist{0.5};
 	const std::string malicious_message = constants::MALICIOUS_MESSAGE;
@@ -142,11 +147,10 @@ class Handler {
 		if constexpr (std::is_same<T, MsgRecover_DEPRECATED>::value) {
 			success = this->pnet.send_msg(message, pid);
 			if (success) {
-				printf("%s <%s, bid=%s> to %s\n", constants::log::SEND_LOG, msg_type.c_str(), message.broadcast_id.c_str(), peer_name.c_str());
+				LOG_INFO(this->logger, "{} <{}, bid={}> to {}", constants::log::SEND_LOG, msg_type, message.broadcast_id, peer_name);
 			} else {
-				printf("%s <%s, bid=%s> to %s\n", constants::log::FAIL_LOG, msg_type.c_str(), message.broadcast_id.c_str(), peer_name.c_str());
+				LOG_INFO(this->logger, "{} <{}, bid={}> to {}", constants::log::FAIL_LOG, msg_type, message.broadcast_id, peer_name);
 			}
-			fflush(stdout);
 			return;
 		}
 
@@ -163,9 +167,7 @@ class Handler {
                 break;
 
             case ByzantineType::SILENT:
-                printf("[SILENT] Dropped <%s, bid=%s> to %s\n",
-                       msg_type.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());
-                fflush(stdout);
+                LOG_INFO(this->logger, "[SILENT] Dropped <{}, bid={}> to {}", msg_type, payload_broadcast_id, peer_name);
                 return;
 
             case ByzantineType::SLOW:
@@ -210,11 +212,10 @@ class Handler {
                 break;
         }
 		if (success) {
-            printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::SEND_LOG, msg_type.c_str(), payload_message.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());
+            LOG_INFO(this->logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::SEND_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
         } else {
-            printf("%s <%s, \"%s\", bid=%s> to %s\n", constants::log::FAIL_LOG, msg_type.c_str(), payload_message.c_str(), payload_broadcast_id.c_str(), peer_name.c_str());
+            LOG_INFO(this->logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::FAIL_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
         }
-        fflush(stdout);
     }
 
 	void log_recv(const char* type, const Payload& p, const std::string& from);

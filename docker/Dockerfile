@@ -27,6 +27,13 @@ RUN cd libhotstuff && \
     cmake -DCMAKE_BUILD_TYPE=Release . && \
     make -j$(nproc)
 
+COPY quill/ /app/quill/
+RUN cd quill && \
+    mkdir cmake_build && \
+    cd cmake_build && \
+    cmake .. && \
+    make install
+
 # 3. Build your main application
 COPY CMakeLists.txt /app/
 COPY src/ /app/src/

@@ -1,6 +1,7 @@
 #include "BrachaHandler.h"
 #include "../constants.h"
 #include "salticidae/network.h"
+#include "quill/LogMacros.h"
 
 #include <cmath>
 #include <iterator>
@@ -67,11 +68,7 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
     // They are likely coming from a byzantine process.
     if (this->first_received_send_per_bid.find(broadcast_id) !=
         this->first_received_send_per_bid.end()) {
-        printf("Received another SEND message with payload: %s for the same "
-               "broadcast id: %s.",
-               msg.payload.message.c_str(),
-               broadcast_id.c_str());
-        fflush(stdout);
+        LOG_INFO(this->logger, "Received another SEND message with payload: {} for the same broadcast id: {}.", msg.payload.message, broadcast_id);
 
         // TODO: should record equivocation if the payload is also different.
         return;
@@ -142,7 +139,7 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         this->print_latency_for_bid(broadcast_id, epoch);
 
         if (delivered_messages.size() % constants::TRIGGER_CONSENSUS_THRESHOLD == 0) {
-            print_epoch_latency(this->id, epoch, epoch_to_bids, bid_to_latency);
+            print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency);
         }
     }
 }
@@ -153,8 +150,6 @@ void BrachaHandler::print_latency_for_bid(const std::string& broadcast_id, const
         auto elapsed = std::chrono::steady_clock::now() - it->second;
         const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
         bid_to_latency[broadcast_id] = latency_ms;
-        printf("[LATENCY] %s epoch %d bid=%s latency=%.2f ms\n",
-            id.c_str(), epoch, broadcast_id.c_str(), latency_ms);
-        fflush(stdout);
+        LOG_INFO(this->logger, "[LATENCY] {} epoch {} bid={} latency={:.2f} ms", id, epoch, broadcast_id, latency_ms);
     }
 }

@@ -2,6 +2,7 @@
 #include "../constants.h"
 #include "../handler.h"
 #include "../message.h"
+#include "quill/LogMacros.h"
 #include <algorithm>
 
 OptimisticBRBHandlerNaive::OptimisticBRBHandlerNaive(std::string &id,
@@ -98,7 +99,6 @@ void OptimisticBRBHandlerNaive::init_broadcast() {
         this->SendMessage(send_recovery,
                           (salticidae::PeerId)name_to_peer[peer_name],
                           peer_name);
-        fflush(stdout);
     }
 }
 
@@ -130,9 +130,7 @@ void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg,
         }
 
         if (delivered) {
-            printf("%s Delivered a message. Informing others about that.\n",
-                   constants::log::INFO_LOG);
-            fflush(stdout);
+            LOG_INFO(this->logger, "{} Delivered a message. Informing others about that.", constants::log::INFO_LOG);
             MsgKey delivered_message_key = *delivered_messages.begin();
             Payload payload(std::get<1>(delivered_message_key),
                             std::get<2>(delivered_message_key),
@@ -147,10 +145,7 @@ void OptimisticBRBHandlerNaive::handle_send(MsgSendWithTag &&msg,
                                   peer_name);
             }
         } else {
-            printf(
-                "%s Timed out and I didn't deliver. Moving to recovery mode.\n",
-                constants::log::INFO_LOG);
-            fflush(stdout);
+            LOG_INFO(this->logger, "{} Timed out and I didn't deliver. Moving to recovery mode.", constants::log::INFO_LOG);
         }
 
         // ECHO phase

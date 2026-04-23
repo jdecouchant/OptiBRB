@@ -1,4 +1,3 @@
-#include <cstdio>
 #include <sstream>
 #include <string>
 
@@ -10,6 +9,12 @@
 
 #include "salticidae/network.h"
 
+#include "quill/Backend.h"
+#include "quill/Frontend.h"
+#include "quill/LogMacros.h"
+#include "quill/Logger.h"
+#include "quill/sinks/ConsoleSink.h"
+
 using Net = salticidae::PeerNetwork<uint8_t>;
 
 namespace mode {
@@ -18,9 +23,13 @@ enum Mode { Bracha = 1, StreamlinedBracha = 2, OptiBRB = 3 };
 
 int main(int argc, char *argv[]) {
     if (argc < constants::ARGUMENT_THRESHOLD) {
-        printf("%s", constants::USAGE_STRING);
+        fputs(constants::USAGE_STRING, stderr);
         return 1;
     }
+
+    quill::Backend::start();
+    quill::Logger* logger = quill::Frontend::create_or_get_logger(
+        "root", quill::Frontend::create_or_get_sink<quill::ConsoleSink>("sink_id_1"));
 
     std::string my_name = argv[1];
     int mode = atoi(argv[2]);
@@ -52,8 +61,7 @@ int main(int argc, char *argv[]) {
         size_t colon = raw_peer.find(':', first_comma + 1);
 
         if (first_comma == std::string::npos || colon == std::string::npos) {
-            printf("ERROR. Peer format incorrect: %s\n", raw_peer.c_str());
-            fflush(stdout);
+            LOG_ERROR(logger, "Peer format incorrect: {}", raw_peer);
             return 1;
         }
 
@@ -88,8 +96,7 @@ int main(int argc, char *argv[]) {
             break;
         }
         default: {
-            printf("ERROR: Unknown mode: %d\n", mode);
-            fflush(stdout);
+            LOG_ERROR(logger, "ERROR: Unknown mode: {}", mode);
             break;
         }
     }

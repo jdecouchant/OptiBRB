@@ -2,6 +2,7 @@
 #include "../handler.h"
 #include "../message.h"
 #include "../constants.h"
+#include "quill/LogMacros.h"
 #include <algorithm>
 
 OptimisticBRB::OptimisticBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f) : Handler(id, addr, port, pconf, peers, byzantine_type, f) {
@@ -101,8 +102,7 @@ void OptimisticBRB::handle_timeout(MsgKey key) {
     }
 
     if (!delivered) {
-        printf("Timed out and didn't deliver. Send RECOVER to everybody.\n");
-        fflush(stdout);
+        LOG_INFO(this->logger, "Timed out and didn't deliver. Send RECOVER to everybody.");
 
         {
             std::lock_guard<std::mutex> lock(recover_queue_mutex);
@@ -159,8 +159,7 @@ void OptimisticBRB::process_recover_message(MsgRecover_DEPRECATED &&msg) {
     }
 
     if (msg.tag == RecoverTag_DEPRECATED::SEND_SET && received_recover[RecoverTag_DEPRECATED::SEND_SET].size() == f + 1) {
-        printf("%s Received f+1 <RECOVER, SEND>.\n", constants::log::INFO_LOG);
-        fflush(stdout);
+        LOG_INFO(this->logger, "{} Received f+1 <RECOVER, SEND>.", constants::log::INFO_LOG);
         if (!sent_echo) {
             if (received_send) {
                 MsgEcho echo_message(this->id, received_send_payload);
@@ -190,8 +189,7 @@ void OptimisticBRB::process_recover_message(MsgRecover_DEPRECATED &&msg) {
     }
 
     if (msg.tag == RecoverTag_DEPRECATED::ECHO_SET && received_recover[RecoverTag_DEPRECATED::ECHO_SET].size() == f + 1) {
-        printf("%s Received f+1 <RECOVER, ECHO>.\n", constants::log::INFO_LOG);
-        fflush(stdout);
+        LOG_INFO(this->logger, "{} Received f+1 <RECOVER, ECHO>.", constants::log::INFO_LOG);
         if (sent_q_echo) {
             MsgQEcho q_echo_message(this->id, q_echo_payload);
             for (auto const &peer_name : q_echo_peers_names_recovery) {
