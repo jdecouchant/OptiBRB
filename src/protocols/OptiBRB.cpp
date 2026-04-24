@@ -390,7 +390,11 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     const std::string broadcast_id = msg.payload.broadcast_id;
     MsgKey key = std::make_tuple(
         broadcast_id, msg.payload.sender, msg.payload.message);
-    received_readies[key].insert(msg.sender);
+    auto [readies_it, was_new_key] = received_readies.try_emplace(key);
+    readies_it->second.insert(msg.sender);
+    if (was_new_key) {
+        bid_to_ready_keys[broadcast_id].push_back(key);
+    }
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         // Record READY observation.
@@ -887,19 +891,18 @@ void OptiBRB::try_amplify_ready(const std::string& target_broadcast_id) {
         return;
     }
 
-    for (const auto& [key, senders] : received_readies) {
-        const std::string curr_broadcast_id = std::get<0>(key);
-        if (curr_broadcast_id != target_broadcast_id) {
-            continue;
-        }
-        if ((int)senders.size() < f + 1) {
-            continue;
-        }
+    auto bid_it = bid_to_ready_keys.find(target_broadcast_id);
+    if (bid_it == bid_to_ready_keys.end()) {
+        return;
+    }
+
+    for (const MsgKey& key : bid_it->second) {
+        auto readies_it = received_readies.find(key);
+        if (readies_it == received_readies.end()) continue;
+        if ((int)readies_it->second.size() < f + 1) continue;
 
         sent_ready.insert(target_broadcast_id);
-        Payload payload(/*sender=*/std::get<1>(key),
-                        /*message=*/std::get<2>(key),
-                        /*broadcast_id=*/target_broadcast_id);
+        Payload payload(std::get<1>(key), std::get<2>(key), target_broadcast_id);
         MsgReady ready_message(this->id, payload);
         broadcast_to(nodes_names, ready_message, [this](MsgReady m) {
             log_send_self(constants::msg_type::READY_TYPE, m.payload, this->id);

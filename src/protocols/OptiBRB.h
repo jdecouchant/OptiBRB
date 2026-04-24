@@ -51,6 +51,10 @@ private:
     std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_echos;
     std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_q_echos;
     std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_readies;
+    // Per-bid index of MsgKeys present in received_readies. Typically size 1
+    // (size > 1 only when the broadcaster equivocates). Used by try_amplify_ready
+    // to avoid an O(total broadcasts) scan.
+    std::unordered_map<std::string, std::vector<MsgKey>> bid_to_ready_keys;
     std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_recoveries;
     std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_recoveries_with_recovery_tag;
     std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_deliveries;
