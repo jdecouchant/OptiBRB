@@ -73,6 +73,12 @@ private:
     std::vector<std::string> q_echo_peers_names_optimistic;
     std::vector<std::string> q_echo_peers_names_recovery;
 
+    // Precomputed set differences over the (immutable) committee vectors.
+    std::vector<std::string> pi_minus_send_peers_optimistic;
+    std::vector<std::string> pi_minus_send_peers_recovery;
+    std::vector<std::string> echo_peers_recovery_minus_optimistic;
+    std::vector<std::string> q_echo_peers_recovery_minus_optimistic;
+
     std::unordered_set<std::string> send_peers_set_optimistic;
     std::unordered_set<std::string> echo_peers_set_optimistic;
     std::unordered_set<std::string> q_echo_peers_set_optimistic;

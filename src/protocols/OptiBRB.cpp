@@ -88,6 +88,22 @@ OptiBRB::OptiBRB(std::string &id,
     echo_peers_set_optimistic  = {echo_peers_names_optimistic.begin(),  echo_peers_names_optimistic.end()};
     q_echo_peers_set_optimistic = {q_echo_peers_names_optimistic.begin(), q_echo_peers_names_optimistic.end()};
 
+    // Precompute set differences used by init_broadcast / handle_echo /
+    // handle_recover / handle_timeout. Inputs are immutable after build_committees,
+    // and all source vectors are sorted (assumption preserved from original code).
+    std::set_difference(nodes_names.begin(), nodes_names.end(),
+                        send_peers_names_optimistic.begin(), send_peers_names_optimistic.end(),
+                        std::back_inserter(pi_minus_send_peers_optimistic));
+    std::set_difference(nodes_names.begin(), nodes_names.end(),
+                        send_peers_names_recovery.begin(), send_peers_names_recovery.end(),
+                        std::back_inserter(pi_minus_send_peers_recovery));
+    std::set_difference(echo_peers_names_recovery.begin(), echo_peers_names_recovery.end(),
+                        echo_peers_names_optimistic.begin(), echo_peers_names_optimistic.end(),
+                        std::back_inserter(echo_peers_recovery_minus_optimistic));
+    std::set_difference(q_echo_peers_names_recovery.begin(), q_echo_peers_names_recovery.end(),
+                        q_echo_peers_names_optimistic.begin(), q_echo_peers_names_optimistic.end(),
+                        std::back_inserter(q_echo_peers_recovery_minus_optimistic));
+
     usleep(constants::STARTUP_DELAY_US);
 
     if (run_consensus) {
@@ -163,18 +179,9 @@ void OptiBRB::init_broadcast() {
         handle_send(std::move(m), PeerNet::conn_t{});
     });
 
-    // Send [SEND, Pi] to the peers not in S_SEND.
-    // Compute set difference between Pi and S_SEND. The following logic
-    // requires both sets to be sorted.
-    std::vector<std::string> pi_minus_S_SEND;
-    std::set_difference(
-        this->nodes_names.begin(),
-        this->nodes_names.end(),
-        send_peers_names_optimistic.begin(),
-        send_peers_names_optimistic.end(),
-        std::inserter(pi_minus_S_SEND, pi_minus_S_SEND.begin()));
-
-    broadcast_to(pi_minus_S_SEND, send_recovery, [this](MsgSendWithTag m) {
+    // Send [SEND, Pi] to the peers not in S_SEND, using the precomputed
+    // pi_minus_send_peers_optimistic.
+    broadcast_to(pi_minus_send_peers_optimistic, send_recovery, [this](MsgSendWithTag m) {
         log_send_self(constants::msg_type::SEND_TYPE,
             constants::TAG_OTHERS,
             m.payload,
@@ -314,15 +321,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
                         handle_q_echo(std::move(m), PeerNet::conn_t{});
                     });
                 } else {
-                    std::vector<std::string> S_Q_ECHO_REC_minus_S_Q_ECHO;
-                    std::set_difference(this->q_echo_peers_names_recovery.begin(),
-                                        this->q_echo_peers_names_recovery.end(),
-                                        q_echo_peers_names_optimistic.begin(),
-                                        q_echo_peers_names_optimistic.end(),
-                                        std::inserter(S_Q_ECHO_REC_minus_S_Q_ECHO,
-                                            S_Q_ECHO_REC_minus_S_Q_ECHO.begin()));
-
-                    broadcast_to(S_Q_ECHO_REC_minus_S_Q_ECHO, q_echo_message, [this](MsgQEcho m) {
+                    broadcast_to(q_echo_peers_recovery_minus_optimistic, q_echo_message, [this](MsgQEcho m) {
                         log_send_self(constants::msg_type::Q_ECHO_TYPE,
                             m.payload,
                             this->id);
@@ -552,14 +551,7 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
                 });
             }
         } else {
-            std::vector<std::string> S_ECHO_REC_minus_S_ECHO;
-            std::set_difference(this->echo_peers_names_recovery.begin(),
-                                this->echo_peers_names_recovery.end(),
-                                this->echo_peers_names_optimistic.begin(),
-                                this->echo_peers_names_optimistic.end(),
-                                std::inserter(S_ECHO_REC_minus_S_ECHO,
-                                              S_ECHO_REC_minus_S_ECHO.begin()));
-            broadcast_to(S_ECHO_REC_minus_S_ECHO, echo_message, [this](MsgEcho m) {
+            broadcast_to(echo_peers_recovery_minus_optimistic, echo_message, [this](MsgEcho m) {
                 log_send_self(constants::msg_type::ECHO_TYPE,
                     m.payload,
                     this->id);
@@ -637,17 +629,10 @@ void OptiBRB::handle_timeout(const MsgKey &key, const Payload &payload) {
             handle_recover(std::move(m), PeerNet::conn_t{});
         });
 
-        // Send [RECOVERY, Pi] to the peers not in S_SEND_RECOVERY.
-        std::vector<std::string> pi_minus_S_SEND_REC;
-        std::set_difference(
-            this->nodes_names.begin(),
-            this->nodes_names.end(),
-            send_peers_names_recovery.begin(),
-            send_peers_names_recovery.end(),
-            std::inserter(pi_minus_S_SEND_REC, pi_minus_S_SEND_REC.begin()));
-
+        // Send [RECOVERY, Pi] to the peers not in S_SEND_RECOVERY, using the
+        // precomputed pi_minus_send_peers_recovery.
         MsgRecover recover_msg_to_others(this->id, payload, RecoverTag::OTHERS);
-        broadcast_to(pi_minus_S_SEND_REC, recover_msg_to_others, [this](MsgRecover m) {
+        broadcast_to(pi_minus_send_peers_recovery, recover_msg_to_others, [this](MsgRecover m) {
             log_send_self(constants::msg_type::RECOVER_TYPE,
                 m.payload,
                 this->id);
