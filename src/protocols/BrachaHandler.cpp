@@ -44,8 +44,8 @@ BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNe
 }
 
 void BrachaHandler::init_broadcast() {
-    const std::string message = constants::DEFAULT_MESSAGE;
-    std::string broadcast_id = id + ":" + std::to_string(broadcast_counter++);
+    const std::string message = constants::PAYLOAD_4BYTES;
+    const std::string broadcast_id = id + ":" + std::to_string(broadcast_counter++);
     Payload payload(id, message, broadcast_id);
     MsgSend msg(id, payload);
 

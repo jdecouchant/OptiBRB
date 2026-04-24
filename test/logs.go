@@ -391,11 +391,8 @@ func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targ
 	}
 
 	achieved := 0.0
-	if !minT.IsZero() && !maxT.IsZero() && n > 0 {
-		adjustedMaxT := maxT.Add(-10 * time.Second)
-		if adjustedMaxT.After(minT) {
-			achieved = float64(len(latencies)) / adjustedMaxT.Sub(minT).Seconds() / float64(n)
-		}
+	if !minT.IsZero() && !maxT.IsZero() && maxT.After(minT) && n > 0 {
+		achieved = float64(len(latencies)) / maxT.Sub(minT).Seconds() / float64(n)
 	}
 
 	totalSends := 0

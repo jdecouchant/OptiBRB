@@ -119,6 +119,25 @@ OptiBRB::OptiBRB(std::string &id,
     });
     this->startup_timer->add(0);
 
+    this->timeout_sweeper = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
+        const auto now = std::chrono::steady_clock::now();
+        while (!pending_timeouts.empty() && pending_timeouts.front().first <= now) {
+            const std::string bid = std::move(pending_timeouts.front().second);
+            pending_timeouts.pop_front();
+
+            if (delivered_payload_by_bid.count(bid)) continue;
+
+            auto it = first_received_send_per_bid.find(bid);
+            if (it == first_received_send_per_bid.end()) continue;
+
+            const MsgKey& key = it->second;
+            Payload p(std::get<1>(key), std::get<2>(key), std::get<0>(key));
+            handle_timeout(key, p);
+        }
+        this->timeout_sweeper->add(constants::RECOVERY_TIMEOUT_SWEEP_S);
+    });
+    this->timeout_sweeper->add(constants::RECOVERY_TIMEOUT_SWEEP_S);
+
     auto shutdown = [&](int) { pec.stop(); };
     salticidae::SigEvent ev_sigint(pec, shutdown);
     salticidae::SigEvent ev_sigterm(pec, shutdown);
@@ -129,11 +148,9 @@ OptiBRB::OptiBRB(std::string &id,
 }
 
 void OptiBRB::init_broadcast() {
-    std::string node_id = id.substr(id.find("node-"));
     const int msg_num = broadcast_counter++;
-    const std::string message = "Message " + std::to_string(msg_num) + " from process " + node_id;
     std::string broadcast_id = id + ":" + std::to_string(msg_num);
-    Payload payload(id, message, broadcast_id);
+    Payload payload(id, constants::PAYLOAD_4BYTES, broadcast_id);
 
     MsgSendWithTag send_optimistic(id, payload, SendTag::OPTIMISTIC);
     MsgSendWithTag send_recovery(id, payload, SendTag::RECOVERY);
@@ -240,11 +257,9 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
 
     this->recovery_enabled.erase(broadcast_id);
 
-    auto timer = std::make_unique<salticidae::TimerEvent>(pec, [this, key, payload](salticidae::TimerEvent &) {
-        this->handle_timeout(key, payload);
-    });
-    timer->add(static_cast<double>(constants::RECOVERY_TIMEOUT_S));
-    this->timeout_timers[broadcast_id] = std::move(timer);
+    pending_timeouts.emplace_back(
+        std::chrono::steady_clock::now() + std::chrono::seconds(constants::RECOVERY_TIMEOUT_S),
+        broadcast_id);
 
     if (msg.tag == SendTag::OPTIMISTIC && !sent_echo.count(broadcast_id)) {
         sent_echo.insert(broadcast_id);
@@ -418,7 +433,6 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         log_deliver(msg.payload);
         delivered_messages.insert(key);
         delivered_payload_by_bid[broadcast_id] = msg.payload;
-        this->timeout_timers.erase(broadcast_id);
 
         const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
         epoch_to_bids[epoch].push_back(broadcast_id);
@@ -560,7 +574,6 @@ void OptiBRB::handle_delivered(MsgDelivered &&msg,
         log_deliver(msg.payload);
         delivered_messages.insert(key);
         delivered_payload_by_bid[broadcast_id] = msg.payload;
-        this->timeout_timers.erase(broadcast_id);
 
         const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
         epoch_to_bids[epoch].push_back(broadcast_id);

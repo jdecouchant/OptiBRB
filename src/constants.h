@@ -22,6 +22,7 @@ namespace constants {
     // --- Timing (in seconds/microseconds) ---
     constexpr int STARTUP_DELAY_US = 5000000;
     constexpr int RECOVERY_TIMEOUT_S = 10;
+    constexpr double RECOVERY_TIMEOUT_SWEEP_S = 0.1;
 
     // --- Tags and Symbols ---
     constexpr const char* TAG_OPTIMISTIC = "Q";
@@ -49,6 +50,9 @@ namespace constants {
     constexpr bool ENABLE_EPOCH_OBSERVATIONS = false;
 
     constexpr const char* NaN = "nan";
+
+    constexpr const char* PAYLOAD_4BYTES = "AAAA";
+    constexpr const char* PAYLOAD_16BYTES = "AAAAAAAAAAAAAAAA";
 }
 
 #endif // CONSTANTS_H

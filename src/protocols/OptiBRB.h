@@ -1,5 +1,6 @@
 #include <chrono>
 #include <cstddef>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -77,7 +78,8 @@ private:
     // Key: Broadcast id.
     std::unordered_set<std::string> recovery_enabled;
 
-    std::unordered_map<std::string, std::unique_ptr<salticidae::TimerEvent>> timeout_timers;
+    std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> pending_timeouts;
+    std::unique_ptr<salticidae::TimerEvent> timeout_sweeper;
     std::vector<std::unique_ptr<salticidae::TimerEvent>> flush_timers;
 
     std::unique_ptr<salticidae::TimerEvent> broadcast_timer;
