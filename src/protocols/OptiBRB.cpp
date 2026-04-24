@@ -214,41 +214,38 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     // Record the time when the first SEND for this broadcast_id is received.
     send_receive_time[broadcast_id] = std::chrono::steady_clock::now();
 
-    // Initialize observation record for this broadcast instance.
-    auto& obs = bid_to_observation[broadcast_id];
-    const std::string& broadcaster = msg.sender;
-    const bool self_in_s_echo   = echo_peers_set_optimistic.count(this->id);
-    const bool self_in_s_q_echo = q_echo_peers_set_optimistic.count(this->id);
+    if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+        // Initialize observation record for this broadcast instance.
+        auto& obs = bid_to_observation[broadcast_id];
+        const std::string& broadcaster = msg.sender;
+        const bool self_in_s_echo   = echo_peers_set_optimistic.count(this->id);
+        const bool self_in_s_q_echo = q_echo_peers_set_optimistic.count(this->id);
 
-    for (const auto& target : nodes_names) {
-        if (target == this->id) {
-            continue;
-        }
-        if (target == broadcaster) {
-            obs[target][ObsPhase::OBS_SEND].was_expected = true;
-        }
-        if (send_peers_set_optimistic.count(target) && self_in_s_echo) {
-            obs[target][ObsPhase::OBS_ECHO].was_expected = true;
-        }
-        if (echo_peers_set_optimistic.count(target) && self_in_s_q_echo) {
-            obs[target][ObsPhase::OBS_Q_ECHO].was_expected = true;
-        }
-        if (q_echo_peers_set_optimistic.count(target)) {
-            obs[target][ObsPhase::OBS_READY].was_expected = true;
-        }
-    }
-    bid_to_recovery_triggered.erase(broadcast_id);
-
-    // Record SEND observation.
-    {
-        auto obs_it = bid_to_observation.find(broadcast_id);
-        if (obs_it != bid_to_observation.end()) {
-            auto& send_obs = obs_it->second[msg.sender][ObsPhase::OBS_SEND];
-            if (send_obs.was_expected) {
-                send_obs.was_received = true;
-                send_obs.messages_received++;
-                send_obs.msg_contents.insert(msg.payload.message);
+        for (const auto& target : nodes_names) {
+            if (target == this->id) {
+                continue;
             }
+            if (target == broadcaster) {
+                obs[target][ObsPhase::OBS_SEND].was_expected = true;
+            }
+            if (send_peers_set_optimistic.count(target) && self_in_s_echo) {
+                obs[target][ObsPhase::OBS_ECHO].was_expected = true;
+            }
+            if (echo_peers_set_optimistic.count(target) && self_in_s_q_echo) {
+                obs[target][ObsPhase::OBS_Q_ECHO].was_expected = true;
+            }
+            if (q_echo_peers_set_optimistic.count(target)) {
+                obs[target][ObsPhase::OBS_READY].was_expected = true;
+            }
+        }
+        bid_to_recovery_triggered.erase(broadcast_id);
+
+        // Record SEND observation. Reuse the obs reference instead of re-finding.
+        auto& send_obs = obs[msg.sender][ObsPhase::OBS_SEND];
+        if (send_obs.was_expected) {
+            send_obs.was_received = true;
+            send_obs.messages_received++;
+            send_obs.msg_contents.insert(msg.payload.message);
         }
     }
 
@@ -288,8 +285,8 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::ECHO_TYPE, msg.payload, msg.sender);
     received_echos[key].insert(msg.sender);
 
-    // Record ECHO observation.
-    {
+    if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+        // Record ECHO observation.
         auto obs_it = bid_to_observation.find(broadcast_id);
         if (obs_it != bid_to_observation.end()) {
             auto& echo_obs = obs_it->second[msg.sender][ObsPhase::OBS_ECHO];
@@ -354,8 +351,8 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
         broadcast_id, msg.payload.sender, msg.payload.message);
     received_q_echos[key].insert(msg.sender);
 
-    // Record observation for receiving Q-ECHO.
-    {
+    if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+        // Record observation for receiving Q-ECHO.
         auto obs_it = bid_to_observation.find(broadcast_id);
         if (obs_it != bid_to_observation.end()) {
             auto& q_echo_obs = obs_it->second[msg.sender][ObsPhase::OBS_Q_ECHO];
@@ -395,8 +392,8 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         broadcast_id, msg.payload.sender, msg.payload.message);
     received_readies[key].insert(msg.sender);
 
-    // Record READY observation.
-    {
+    if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+        // Record READY observation.
         auto obs_it = bid_to_observation.find(broadcast_id);
         if (obs_it != bid_to_observation.end()) {
             auto& ready_obs = obs_it->second[msg.sender][ObsPhase::OBS_READY];
@@ -446,6 +443,16 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
                 print_epoch_observations(epoch);
             }
             try_trigger_consensus();
+
+            // GC per-epoch state so it doesn't grow unbounded.
+            for (const auto& bid : epoch_to_bids[epoch]) {
+                bid_to_latency.erase(bid);
+                if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+                    bid_to_observation.erase(bid);
+                    bid_to_recovery_triggered.erase(bid);
+                }
+            }
+            epoch_to_bids.erase(epoch);
         }
     }
 }
@@ -587,6 +594,16 @@ void OptiBRB::handle_delivered(MsgDelivered &&msg,
                 print_epoch_observations(epoch);
             }
             try_trigger_consensus();
+
+            // GC per-epoch state so it doesn't grow unbounded.
+            for (const auto& bid : epoch_to_bids[epoch]) {
+                bid_to_latency.erase(bid);
+                if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+                    bid_to_observation.erase(bid);
+                    bid_to_recovery_triggered.erase(bid);
+                }
+            }
+            epoch_to_bids.erase(epoch);
         }
     }
 }
@@ -833,10 +850,12 @@ void OptiBRB::try_trigger_consensus() {
 }
 
 void OptiBRB::build_phase_observation_for_recovery(const MsgKey& key) {
-    const std::string broadcast_id = std::get<0>(key);
-    bid_to_recovery_triggered.insert(broadcast_id);
+    if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+        const std::string broadcast_id = std::get<0>(key);
+        bid_to_recovery_triggered.insert(broadcast_id);
+    }
 
-    // Do not add the recovery processes to the expectations. 
+    // Do not add the recovery processes to the expectations.
     // We are strictly interested in getting the data from the optimistic run.
     // The recovery data can be misleading if not put separately.
     // If really needed, look into this later.

@@ -347,7 +347,7 @@ func saveLatencyCSVs(allEntries []latencyEntry, dir string, testID int) error {
 // [LATENCY] log timestamps across all processes). It also reports the
 // total number of messages sent across all processes (summed from
 // allSendCounts) and the average sends per delivery.
-func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targetThroughput int, n int, sendCounts []sendCountEntry) error {
+func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targetThroughput int, n int, f_byzantine int, sendCounts []sendCountEntry) error {
 	if len(allEntries) == 0 {
 		return nil
 	}
@@ -392,7 +392,7 @@ func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targ
 
 	achieved := 0.0
 	if !minT.IsZero() && !maxT.IsZero() && maxT.After(minT) && n > 0 {
-		achieved = float64(len(latencies)) / maxT.Sub(minT).Seconds() / float64(n)
+		achieved = float64(len(latencies)) / maxT.Sub(minT).Seconds() / float64(n-f_byzantine)
 	}
 
 	totalSends := 0
@@ -646,8 +646,10 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int, config *Con
 			fmt.Printf("  [Test %d] warning: failed to save raw logs for %s: %v\n", testID, displayName, writeErr)
 		}
 
-		// Collect latency entries from this node's logs.
-		allLatencies = append(allLatencies, parseLatencies(string(out), testID)...)
+		// Collect latency entries from this node's logs (skip Byzantine nodes).
+		if node.ByzantineType == "none" {
+			allLatencies = append(allLatencies, parseLatencies(string(out), testID)...)
+		}
 
 		// Collect observation entries from this node's logs.
 		allObservations = append(allObservations, parseObservations(string(out), testID)...)
@@ -658,10 +660,10 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int, config *Con
 
 	// Write per-epoch latency CSV files.
 	if len(allLatencies) > 0 {
-		if err := saveLatencyCSVs(allLatencies, dir, testID); err != nil {
-			fmt.Printf("  [Test %d] warning: failed to save latency CSVs: %v\n", testID, err)
-		}
-		if err := writeLatencySummary(allLatencies, dir, testID, config.TargetThroughput, config.NumberOfNodes, allSendCounts); err != nil {
+		// if err := saveLatencyCSVs(allLatencies, dir, testID); err != nil {
+		// 	fmt.Printf("  [Test %d] warning: failed to save latency CSVs: %v\n", testID, err)
+		// }
+		if err := writeLatencySummary(allLatencies, dir, testID, config.TargetThroughput, config.NumberOfNodes, config.F, allSendCounts); err != nil {
 			fmt.Printf("  [Test %d] warning: failed to save latency summary: %v\n", testID, err)
 		}
 	}

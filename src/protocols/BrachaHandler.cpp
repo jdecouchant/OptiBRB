@@ -68,7 +68,7 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
     // They are likely coming from a byzantine process.
     if (this->first_received_send_per_bid.find(broadcast_id) !=
         this->first_received_send_per_bid.end()) {
-        LOG_INFO(this->logger, "Received another SEND message with payload: {} for the same broadcast id: {}.", msg.payload.message, broadcast_id);
+        LOG_DEBUG(this->logger, "Received another SEND message with payload: {} for the same broadcast id: {}.", msg.payload.message, broadcast_id);
 
         // TODO: should record equivocation if the payload is also different.
         return;
