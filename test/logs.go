@@ -680,5 +680,37 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int, config *Con
 		}
 	}
 
+	// Collect and save Docker network stats (containers are still up at this point).
+	netStats, statsErr := collectNetworkStats(nodes)
+	if statsErr != nil {
+		fmt.Printf("  [Test %d] warning: failed to collect network stats: %v\n", testID, statsErr)
+	} else if err := saveNetStatsCSV(netStats, dir, testID); err != nil {
+		fmt.Printf("  [Test %d] warning: failed to save network stats CSV: %v\n", testID, err)
+	}
+
+	return nil
+}
+
+// saveNetStatsCSV writes per-container network I/O bytes to a CSV file,
+// with a TOTAL row at the end summing all containers.
+func saveNetStatsCSV(stats []NetStats, dir string, testID int) error {
+	if len(stats) == 0 {
+		return nil
+	}
+	csvPath := filepath.Join(dir, fmt.Sprintf("test_%d_netstats.csv", testID))
+	f, err := os.Create(csvPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	fmt.Fprintln(f, "container,bytes_in,bytes_out,bytes_total")
+	var totalIn, totalOut uint64
+	for _, s := range stats {
+		fmt.Fprintf(f, "%s,%d,%d,%d\n", s.ContainerName, s.BytesIn, s.BytesOut, s.BytesIn+s.BytesOut)
+		totalIn += s.BytesIn
+		totalOut += s.BytesOut
+	}
+	fmt.Fprintf(f, "TOTAL,%d,%d,%d\n", totalIn, totalOut, totalIn+totalOut)
 	return nil
 }

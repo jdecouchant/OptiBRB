@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"text/template"
 )
@@ -115,4 +116,86 @@ func dockerComposeUp(ctx context.Context, project, file string) error {
 
 func dockerComposeDown(project, file string) {
 	_ = exec.Command("docker-compose", "-p", project, "-f", file, "down").Run()
+}
+
+// NetStats holds the cumulative network I/O for a single container.
+type NetStats struct {
+	ContainerName string
+	BytesIn       uint64
+	BytesOut      uint64
+}
+
+// collectNetworkStats snapshots docker stats for all containers in the test.
+// Containers must still be running when this is called.
+func collectNetworkStats(nodes []Node) ([]NetStats, error) {
+	args := []string{"stats", "--no-stream", "--format", "{{.Name}}\t{{.NetIO}}"}
+	for _, n := range nodes {
+		args = append(args, fmt.Sprintf("%s-1", n.Name))
+	}
+	out, err := exec.Command("docker", args...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("docker stats: %w", err)
+	}
+
+	var stats []NetStats
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		in, out, err := parseNetIO(parts[1])
+		if err != nil {
+			continue
+		}
+		stats = append(stats, NetStats{
+			ContainerName: parts[0],
+			BytesIn:       in,
+			BytesOut:      out,
+		})
+	}
+	return stats, nil
+}
+
+// parseNetIO parses a docker NetIO string like "1.23kB / 4.56MB" into bytes.
+func parseNetIO(s string) (uint64, uint64, error) {
+	parts := strings.SplitN(s, " / ", 2)
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("unexpected NetIO format: %q", s)
+	}
+	in, err := parseDockerSize(strings.TrimSpace(parts[0]))
+	if err != nil {
+		return 0, 0, err
+	}
+	out, err := parseDockerSize(strings.TrimSpace(parts[1]))
+	if err != nil {
+		return 0, 0, err
+	}
+	return in, out, nil
+}
+
+// parseDockerSize converts a Docker SI size string (e.g. "1.23kB", "4.56MB") to bytes.
+func parseDockerSize(s string) (uint64, error) {
+	units := []struct {
+		suffix string
+		factor float64
+	}{
+		{"GB", 1e9},
+		{"MB", 1e6},
+		{"kB", 1e3},
+		{"B", 1},
+	}
+	for _, u := range units {
+		if strings.HasSuffix(s, u.suffix) {
+			numStr := strings.TrimSpace(strings.TrimSuffix(s, u.suffix))
+			val, err := strconv.ParseFloat(numStr, 64)
+			if err != nil {
+				return 0, err
+			}
+			return uint64(val * u.factor), nil
+		}
+	}
+	return 0, fmt.Errorf("unknown size unit: %q", s)
 }

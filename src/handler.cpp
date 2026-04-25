@@ -7,6 +7,7 @@
 #include <string>
 #include <unistd.h>
 #include <utility>
+#include <algorithm>
 
 #include "quill/Frontend.h"
 
@@ -54,7 +55,13 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
         this->address_to_name[peers[i].address] = peers[i].id;
         this->nodes_names.push_back(peers[i].id);
     }
-    std::sort(this->nodes_names.begin(), this->nodes_names.end());
+    std::sort(this->nodes_names.begin(), this->nodes_names.end(), [](const std::string& a, const std::string& b) {
+        auto idx = [](const std::string& s) {
+            auto pos = s.rfind('-');
+            return pos == std::string::npos ? 0 : std::stoi(s.substr(pos + 1));
+        };
+        return idx(a) < idx(b);
+    });
 
 }
 

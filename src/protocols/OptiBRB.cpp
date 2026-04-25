@@ -206,17 +206,15 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
         broadcast_id, msg.payload.sender, msg.payload.message);
 
     // Other SEND messages with an already seen broadcast id should be ignored.
-    // They are likely coming from a byzantine process.
-    if (this->first_received_send_per_bid.find(broadcast_id) !=
-        this->first_received_send_per_bid.end()) {
+    // They are likely coming from a byzantine process. Single hash lookup
+    // (try_emplace) covers both the dedup check and the first-write store.
+    auto [send_it, was_new_send] = this->first_received_send_per_bid.try_emplace(broadcast_id, key);
+    if (!was_new_send) {
         LOG_DEBUG(this->logger, "Received another SEND message with payload: {} for the same broadcast id: {}.", msg.payload.message, broadcast_id);
 
         // TODO: should record equivocation if the payload is also different.
         return;
     }
-    
-    // Store the first SEND message received per broadcast instance.
-    this->first_received_send_per_bid[broadcast_id] = key;
 
     // Record the time when the first SEND for this broadcast_id is received.
     send_receive_time[broadcast_id] = std::chrono::steady_clock::now();
@@ -281,16 +279,18 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     const std::string broadcast_id = msg.payload.broadcast_id;
     MsgKey key = std::make_tuple(
         broadcast_id, msg.payload.sender, msg.payload.message);
-    
+
     // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
     const bool sender_is_in_S_SEND = send_peers_set_optimistic.count(msg.sender);
-    if (!this->recovery_enabled.count(broadcast_id) && !sender_is_in_S_SEND) {
+    const bool in_recovery = this->recovery_enabled.count(broadcast_id);
+    if (!in_recovery && !sender_is_in_S_SEND) {
         this->messages_received_prior_recovery[broadcast_id].push(MsgEcho(msg.sender, msg.payload));
         return;
     }
-        
+
     log_recv(constants::msg_type::ECHO_TYPE, msg.payload, msg.sender);
-    received_echos[key].insert(msg.sender);
+    auto [echos_it, _echos_new] = received_echos.try_emplace(key);
+    echos_it->second.insert(msg.sender);
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         // Record ECHO observation.
@@ -307,9 +307,9 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 
     const double Q = ceil((n + f + 1) / 2.0);
 
-    if (received_echos[key].size() >= Q) {
+    if (echos_it->second.size() >= Q) {
         MsgQEcho q_echo_message(id, msg.payload);
-        if (recovery_enabled.count(broadcast_id)) {
+        if (in_recovery) {
             if (!sent_q_echoes_in_recovery.count(broadcast_id)) {
                 sent_q_echoes_in_recovery.insert(broadcast_id);
                 if (!sent_q_echo.count(broadcast_id)) {
@@ -348,7 +348,8 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     const std::string broadcast_id = msg.payload.broadcast_id;
     MsgKey key = std::make_tuple(
         broadcast_id, msg.payload.sender, msg.payload.message);
-    received_q_echos[key].insert(msg.sender);
+    auto [q_echos_it, _q_echos_new] = received_q_echos.try_emplace(key);
+    q_echos_it->second.insert(msg.sender);
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         // Record observation for receiving Q-ECHO.
@@ -371,7 +372,7 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
         }
     }
 
-    if (received_q_echos[key].size() >= f + 1 &&
+    if (q_echos_it->second.size() >= f + 1 &&
         !sent_ready.count(broadcast_id)) {
         sent_ready.insert(broadcast_id);
         MsgReady ready_message(id, msg.payload);
@@ -417,7 +418,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     }
 
     // Idea/Optimization: if we get f+1 readies before going into recovery mode, we can keep track of that and once this process enters recovery mode, it first sends out readies.
-    if (this->recovery_enabled.count(broadcast_id) && received_readies[key].size() >= f + 1 && !sent_ready.count(broadcast_id)) {
+    if (this->recovery_enabled.count(broadcast_id) && readies_it->second.size() >= f + 1 && !sent_ready.count(broadcast_id)) {
         sent_ready.insert(broadcast_id);
         MsgReady ready_message(id, msg.payload);
         broadcast_to(nodes_names, ready_message, [this](MsgReady m) {
@@ -428,7 +429,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         });
     }
 
-    if (received_readies[key].size() >= 2 * f + 1 &&
+    if (readies_it->second.size() >= 2 * f + 1 &&
         delivered_payload_by_bid.find(broadcast_id) == delivered_payload_by_bid.end()) {
         log_deliver(msg.payload);
         delivered_messages.insert(key);
@@ -469,10 +470,14 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
     MsgKey key = std::make_tuple(
         broadcast_id, msg.payload.sender, msg.payload.message);
 
-    received_recoveries[key].insert(msg.sender);
+    auto [recoveries_it, _recoveries_new] = received_recoveries.try_emplace(key);
+    recoveries_it->second.insert(msg.sender);
+    auto rec_tag_it = received_recoveries_with_recovery_tag.end();
     switch (msg.tag) {
     case RecoverTag::RECOVERY: {
-        this->received_recoveries_with_recovery_tag[key].insert(msg.sender);
+        auto [it, _rec_tag_new] = this->received_recoveries_with_recovery_tag.try_emplace(key);
+        it->second.insert(msg.sender);
+        rec_tag_it = it;
         break;
     }
     default: {
@@ -499,7 +504,7 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
     // What happens if a process times-out later than other processes but it
     // still does not deliver before timing out? Shouldn't be able to process
     // messages sent by the other processes in the meantime?
-    if (delivered_message_for_current_broadcast_id && received_recoveries[key].size() >= f + 1) {
+    if (delivered_message_for_current_broadcast_id && recoveries_it->second.size() >= f + 1) {
         this->recovery_enabled.insert(broadcast_id);
         this->build_phase_observation_for_recovery(key);
 
@@ -512,11 +517,17 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
         this->try_amplify_ready(broadcast_id);
     }
 
-    if (this->recovery_enabled.count(broadcast_id) && received_recoveries_with_recovery_tag[key].size() >= (f + 1) &&
+    if (rec_tag_it == received_recoveries_with_recovery_tag.end()) {
+        rec_tag_it = received_recoveries_with_recovery_tag.find(key);
+    }
+    if (this->recovery_enabled.count(broadcast_id) &&
+        rec_tag_it != received_recoveries_with_recovery_tag.end() &&
+        (int)rec_tag_it->second.size() >= (f + 1) &&
         !sent_echoes_in_recovery.count(broadcast_id)) {
         
             
-        if (first_received_send_per_bid.find(broadcast_id) == first_received_send_per_bid.end()) {
+        auto first_send_it = first_received_send_per_bid.find(broadcast_id);
+        if (first_send_it == first_received_send_per_bid.end()) {
             LOG_WARNING(this->logger, "For broadcast id {}, no SEND message was previously received.", broadcast_id);
             return;
         }
@@ -524,8 +535,8 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
         // Once we confirmed that a SEND message was received for this broadcast
         // id, then we can go ahead and send the echoes during recovery.
         sent_echoes_in_recovery.insert(broadcast_id);
-        
-        const MsgKey current_key = first_received_send_per_bid[broadcast_id];
+
+        const MsgKey& current_key = first_send_it->second;
         Payload payload(std::get<1>(current_key),
                         std::get<2>(current_key),
                         std::get<0>(current_key));
@@ -540,16 +551,13 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
             // <SEND> message. However, we also have READY amplification in this
             // protocol (only during recovery though), so we technically have
             // the same behavior as the original Bracha.
-            if (first_received_send_per_bid.find(broadcast_id) !=
-                first_received_send_per_bid.end()) {
-                // Send ECHO to all peers in S_ECHO_RECOVERY.
-                broadcast_to(echo_peers_names_recovery, echo_message, [this](MsgEcho m) {
-                    log_send_self(constants::msg_type::ECHO_TYPE,
-                        m.payload,
-                        this->id);
-                    handle_echo(std::move(m), PeerNet::conn_t{});
-                });
-            }
+            // (We already verified above that the SEND was received.)
+            broadcast_to(echo_peers_names_recovery, echo_message, [this](MsgEcho m) {
+                log_send_self(constants::msg_type::ECHO_TYPE,
+                    m.payload,
+                    this->id);
+                handle_echo(std::move(m), PeerNet::conn_t{});
+            });
         } else {
             broadcast_to(echo_peers_recovery_minus_optimistic, echo_message, [this](MsgEcho m) {
                 log_send_self(constants::msg_type::ECHO_TYPE,
@@ -567,12 +575,13 @@ void OptiBRB::handle_delivered(MsgDelivered &&msg,
     const std::string broadcast_id = msg.payload.broadcast_id;
     MsgKey key = std::make_tuple(
         broadcast_id, msg.payload.sender, msg.payload.message);
-    received_deliveries[key].insert(msg.sender);
+    auto [deliveries_it, _deliveries_new] = received_deliveries.try_emplace(key);
+    deliveries_it->second.insert(msg.sender);
 
     bool delivered_message_for_current_broadcast_id =
         (delivered_payload_by_bid.find(broadcast_id) !=
          delivered_payload_by_bid.end());
-    if (received_deliveries[key].size() >= f + 1 &&
+    if (deliveries_it->second.size() >= f + 1 &&
         !delivered_message_for_current_broadcast_id) {
         log_deliver(msg.payload);
         delivered_messages.insert(key);
