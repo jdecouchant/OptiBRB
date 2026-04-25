@@ -410,9 +410,9 @@ func writeLatencySummary(allEntries []latencyEntry, dir string, testID int, targ
 		return err
 	}
 	defer f.Close()
-	fmt.Fprintln(f, "target_throughput,achieved_throughput,n_samples,mean_ms,std_ms,p50_ms,p95_ms,p99_ms,total_sends,sends_per_delivery")
+	fmt.Fprintln(f, "target_throughput,achieved_throughput,delivered_messages,mean_ms,std_ms,p50_ms,p95_ms,p99_ms,total_sends,sends_per_delivery")
 	fmt.Fprintf(f, "%d,%.2f,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%.2f\n",
-		targetThroughput, achieved, len(latencies), mean, stdDev, p(0.50), p(0.95), p(0.99), totalSends, sendsPerDelivery)
+		targetThroughput, achieved, len(latencies)/(n-f_byzantine), mean, stdDev, p(0.50), p(0.95), p(0.99), totalSends, sendsPerDelivery)
 	return nil
 }
 
@@ -697,7 +697,11 @@ func saveNetStatsCSV(stats []NetStats, dir string, testID int) error {
 	if len(stats) == 0 {
 		return nil
 	}
-	csvPath := filepath.Join(dir, fmt.Sprintf("test_%d_netstats.csv", testID))
+	latencyDir := filepath.Join(dir, fmt.Sprintf("test_%d_latency", testID))
+	if err := os.MkdirAll(latencyDir, 0755); err != nil {
+		return err
+	}
+	csvPath := filepath.Join(latencyDir, fmt.Sprintf("test_%d_netstats.csv", testID))
 	f, err := os.Create(csvPath)
 	if err != nil {
 		return err

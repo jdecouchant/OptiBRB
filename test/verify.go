@@ -79,12 +79,13 @@ func verifyLogs(nodes []Node, config *Config) (bool, string) {
 
 		switch {
 		case delivered == total:
-			var deliveredMsg string
-			for _, msg := range deliveries[bid] {
-				deliveredMsg = msg
-				break
-			}
-			report = append(report, fmt.Sprintf("    bid=%s: All honest processes BRB-delivered message %q", bid, deliveredMsg))
+			// var deliveredMsg string
+			// for _, msg := range deliveries[bid] {
+			// 	deliveredMsg = msg
+			// 	break
+			// }
+			// Don't log the positive cases.
+			// report = append(report, fmt.Sprintf("    bid=%s: All honest processes BRB-delivered message %q", bid, deliveredMsg))
 		case delivered == 0:
 			// Nobody delivered.
 			if byzantineBroadcaster {

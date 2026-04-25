@@ -430,6 +430,16 @@ func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData
 		fmt.Printf("         Summary row  → %s\n", sumDst)
 	}
 
+	// Append network stats rows to a single consolidated netstats.csv,
+	// prepending an `epoch` column (mirrors appendSummaryRow above).
+	netFile := filepath.Join(latestDir, "test_0_latency", "test_0_netstats.csv")
+	netDst := filepath.Join(baseData.learningDir, "netstats.csv")
+	if err := appendNetStatsRows(netFile, netDst, epoch); err != nil {
+		fmt.Printf("  ⚠ netstats CSV not appended (%v)\n", err)
+	} else {
+		fmt.Printf("         Netstats     → %s\n", netDst)
+	}
+
 	// ── Step 4: write config CSV ──────────────────────────────────────────
 	configCSV := filepath.Join(baseData.learningDir, fmt.Sprintf("config_%d.csv", epoch))
 	if err := writeConfigCSV(configCSV, committee, N); err != nil {
@@ -621,6 +631,46 @@ func appendSummaryRow(summarySrc, summaryDst string, epoch int) error {
 	}
 	_, err = fmt.Fprintf(dst, "%d,%s\n", epoch, row)
 	return err
+}
+
+// appendNetStatsRows reads the per-run test_0_netstats.csv produced by the test
+// harness and appends every data row, with an `epoch` column prepended, to a
+// consolidated netstats.csv in the learning directory. The header is written
+// only the first time the destination file is created.
+func appendNetStatsRows(netSrc, netDst string, epoch int) error {
+	data, err := os.ReadFile(netSrc)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", netSrc, err)
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) < 2 {
+		return fmt.Errorf("%s: expected header + at least one data row, got %d line(s)", netSrc, len(lines))
+	}
+	header, rows := lines[0], lines[1:]
+
+	_, statErr := os.Stat(netDst)
+	exists := statErr == nil
+
+	dst, err := os.OpenFile(netDst, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return fmt.Errorf("opening %s: %w", netDst, err)
+	}
+	defer dst.Close()
+
+	if !exists {
+		if _, err := fmt.Fprintf(dst, "epoch,%s\n", header); err != nil {
+			return err
+		}
+	}
+	for _, row := range rows {
+		if row == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(dst, "%d,%s\n", epoch, row); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // writeConfigCSV writes the committee membership CSV expected by learning_if.py.
