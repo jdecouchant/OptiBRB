@@ -2,10 +2,11 @@ import matplotlib.pyplot as plt
 from complexities import compute_complexity
 
 protocols = {
-    'mbd_11':       {'index': 0, 'label': 'Bonomi et al., MBD.11',   'linestyle': '-',     'linewidth': 3.5},
-    'optibrb':      {'index': 2, 'label': 'OptiBRB (Our Work)',       'linestyle': '--',    'linewidth': 3.5},
-    'bracha':       {'index': 3, 'label': '1987 Bracha (baseline)',   'linestyle': ':',     'linewidth': 3.5},
-    'shrestha_et_al': {'index': 4, 'label': 'Shrestha et al., 2025', 'linestyle': '-.',    'linewidth': 3.5},
+    'mbd_11':           {'index': 0, 'label': 'Bonomi et al., MBD.11',        'linestyle': '-',              'linewidth': 3.5},
+    'optibrb':          {'index': 2, 'label': 'OptiBRB (Our Work)',            'linestyle': '--',             'linewidth': 3.5},
+    'optibrb_recovery': {'index': 6, 'label': 'OptiBRB Recovery (Our Work)',   'linestyle': (0, (5, 1, 1, 1)), 'linewidth': 3.5},
+    'bracha':           {'index': 3, 'label': '1987 Bracha (baseline)',        'linestyle': ':',              'linewidth': 3.5},
+    'shrestha_et_al':   {'index': 4, 'label': 'Shrestha et al., 2025',        'linestyle': '-.',             'linewidth': 3.5},
 }
 
 f_values = list(range(1, 26))

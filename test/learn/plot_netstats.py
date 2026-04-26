@@ -31,10 +31,16 @@ def load_bytes_out(f_value: int, protocol: str) -> Optional[float]:
     if not os.path.exists(path):
         return None
     df = pd.read_csv(path)
-    row = df[(df["container"] == "TOTAL") & (df["epoch"] == TARGET_EPOCH)]
-    if row.empty:
+    epoch_df = df[df["epoch"] == TARGET_EPOCH]
+    # Byzantine nodes are IDs 1..f; exclude them and the TOTAL row
+    byzantine_containers = {f"t0-node-{i}-1" for i in range(1, f_value + 1)}
+    honest_df = epoch_df[
+        (epoch_df["container"] != "TOTAL") &
+        (~epoch_df["container"].isin(byzantine_containers))
+    ]
+    if honest_df.empty:
         return None
-    return float(row["bytes_out"].iloc[0])
+    return float(honest_df["bytes_out"].sum())
 
 
 x = np.arange(len(F_VALUES))
@@ -60,7 +66,7 @@ for i, (f, b, o) in enumerate(zip(F_VALUES, bracha_vals, optibrb_vals)):
 ax.axhline(1.0, color="gray", linestyle="--", linewidth=0.8)
 ax.set_xlabel("f (number of Byzantine nodes tolerated)", fontsize=11)
 ax.set_ylabel("Relative Bytes OUT (Bracha = 1.0)", fontsize=11)
-ax.set_title("Network Output at Target Throughput (epoch=2): Bracha vs OptiBRB", fontsize=12, fontweight="bold")
+ax.set_title("Network Output at Target Throughput (epoch=1): Bracha vs OptiBRB", fontsize=12, fontweight="bold")
 ax.set_xticks(x)
 ax.set_xticklabels([f"f={f}" for f in F_VALUES])
 ax.legend(fontsize=10)
