@@ -17,7 +17,7 @@ WORKDIR /app
 # 1. Build salticidae (using local source for efficiency and consistency)
 COPY salticidae/ /app/salticidae/
 RUN cd salticidae && \
-    cmake -DSALTICIDAE_NORMAL_LOG=OFF . && \
+    cmake -DSALTICIDAE_NORMAL_LOG=OFF -DSALTICIDAE_NOCHECKSUM=ON . && \
     make -j$(nproc) && \
     make install
 

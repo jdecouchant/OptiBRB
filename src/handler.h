@@ -4,6 +4,7 @@
 #include <map>
 #include <random>
 #include <tuple>
+#include <unordered_map>
 
 #include "byzantine_type.h"
 #include "constants.h"
@@ -97,7 +98,7 @@ class Handler {
 	int port;
 	
 	// This map does not contain this node, contains only its peers.
-    std::map<std::string, salticidae::PeerId> name_to_peer;
+    std::unordered_map<std::string, salticidae::PeerId> name_to_peer;
 
 	// (name, (address, port)) for all nodes.
 	std::map<std::string, std::pair<std::string, int>> name_to_address;
@@ -124,13 +125,23 @@ class Handler {
 
 	template<typename Msg, typename SelfHandler>
 	void broadcast_to(const std::vector<std::string>& peers, const Msg& msg, SelfHandler on_self) {
+		broadcast_to(peers, is_element_in_vector(this->id, peers), msg, on_self);
+	}
+
+	// Fast overload: caller passes a precomputed self_in_set flag, avoiding the
+	// O(n) is_element_in_vector scan and the O(log n) std::map lookup that the
+	// old signature paid on every broadcast.
+	template<typename Msg, typename SelfHandler>
+	void broadcast_to(const std::vector<std::string>& peers, bool self_in_set, const Msg& msg, SelfHandler on_self) {
 		for (const auto& peer : peers) {
 			if (peer == this->id) {
 				continue;
 			}
-			this->SendMessage(msg, (salticidae::PeerId)name_to_peer[peer], peer);
+			auto it = name_to_peer.find(peer);
+			if (it == name_to_peer.end()) continue;
+			this->SendMessage(msg, it->second, peer);
 		}
-		if (is_element_in_vector(this->id, peers)) {
+		if (self_in_set) {
 			on_self(Msg(msg));
 		}
 	}

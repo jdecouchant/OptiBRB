@@ -14,6 +14,8 @@ BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNe
 
     this->broadcast_interval_ms = broadcast_interval_ms > 0 ? broadcast_interval_ms : 1000;
 
+    this->Q = ceil((n + f + 1) / 2.0);
+
     usleep(constants::STARTUP_DELAY_US);
 
     // Schedule the first broadcast
@@ -49,7 +51,7 @@ void BrachaHandler::init_broadcast() {
     Payload payload(id, message, broadcast_id);
     MsgSend msg(id, payload);
 
-    broadcast_to(nodes_names, msg, [this](MsgSend m) {
+    broadcast_to(nodes_names, true, msg, [this](MsgSend m) {
         log_send_self(constants::msg_type::SEND_TYPE,
             m.payload,
             this->id);
@@ -66,8 +68,8 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
 
     // Other SEND messages with an already seen broadcast id should be ignored.
     // They are likely coming from a byzantine process.
-    if (this->first_received_send_per_bid.find(broadcast_id) !=
-        this->first_received_send_per_bid.end()) {
+    const bool NOT_first_received_SEND_for_bid = this->first_received_send_per_bid.find(broadcast_id) != this->first_received_send_per_bid.end();
+    if (NOT_first_received_SEND_for_bid) {
         LOG_DEBUG(this->logger, "Received another SEND message with payload: {} for the same broadcast id: {}.", msg.payload.message, broadcast_id);
 
         // TODO: should record equivocation if the payload is also different.
@@ -81,7 +83,7 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
     this->send_receive_time[broadcast_id] = std::chrono::steady_clock::now();
 
     MsgEcho echo_message(id, msg.payload);
-    broadcast_to(nodes_names, echo_message, [this](MsgEcho m) {
+    broadcast_to(nodes_names, true, echo_message, [this](MsgEcho m) {
         log_send_self(constants::msg_type::ECHO_TYPE,
             m.payload,
             this->id);
@@ -95,10 +97,12 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     received_echos[key].insert(msg.sender);
 
-    if (received_echos[key].size() >= ceil((n + f + 1) / 2.0) && !sent_ready[msg.payload.broadcast_id]) {
+    const bool echo_quorum_was_met_for_bid = received_echos[key].size() >= this->Q;
+    const bool NOT_sent_ready_for_bid = !sent_ready[msg.payload.broadcast_id];
+    if (echo_quorum_was_met_for_bid && NOT_sent_ready_for_bid) {
         sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
-        broadcast_to(this->nodes_names, ready_message, [this](MsgReady m) {
+        broadcast_to(this->nodes_names, true, ready_message, [this](MsgReady m) {
             log_send_self(constants::msg_type::READY_TYPE,
                 m.payload,
                 this->id);
@@ -111,15 +115,14 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
 
     MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
-    {
-        std::lock_guard<std::mutex> lock(state_mtx);
-        received_readys[key].insert(msg.sender);
-    }
+    received_readys[key].insert(msg.sender);
 
-    if (received_readys[key].size() >= f + 1 && !sent_ready[msg.payload.broadcast_id]) {
+    const bool ready_amplification_quorum_was_met_for_bid = received_readys[key].size() >= f + 1;
+    const bool NOT_sent_ready_for_bid = !sent_ready[msg.payload.broadcast_id];
+    if (ready_amplification_quorum_was_met_for_bid && NOT_sent_ready_for_bid) {
         sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
-        broadcast_to(this->nodes_names, ready_message, [this](MsgReady m) {
+        broadcast_to(this->nodes_names, true, ready_message, [this](MsgReady m) {
             log_send_self(constants::msg_type::READY_TYPE,
                 m.payload,
                 this->id);
@@ -127,7 +130,9 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         });
     }
 
-    if (received_readys[key].size() >= 2 * f + 1 && delivered_messages.find(key) == delivered_messages.end()) {
+    const bool ready_quorum_was_met_for_bid = received_readys[key].size() >= 2 * f + 1;
+    const bool NOT_delivered_bid = delivered_messages.find(key) == delivered_messages.end();
+    if (ready_quorum_was_met_for_bid && NOT_delivered_bid) {
         log_deliver(msg.payload);
         delivered_messages.insert(key);
 
@@ -140,6 +145,22 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 
         if (delivered_messages.size() % constants::TRIGGER_CONSENSUS_THRESHOLD == 0) {
             print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency);
+
+            // Per-epoch GC: drop per-bid state to keep maps from growing
+            // unboundedly under sustained load. Mirrors OptiBRB::gc_epoch.
+            for (const auto& bid : epoch_to_bids[epoch]) {
+                auto fs_it = first_received_send_per_bid.find(bid);
+                if (fs_it != first_received_send_per_bid.end()) {
+                    const MsgKey& k = fs_it->second;
+                    received_echos.erase(k);
+                    received_readys.erase(k);
+                    first_received_send_per_bid.erase(fs_it);
+                }
+                sent_ready.erase(bid);
+                send_receive_time.erase(bid);
+                bid_to_latency.erase(bid);
+            }
+            epoch_to_bids.erase(epoch);
         }
     }
 }

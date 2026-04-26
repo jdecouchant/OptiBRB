@@ -39,3 +39,7 @@ target_link_libraries(main PRIVATE
     crypto
     quill::quill
 )
+
+target_compile_definitions(main PRIVATE
+    QUILL_COMPILE_ACTIVE_LOG_LEVEL=QUILL_COMPILE_ACTIVE_LOG_LEVEL_INFO
+)

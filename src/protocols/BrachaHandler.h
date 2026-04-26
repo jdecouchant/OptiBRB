@@ -25,6 +25,8 @@ private:
     std::map<int, std::vector<std::string>> epoch_to_bids; // store the bids that happened during the epoch.
     std::map<std::string, double> bid_to_latency;
 
+    int Q;
+
     void handle_send(MsgSend &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
     void handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn);
