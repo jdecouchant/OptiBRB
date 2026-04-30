@@ -132,6 +132,7 @@ var learners = map[string]learnerInfo{
 	"mahalanobis": {name: "mahalanobis", scriptName: "adaptive_committee.py", label: "Mahalanobis distance"},
 	"ridgerl":     {name: "ridgerl", scriptName: "learning_linear_regression.py", label: "ridge regression (UCB)"},
 	"boosted":     {name: "boosted", scriptName: "learning_boosted.py", label: "XGBoost"},
+	"ts":          {name: "ts", scriptName: "learning_ts.py", label: "Ts"},
 }
 
 type BaseData struct {
@@ -440,6 +441,15 @@ func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData
 		fmt.Printf("         Netstats     → %s\n", netDst)
 	}
 
+	// Copy participation CSV (needed by the TS learner).
+	partFile := filepath.Join(latestDir, "test_0_participation", "participation_epoch_0.csv")
+	destPart := filepath.Join(baseData.learningDir, fmt.Sprintf("participation_%d.csv", epoch))
+	if err := copyFile(partFile, destPart); err != nil {
+		fmt.Printf("  ⚠ participation CSV not found (%v), TS learner will fall back to latency signal\n", err)
+	} else {
+		fmt.Printf("         Participation → %s\n", destPart)
+	}
+
 	// ── Step 4: write config CSV ──────────────────────────────────────────
 	configCSV := filepath.Join(baseData.learningDir, fmt.Sprintf("config_%d.csv", epoch))
 	if err := writeConfigCSV(configCSV, committee, N); err != nil {
@@ -458,7 +468,7 @@ func writeEmptyObservationsCSV(path string) error {
 func RunLearningAlgorithm(learner learnerInfo, baseData BaseData) (LearningOutput, error) {
 	fmt.Printf("[Step 5] Running %s (window=%d)...\n\n", learner.label, windowSize)
 	var pyCmd *exec.Cmd
-	if learner.name == "boosted" {
+	if learner.name == "boosted" || learner.name == "ts" {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, "--learning_dir", baseData.learningDir, "--window_size", fmt.Sprintf("%d", windowSize), "--n", fmt.Sprintf("%d", N), "--f", fmt.Sprintf("%d", F), "--seed", fmt.Sprintf("%d", seed))
 	} else if learner.name == "ridgerl" {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, "10")
