@@ -1,5 +1,6 @@
 #include <map>
 #include <set>
+#include <unordered_set>
 
 #include "../handler.h"
 #include "../message.h"
@@ -7,6 +8,10 @@
 class BrachaHandler: public Handler {
 private:
     std::set<MsgKey> delivered_messages;
+    // Per-bid dedup retained across gc_epoch. Used both as the cascade-reignition
+    // guard at the top of handle_send/handle_echo and (indirectly) to keep delivery
+    // single-shot per bid even when first_received_send_per_bid has been GC'd.
+    std::unordered_set<std::string> delivered_bids;
     std::map<MsgKey, std::set<std::string>> received_echos; // (payload, [sender_ids])
     std::map<MsgKey, std::set<std::string>> received_readys;
 

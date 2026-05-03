@@ -48,16 +48,18 @@ private:
 
     std::unordered_set<MsgKey, MsgKeyHash> delivered_messages;
     std::unordered_map<std::string, Payload> delivered_payload_by_bid;
-    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_echos;
-    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_q_echos;
-    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_readies;
+    // Per-bid signer sets: small (≤ n) — vector + insert_if_absent is faster
+    // than std::set's red-black tree (no per-node allocations, cache-friendly).
+    std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_echos;
+    std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_q_echos;
+    std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_readies;
     // Per-bid index of the canonical MsgKey present in received_readies. Used by
     // try_amplify_ready to avoid an O(total broadcasts) scan. Under non-equivocation
     // there is exactly one MsgKey per bid; equivocating keys are not tracked here.
     std::unordered_map<std::string, MsgKey> bid_to_ready_keys;
-    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_recoveries;
-    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_recoveries_with_recovery_tag;
-    std::unordered_map<MsgKey, std::set<std::string>, MsgKeyHash> received_deliveries;
+    std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_recoveries;
+    std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_recoveries_with_recovery_tag;
+    std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_deliveries;
 
     std::unordered_set<std::string> sent_echo;
     std::unordered_set<std::string> sent_echoes_in_recovery;
@@ -121,7 +123,7 @@ private:
     // Inner ObsPhase map is kept as std::map (small, fixed enum keyset).
     std::unordered_map<std::string, std::unordered_map<std::string, std::map<ObsPhase, PhaseObs>>> bid_to_observation;
     std::unordered_set<std::string> bid_to_recovery_triggered;
-    std::map<int, std::vector<std::string>> epoch_to_bids; // store the bids that happened during the epoch.
+    std::unordered_map<int, std::vector<std::string>> epoch_to_bids; // store the bids that happened during the epoch.
 
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);

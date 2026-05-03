@@ -30,7 +30,7 @@ int main(int argc, char *argv[]) {
     quill::Backend::start();
     quill::Logger* logger = quill::Frontend::create_or_get_logger(
         "root", quill::Frontend::create_or_get_sink<quill::ConsoleSink>("sink_id_1"));
-    logger->set_log_level(quill::LogLevel::Debug);
+    logger->set_log_level(quill::LogLevel::Info);
 
     std::string my_name = argv[1];
     int mode = atoi(argv[2]);
@@ -79,7 +79,7 @@ int main(int argc, char *argv[]) {
 
     PeerNet::Config pconfig;
     pconfig.id_mode(PeerNet::IdentityMode::ADDR_BASED);
-    pconfig.nworker(4);                          // I/O on multiple threads (default: 1)
+    pconfig.nworker(1);                          // I/O on multiple threads (default: 1)
     pconfig.recv_chunk_size(64 * 1024);          // bytes per recv() (default: 4 KB)
     pconfig.max_recv_buff_size(256 * 1024);      // per-conn recv buffer (default: 4 KB)
     pconfig.burst_size(10000);                   // msgs/tick before yielding (default: 1000)

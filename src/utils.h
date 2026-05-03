@@ -1,5 +1,6 @@
 #include <vector>
 #include <map>
+#include <algorithm>
 #include "constants.h"
 #include "quill/Logger.h"
 #include "quill/LogMacros.h"
@@ -17,8 +18,21 @@ inline bool is_element_in_vector(const std::string& elem, const std::vector<std:
     return std::find(v.begin(), v.end(), elem) != v.end();
 }
 
-template <typename LatencyMap>
-inline void print_epoch_latency(quill::Logger* logger, std::string id, int epoch, std::map<int, std::vector<std::string>>& epoch_to_bids, LatencyMap& bid_to_latency) {
+// Inserts `item` into `v` only if not already present. Linear scan, intended for
+// the small (≤ n) per-bid signer sets that used to be std::set<std::string>.
+// At n in the 4–30 range, a contiguous vector with linear search is faster than
+// a red-black tree (no per-node heap allocation, much better cache behavior).
+template <typename T>
+inline bool insert_if_absent(std::vector<T>& v, const T& item) {
+    if (std::find(v.begin(), v.end(), item) == v.end()) {
+        v.push_back(item);
+        return true;
+    }
+    return false;
+}
+
+template <typename EpochMap, typename LatencyMap>
+inline void print_epoch_latency(quill::Logger* logger, std::string id, int epoch, EpochMap& epoch_to_bids, LatencyMap& bid_to_latency) {
     double sum = 0.0;
     for (const std::string& bid : epoch_to_bids[epoch]) {
         sum += bid_to_latency[bid];

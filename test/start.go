@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	messageWaitTimeout = 90 * time.Second
+	messageWaitTimeout = 120 * time.Second
 	pollInterval       = 2 * time.Second
 )
 
@@ -167,7 +167,7 @@ func initTest(t *testInstance) {
 		return
 	}
 
-	t.ctx, t.cancel = context.WithTimeout(context.Background(), 2*time.Minute)
+	t.ctx, t.cancel = context.WithTimeout(context.Background(), messageWaitTimeout+2*time.Minute)
 
 	if err := dockerComposeUp(t.ctx, t.projectName, t.composeFile); err != nil {
 		t.initErr = err

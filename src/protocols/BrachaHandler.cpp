@@ -62,7 +62,17 @@ void BrachaHandler::init_broadcast() {
 void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::SEND_TYPE, msg.payload, msg.sender);
 
-    const std::string broadcast_id = msg.payload.broadcast_id;
+    const std::string& broadcast_id = msg.payload.broadcast_id;
+
+    // Already-delivered guard: gc_epoch clears first_received_send_per_bid and
+    // sent_ready for old bids, so without this an attacker (or a delayed legitimate
+    // retransmit) could send a fresh SEND with a different payload for a delivered
+    // bid and re-ignite the ECHO/READY cascade. delivered_bids is retained for
+    // exactly this purpose.
+    if (delivered_bids.count(broadcast_id)) {
+        return;
+    }
+
     const MsgKey key = std::make_tuple(
         broadcast_id, msg.payload.sender, msg.payload.message);
 
@@ -93,6 +103,12 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
 
 void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::ECHO_TYPE, msg.payload, msg.sender);
+
+    // Already-delivered guard: see handle_send. Stops a post-GC ECHO flood
+    // from re-triggering READY broadcasts.
+    if (delivered_bids.count(msg.payload.broadcast_id)) {
+        return;
+    }
 
     MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     received_echos[key].insert(msg.sender);
@@ -131,13 +147,16 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     }
 
     const bool ready_quorum_was_met_for_bid = received_readys[key].size() >= 2 * f + 1;
-    const bool NOT_delivered_bid = delivered_messages.find(key) == delivered_messages.end();
+    // Per-bid dedup (not per-key): once we've delivered any payload for this bid,
+    // do not deliver a different one. delivered_bids is retained across gc_epoch.
+    const bool NOT_delivered_bid = delivered_bids.find(msg.payload.broadcast_id) == delivered_bids.end();
     if (ready_quorum_was_met_for_bid && NOT_delivered_bid) {
         log_deliver(msg.payload);
         delivered_messages.insert(key);
+        delivered_bids.insert(msg.payload.broadcast_id);
 
         const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
-        const std::string broadcast_id = msg.payload.broadcast_id;
+        const std::string& broadcast_id = msg.payload.broadcast_id;
         epoch_to_bids[epoch].push_back(broadcast_id);
 
         // Compute and store the latency for this payload.

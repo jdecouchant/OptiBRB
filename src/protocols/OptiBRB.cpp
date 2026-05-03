@@ -7,6 +7,7 @@
 #include <string>
 #include <tuple>
 #include <charconv>
+#include <cstdlib>
 
 void OptiBRB::register_handlers() {
     this->pnet.reg_handler(
@@ -49,6 +50,12 @@ void OptiBRB::build_committees(const std::vector<int>& committee, std::vector<st
 
     const int Q = static_cast<int>(std::ceil((n + f + 1) / 2.0));
     Q_ = Q;
+
+    if (static_cast<int>(committee_pool.size()) != Q) {
+        LOG_ERROR(logger, "FATAL: committee_pool size ({}) != Q ({}). Aborting.", committee_pool.size(), Q);
+        std::exit(EXIT_FAILURE);
+    }
+
     build_sets(Q,       send_peers_names_optimistic,   send_peers_names_recovery, committee_pool, f, non_pool);
     build_sets(f + 1,   echo_peers_names_optimistic,   echo_peers_names_recovery,  committee_pool, f, non_pool);
     build_sets(2*f + 1, q_echo_peers_names_optimistic, q_echo_peers_names_recovery,  committee_pool, f, non_pool);
@@ -156,6 +163,10 @@ OptiBRB::OptiBRB(std::string &id,
             pending_timeouts.pop_front();
 
             if (delivered_payload_by_bid.count(bid)) continue;
+            // Cheap dedup mirroring handle_timeout's own check — if a remote
+            // RECOVER cascade already flipped us into recovery, the timeout
+            // would just re-broadcast a duplicate set of RECOVER messages.
+            if (recovery_enabled.count(bid)) continue;
 
             auto it = first_received_send_per_bid.find(bid);
             if (it == first_received_send_per_bid.end()) continue;
@@ -216,7 +227,15 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
              msg.payload,
              msg.sender);
 
-    const std::string broadcast_id = msg.payload.broadcast_id;
+    const std::string& broadcast_id = msg.payload.broadcast_id;
+
+    // Already-delivered guard: after gc_epoch's grace pass clears first_received_send_per_bid
+    // and sent_echo for old bids, an attacker (or a delayed legitimate retransmit) could
+    // otherwise re-ignite the optimistic cascade by sending a fresh SEND for a delivered bid.
+    // delivered_payload_by_bid is retained for exactly this purpose.
+    if (delivered_payload_by_bid.count(broadcast_id)) {
+        return;
+    }
 
     // Other SEND messages with an already seen broadcast id should be ignored.
     // They are likely coming from a byzantine process. Single hash lookup
@@ -269,10 +288,6 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
 
     this->recovery_enabled.erase(broadcast_id);
 
-    pending_timeouts.emplace_back(
-        std::chrono::steady_clock::now() + std::chrono::seconds(constants::RECOVERY_TIMEOUT_S),
-        broadcast_id);
-
     const bool message_has_tag_optimistic = msg.tag == SendTag::OPTIMISTIC;
     const bool not_sent_echo_for_bid = !sent_echo.count(broadcast_id);
     if (message_has_tag_optimistic && not_sent_echo_for_bid) {
@@ -285,34 +300,65 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
             handle_echo(std::move(m), PeerNet::conn_t{});
         });
     }
+
+    // Schedule the recovery timeout LAST so we can move broadcast_id into the
+    // pending_timeouts entry (no further use of msg.payload.broadcast_id after this).
+    // Also reordered relative to the original code: previously emplace_back ran
+    // before the ECHO broadcast and forced a string copy.
+    pending_timeouts.emplace_back(
+        std::chrono::steady_clock::now() + std::chrono::seconds(constants::RECOVERY_TIMEOUT_S),
+        std::move(msg.payload.broadcast_id));
 }
 
 void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
-    const std::string broadcast_id = msg.payload.broadcast_id;
-    MsgKey key = std::make_tuple(
-        broadcast_id, msg.payload.sender, msg.payload.message);
+    const std::string& broadcast_id = msg.payload.broadcast_id;
+
+    // Already-delivered guard: see handle_send. Stops a post-grace ECHO flood
+    // from re-triggering Q-ECHO broadcasts.
+    if (delivered_payload_by_bid.count(broadcast_id)) {
+        return;
+    }
 
     // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
     const bool sender_is_in_S_SEND = send_peers_set_optimistic.count(msg.sender);
     const bool in_recovery = this->recovery_enabled.count(broadcast_id);
     if (!in_recovery && !sender_is_in_S_SEND) {
-        this->messages_received_prior_recovery[broadcast_id].push(MsgEcho(msg.sender, msg.payload));
+        // std::move the entire incoming MsgEcho into the queue. The deferred-handle
+        // path doesn't read the serialized DataStream, but moving the whole MsgEcho
+        // avoids the fresh serialization that `MsgEcho(msg.sender, msg.payload)`
+        // construction did, plus all the string copies of sender/payload.
+        // Order: operator[] reads broadcast_id (still valid) before push() moves msg.
+        this->messages_received_prior_recovery[broadcast_id].push(std::move(msg));
         return;
     }
 
     log_recv(constants::msg_type::ECHO_TYPE, msg.payload, msg.sender);
-    auto [echos_it, _echos_new] = received_echos.try_emplace(key);
-    echos_it->second.insert(msg.sender);
+
+    // Move msg.payload's strings directly into the MsgKey to avoid 3 string copies
+    // per ECHO. After this point, msg.payload.{broadcast_id,sender,message} are
+    // moved-from (empty); use std::get<...>(echos_it->first) for any subsequent
+    // need. msg.sender (the message-level sender, separate from msg.payload.sender)
+    // is unaffected and still usable.
+    auto [echos_it, was_new_echo_key] = received_echos.try_emplace(
+        std::make_tuple(
+            std::move(msg.payload.broadcast_id),
+            std::move(msg.payload.sender),
+            std::move(msg.payload.message)));
+    // Re-bind broadcast_id to the canonical key in the bucket. The original
+    // reference now points into a moved-from string and must not be used.
+    const std::string& bid = std::get<0>(echos_it->first);
+
+    insert_if_absent(echos_it->second, msg.sender);
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         // Record ECHO observation.
-        auto obs_it = bid_to_observation.find(broadcast_id);
+        auto obs_it = bid_to_observation.find(bid);
         if (obs_it != bid_to_observation.end()) {
             auto& echo_obs = obs_it->second[msg.sender][ObsPhase::OBS_ECHO];
             if (echo_obs.was_expected) {
                 echo_obs.was_received = true;
                 echo_obs.messages_received++;
-                echo_obs.msg_contents.insert(msg.payload.message);
+                echo_obs.msg_contents.insert(std::get<2>(echos_it->first));
             }
         }
     }
@@ -321,15 +367,20 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 
     const bool echo_quorum_was_met = (int)echos_it->second.size() >= Q;
     if (echo_quorum_was_met) {
-        MsgQEcho q_echo_message(id, msg.payload);
         if (in_recovery) {
             // Logic for the RECOVERY PHASE.
-            const bool not_sent_QECHO_in_recovery_for_bid = !sent_q_echoes_in_recovery.count(broadcast_id);
+            const bool not_sent_QECHO_in_recovery_for_bid = !sent_q_echoes_in_recovery.count(bid);
             if (not_sent_QECHO_in_recovery_for_bid) {
-                sent_q_echoes_in_recovery.insert(broadcast_id);
-                const bool not_sent_QECHO_in_optimistic_phase_for_bid = !sent_q_echo.count(broadcast_id);
+                sent_q_echoes_in_recovery.insert(bid);
+                // msg.payload's strings are moved-out; reconstruct a Payload from
+                // the canonical stored key (Payload ctor arg order: sender, message, broadcast_id).
+                MsgQEcho q_echo_message(id, Payload(
+                    std::get<1>(echos_it->first),
+                    std::get<2>(echos_it->first),
+                    std::get<0>(echos_it->first)));
+                const bool not_sent_QECHO_in_optimistic_phase_for_bid = !sent_q_echo.count(bid);
                 if (not_sent_QECHO_in_optimistic_phase_for_bid) {
-                    sent_q_echo.insert(broadcast_id);
+                    sent_q_echo.insert(bid);
                     broadcast_to(q_echo_peers_names_recovery, self_in_q_echo_rec, q_echo_message, [this](MsgQEcho m) {
                         log_send_self(constants::msg_type::Q_ECHO_TYPE,
                             m.payload,
@@ -348,9 +399,18 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
             }
         } else {
             // Logic for the OPTIMISTIC PHASE.
-            const bool not_sent_q_echo_for_bid = !sent_q_echo.count(broadcast_id);
+            const bool not_sent_q_echo_for_bid = !sent_q_echo.count(bid);
             if (not_sent_q_echo_for_bid) {
-                sent_q_echo.insert(broadcast_id);
+                sent_q_echo.insert(bid);
+                // Construct the Q-ECHO only now that we know we'll actually
+                // broadcast it. Without this guard placement, every ECHO past
+                // the threshold (~Q-1 per bid) wasted a serialize+DataStream
+                // allocation on a message that was about to be discarded by
+                // the sent_q_echo dedup.
+                MsgQEcho q_echo_message(id, Payload(
+                    std::get<1>(echos_it->first),
+                    std::get<2>(echos_it->first),
+                    std::get<0>(echos_it->first)));
                 broadcast_to(q_echo_peers_names_optimistic, self_in_q_echo_opt, q_echo_message, [this](MsgQEcho m) {
                     log_send_self(constants::msg_type::Q_ECHO_TYPE,
                         m.payload,
@@ -364,24 +424,38 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 
 void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::Q_ECHO_TYPE, msg.payload, msg.sender);
-    const std::string broadcast_id = msg.payload.broadcast_id;
-    MsgKey key = std::make_tuple(
-        broadcast_id, msg.payload.sender, msg.payload.message);
-    auto [q_echos_it, _q_echos_new] = received_q_echos.try_emplace(key);
-    q_echos_it->second.insert(msg.sender);
+    const std::string& broadcast_id = msg.payload.broadcast_id;
+
+    // Already-delivered guard: see handle_send. Stops a post-grace Q-ECHO flood
+    // from re-triggering READY broadcasts.
+    if (delivered_payload_by_bid.count(broadcast_id)) {
+        return;
+    }
+
+    // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
+    // Q-ECHO. After this point, use std::get<...>(q_echos_it->first) instead of
+    // msg.payload.{broadcast_id,sender,message} (which are moved-from / empty).
+    auto [q_echos_it, _q_echos_new] = received_q_echos.try_emplace(
+        std::make_tuple(
+            std::move(msg.payload.broadcast_id),
+            std::move(msg.payload.sender),
+            std::move(msg.payload.message)));
+    const std::string& bid = std::get<0>(q_echos_it->first);
+
+    insert_if_absent(q_echos_it->second, msg.sender);
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         // Record observation for receiving Q-ECHO.
-        auto obs_it = bid_to_observation.find(broadcast_id);
+        auto obs_it = bid_to_observation.find(bid);
         if (obs_it != bid_to_observation.end()) {
             auto& q_echo_obs = obs_it->second[msg.sender][ObsPhase::OBS_Q_ECHO];
             if (q_echo_obs.was_expected) {
                 q_echo_obs.was_received = true;
                 q_echo_obs.messages_received++;
-                q_echo_obs.msg_contents.insert(msg.payload.message);
+                q_echo_obs.msg_contents.insert(std::get<2>(q_echos_it->first));
 
                 // Set the duration it took to receive this Q-ECHO since SEND was received.
-                auto it = send_receive_time.find(broadcast_id);
+                auto it = send_receive_time.find(bid);
                 if (it != send_receive_time.end()) {
                     auto elapsed = std::chrono::steady_clock::now() - it->second;
                     const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
@@ -392,10 +466,14 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     }
 
     const bool Q_ECHO_committee_was_met_for_bid = q_echos_it->second.size() >= f + 1;
-    const bool not_sent_ready_for_bid = !sent_ready.count(broadcast_id);
+    const bool not_sent_ready_for_bid = !sent_ready.count(bid);
     if (Q_ECHO_committee_was_met_for_bid && not_sent_ready_for_bid) {
-        sent_ready.insert(broadcast_id);
-        MsgReady ready_message(id, msg.payload);
+        sent_ready.insert(bid);
+        // Reconstruct Payload from the canonical stored key (msg.payload moved-out).
+        MsgReady ready_message(id, Payload(
+            std::get<1>(q_echos_it->first),
+            std::get<2>(q_echos_it->first),
+            std::get<0>(q_echos_it->first)));
         broadcast_to(nodes_names, true, ready_message, [this](MsgReady m) {
             log_send_self(constants::msg_type::READY_TYPE,
                 m.payload,
@@ -407,16 +485,23 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
 
 void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
-    const std::string broadcast_id = msg.payload.broadcast_id;
-    MsgKey key = std::make_tuple(
-        broadcast_id, msg.payload.sender, msg.payload.message);
-    auto [readies_it, was_new_key] = received_readies.try_emplace(key);
-    readies_it->second.insert(msg.sender);
+
+    // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
+    // READY (these are the densest type — n^2 per delivered bid). After this
+    // point, use std::get<...>(readies_it->first) instead of msg.payload.
+    auto [readies_it, was_new_key] = received_readies.try_emplace(
+        std::make_tuple(
+            std::move(msg.payload.broadcast_id),
+            std::move(msg.payload.sender),
+            std::move(msg.payload.message)));
+    const std::string& broadcast_id = std::get<0>(readies_it->first);
+
+    insert_if_absent(readies_it->second, msg.sender);
     if (was_new_key) {
         // Under non-equivocation there is exactly one MsgKey per bid; the first
         // try_emplace wins and equivocating keys are silently ignored here. A
         // future equivocation-detection pass would track them separately.
-        bid_to_ready_keys.try_emplace(broadcast_id, key);
+        bid_to_ready_keys.try_emplace(broadcast_id, readies_it->first);
     }
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
@@ -427,7 +512,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             if (ready_obs.was_expected) {
                 ready_obs.was_received = true;
                 ready_obs.messages_received++;
-                ready_obs.msg_contents.insert(msg.payload.message);
+                ready_obs.msg_contents.insert(std::get<2>(readies_it->first));
 
                 // Set the duration it took to receive this READY since SEND was received.
                 auto it = send_receive_time.find(broadcast_id);
@@ -446,7 +531,11 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     const bool not_sent_ready_for_bid = !sent_ready.count(broadcast_id);
     if (recovery_enabled_for_bid && quorum_for_ready_amplification_was_met && not_sent_ready_for_bid) {
         sent_ready.insert(broadcast_id);
-        MsgReady ready_message(id, msg.payload);
+        // Reconstruct Payload from the canonical stored key (msg.payload moved-out).
+        MsgReady ready_message(id, Payload(
+            std::get<1>(readies_it->first),
+            std::get<2>(readies_it->first),
+            std::get<0>(readies_it->first)));
         broadcast_to(nodes_names, true, ready_message, [this](MsgReady m) {
             log_send_self(constants::msg_type::READY_TYPE,
                 m.payload,
@@ -458,9 +547,14 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     const bool quorum_for_delivery_was_met = readies_it->second.size() >= 2 * f + 1;
     const bool bid_was_not_delivered_before = delivered_payload_by_bid.find(broadcast_id) == delivered_payload_by_bid.end();
     if (quorum_for_delivery_was_met && bid_was_not_delivered_before) {
-        log_deliver(msg.payload);
-        delivered_messages.insert(key);
-        delivered_payload_by_bid[broadcast_id] = msg.payload;
+        // Reconstruct Payload from the stored key for log + dedup map.
+        Payload delivered_payload(
+            std::get<1>(readies_it->first),
+            std::get<2>(readies_it->first),
+            std::get<0>(readies_it->first));
+        log_deliver(delivered_payload);
+        delivered_messages.insert(readies_it->first);
+        delivered_payload_by_bid[broadcast_id] = std::move(delivered_payload);
 
         const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
         epoch_to_bids[epoch].push_back(broadcast_id);
@@ -484,17 +578,40 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
              RecoverTagToString(msg.tag),
              msg.payload,
              msg.sender);
-    const std::string broadcast_id = msg.payload.broadcast_id;
-    MsgKey key = std::make_tuple(
-        broadcast_id, msg.payload.sender, msg.payload.message);
 
-    auto [recoveries_it, _recoveries_new] = received_recoveries.try_emplace(key);
-    recoveries_it->second.insert(msg.sender);
+    // Send DELIVERED logic. Done BEFORE the move-into-key below because this
+    // branch consumes msg.payload to construct the MsgDelivered reply.
+    {
+        const std::string& bid_pre_move = msg.payload.broadcast_id;
+        const bool delivered_message_for_current_broadcast_id =
+            (delivered_payload_by_bid.find(bid_pre_move) != delivered_payload_by_bid.end());
+        const bool sent_delivered_to_sender_process = sent_delivered[bid_pre_move].count(msg.sender) > 0;
+        if (delivered_message_for_current_broadcast_id && !sent_delivered_to_sender_process) {
+            sent_delivered[bid_pre_move].insert(msg.sender);
+            MsgDelivered msg_delivered(this->id, msg.payload);
+            this->SendMessage(msg_delivered,
+                              (salticidae::PeerId)name_to_peer[msg.sender],
+                              msg.sender);
+        }
+    }
+
+    // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
+    // RECOVER. After this point, use std::get<...>(recoveries_it->first) instead
+    // of msg.payload.{broadcast_id,sender,message} (which are moved-from / empty).
+    auto [recoveries_it, _recoveries_new] = received_recoveries.try_emplace(
+        std::make_tuple(
+            std::move(msg.payload.broadcast_id),
+            std::move(msg.payload.sender),
+            std::move(msg.payload.message)));
+    const std::string& broadcast_id = std::get<0>(recoveries_it->first);
+
+    insert_if_absent(recoveries_it->second, msg.sender);
     auto rec_tag_it = received_recoveries_with_recovery_tag.end();
     switch (msg.tag) {
     case RecoverTag::RECOVERY: {
-        auto [it, _rec_tag_new] = this->received_recoveries_with_recovery_tag.try_emplace(key);
-        it->second.insert(msg.sender);
+        // Reuse the canonical key from recoveries_it->first.
+        auto [it, _rec_tag_new] = this->received_recoveries_with_recovery_tag.try_emplace(recoveries_it->first);
+        insert_if_absent(it->second, msg.sender);
         rec_tag_it = it;
         break;
     }
@@ -502,29 +619,16 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
     }
     }
 
-    // Send DELIVERED logic.
-    const bool delivered_message_for_current_broadcast_id =
-        (delivered_payload_by_bid.find(broadcast_id) !=
-        delivered_payload_by_bid.end());
-    const bool sent_delivered_to_sender_process = sent_delivered[broadcast_id].count(msg.sender) > 0;
-    const std::string &recover_sender = msg.sender;
-    if (delivered_message_for_current_broadcast_id && !sent_delivered_to_sender_process) {
-        sent_delivered[broadcast_id].insert(msg.sender);
-
-        MsgDelivered msg_delivered(this->id, msg.payload);
-        this->SendMessage(msg_delivered,
-                          (salticidae::PeerId)name_to_peer[recover_sender],
-                          recover_sender);
-    }
-
     // Dedup gate: only enter recovery once per bid; the inner work (amplify,
     // observation, queue drain) is idempotent but expensive, and the
     // `>= f + 1` threshold otherwise re-fires on every subsequent RECOVER.
+    const bool delivered_message_for_current_broadcast_id =
+        (delivered_payload_by_bid.find(broadcast_id) != delivered_payload_by_bid.end());
     const bool quorum_to_send_recoveries_was_met = recoveries_it->second.size() >= f + 1;
     const bool recovery_is_not_enabled_for_bid = !this->recovery_enabled.count(broadcast_id);
     if ((delivered_message_for_current_broadcast_id && quorum_to_send_recoveries_was_met) && recovery_is_not_enabled_for_bid) {
         this->recovery_enabled.insert(broadcast_id);
-        this->build_phase_observation_for_recovery(key);
+        this->build_phase_observation_for_recovery(recoveries_it->first);
 
         // In this case, this process should start consuming the messages sent
         // in recovery by the other processes (e.g., processes in S_ECHO_REC
@@ -536,7 +640,7 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
     }
 
     if (rec_tag_it == received_recoveries_with_recovery_tag.end()) {
-        rec_tag_it = received_recoveries_with_recovery_tag.find(key);
+        rec_tag_it = received_recoveries_with_recovery_tag.find(recoveries_it->first);
     }
 
     const bool recovery_is_enabled_for_bid = this->recovery_enabled.count(broadcast_id);
@@ -589,20 +693,32 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
 void OptiBRB::handle_delivered(MsgDelivered &&msg,
                                const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::DELIVERED_TYPE, msg.payload, msg.sender);
-    const std::string broadcast_id = msg.payload.broadcast_id;
-    MsgKey key = std::make_tuple(
-        broadcast_id, msg.payload.sender, msg.payload.message);
-    auto [deliveries_it, _deliveries_new] = received_deliveries.try_emplace(key);
-    deliveries_it->second.insert(msg.sender);
+
+    // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
+    // DELIVERED. After this point, use std::get<...>(deliveries_it->first)
+    // instead of msg.payload.{broadcast_id,sender,message}.
+    auto [deliveries_it, _deliveries_new] = received_deliveries.try_emplace(
+        std::make_tuple(
+            std::move(msg.payload.broadcast_id),
+            std::move(msg.payload.sender),
+            std::move(msg.payload.message)));
+    const std::string& broadcast_id = std::get<0>(deliveries_it->first);
+
+    insert_if_absent(deliveries_it->second, msg.sender);
 
     const bool delivered_message_for_current_broadcast_id =
         (delivered_payload_by_bid.find(broadcast_id) !=
          delivered_payload_by_bid.end());
     const bool quorum_for_delivery_via_DELIVERED_messages_was_met = deliveries_it->second.size() >= f + 1;
     if (quorum_for_delivery_via_DELIVERED_messages_was_met && !delivered_message_for_current_broadcast_id) {
-        log_deliver(msg.payload);
-        delivered_messages.insert(key);
-        delivered_payload_by_bid[broadcast_id] = msg.payload;
+        // Reconstruct Payload from the canonical stored key (msg.payload moved-out).
+        Payload delivered_payload(
+            std::get<1>(deliveries_it->first),
+            std::get<2>(deliveries_it->first),
+            std::get<0>(deliveries_it->first));
+        log_deliver(delivered_payload);
+        delivered_messages.insert(deliveries_it->first);
+        delivered_payload_by_bid[broadcast_id] = std::move(delivered_payload);
 
         const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
         epoch_to_bids[epoch].push_back(broadcast_id);
@@ -629,7 +745,16 @@ void OptiBRB::handle_timeout(const Payload &payload) {
     if (bid_was_delivered) {
         return;
     }
-    
+
+    // If another node's RECOVER cascade already flipped us into recovery, our
+    // local 10s timeout would otherwise re-broadcast a full duplicate set of
+    // RECOVER to the whole network. Pure waste during a storm — exactly when
+    // we can least afford it. The state initialization below (recovery_enabled,
+    // queue drain, ready amplification) was already done by handle_recover.
+    if (this->recovery_enabled.count(broadcast_id)) {
+        return;
+    }
+
     const MsgKey key = std::make_tuple(broadcast_id, payload.sender, payload.message);
     this->recovery_enabled.insert(broadcast_id);
     this->build_phase_observation_for_recovery(key);
@@ -928,13 +1053,28 @@ void OptiBRB::try_amplify_ready(const std::string& target_broadcast_id) {
 }
 
 // This method should be called at the end of each epoch.
-// It cleans up only the per-bid state that the protocol is *guaranteed* not to
-// read again after delivery. Recovery-relevant state (first_received_send_per_bid,
-// received_*, sent_*, recovery_enabled, bid_to_ready_keys, sent_delivered,
-// messages_received_prior_recovery, ...) is intentionally retained: a slow
-// process may still send RECOVER for an already-delivered bid, and we must be
-// able to participate in its recovery (re-broadcast recovery ECHOs based on
-// what we originally saw in SEND, etc.).
+//
+// Two passes:
+//
+// (1) Immediate: drop per-bid state that's only consumed before/at this point
+// in the epoch boundary (latency tracking, observation hooks).
+//
+// (2) Grace pass for `epoch - 2`: drop the recovery-relevant per-bid state
+// (first_received_send_per_bid, received_*, sent_*, recovery_enabled,
+// bid_to_ready_keys, sent_delivered, messages_received_prior_recovery) for
+// bids whose epoch was finalized two epochs ago. Without this, every map
+// listed above grows linearly with total broadcasts ever processed, which
+// under sustained load tanks throughput via rehash storms, allocator pressure,
+// and lost cache locality.
+//
+// `delivered_payload_by_bid` is INTENTIONALLY NOT GC'd: it is the dedup source
+// for `bid_was_not_delivered_before` in handle_ready/handle_delivered. Erasing
+// it would let a future 2f+1-READY flood (byzantine or legitimately delayed)
+// re-deliver the same bid. It is also still useful for replying with DELIVERED
+// to RECOVER messages that arrive past the grace window.
+//
+// The pending_timeouts sweeper is already safe under this GC: it skips any bid
+// for which first_received_send_per_bid has been erased.
 void OptiBRB::gc_epoch(int epoch) {
     auto bids_it = epoch_to_bids.find(epoch);
     if (bids_it == epoch_to_bids.end()) return;
@@ -949,5 +1089,44 @@ void OptiBRB::gc_epoch(int epoch) {
             bid_to_recovery_triggered.erase(bid);
         }
     }
-    epoch_to_bids.erase(bids_it);
+    // Note: epoch_to_bids[epoch] is intentionally NOT erased here. The grace
+    // pass below needs the bid list when we revisit this epoch as `epoch - 2`.
+
+    const int grace_target = epoch - 2;
+    if (grace_target < 0) return;
+
+    auto grace_it = epoch_to_bids.find(grace_target);
+    if (grace_it == epoch_to_bids.end()) return;
+
+    for (const auto& bid : grace_it->second) {
+        // Use the canonical Payload from first_received_send_per_bid to build
+        // the MsgKey used by all received_* maps. Under non-equivocation this
+        // is the only key present per bid. Under equivocation, equivocating-key
+        // entries leak — acceptable, since equivocation is bounded and the
+        // protocol does not yet act on it.
+        auto fs_it = first_received_send_per_bid.find(bid);
+        if (fs_it != first_received_send_per_bid.end()) {
+            const Payload& p = fs_it->second;
+            const MsgKey k = std::make_tuple(bid, p.sender, p.message);
+            received_echos.erase(k);
+            received_q_echos.erase(k);
+            received_readies.erase(k);
+            received_recoveries.erase(k);
+            received_recoveries_with_recovery_tag.erase(k);
+            received_deliveries.erase(k);
+            first_received_send_per_bid.erase(fs_it);
+        }
+        sent_echo.erase(bid);
+        sent_echoes_in_recovery.erase(bid);
+        sent_q_echo.erase(bid);
+        sent_q_echoes_in_recovery.erase(bid);
+        sent_ready.erase(bid);
+        sent_delivered.erase(bid);
+        recovery_enabled.erase(bid);
+        bid_to_ready_keys.erase(bid);
+        messages_received_prior_recovery.erase(bid);
+        // delivered_payload_by_bid is intentionally NOT erased here — see
+        // method-level comment for the reason.
+    }
+    epoch_to_bids.erase(grace_it);
 }
