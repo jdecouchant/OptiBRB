@@ -30,7 +30,7 @@ int main(int argc, char *argv[]) {
     quill::Backend::start();
     quill::Logger* logger = quill::Frontend::create_or_get_logger(
         "root", quill::Frontend::create_or_get_sink<quill::ConsoleSink>("sink_id_1"));
-    logger->set_log_level(quill::LogLevel::Info);
+    logger->set_log_level(quill::LogLevel::Debug);
 
     std::string my_name = argv[1];
     int mode = atoi(argv[2]);
