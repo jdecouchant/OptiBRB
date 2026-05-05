@@ -957,42 +957,50 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         std::string avg_echo_latency = "";
         std::string avg_q_echo_latency = "";
         std::string avg_ready_latency = "";
+        std::string echo_jitter = "";
+        std::string q_echo_jitter = "";
+        std::string ready_jitter = "";
         if (echo_expected > 0) {
             if (echo_latencies.size() == 0) {
                 avg_echo_latency = "9999999";
+                echo_jitter = "9999999";
             } else {
                 const double echo_latencies_average = echo_latencies.size() > 0 ? (double)std::accumulate(echo_latencies.begin(), echo_latencies.end(), 0.0) / echo_latencies.size() : -1;
                 avg_echo_latency = echo_latencies.size() > 0 ? doubleToString(echo_latencies_average) : constants::NaN;
+                echo_jitter = doubleToString(computeIQR(echo_latencies));
             }
         } else {
             avg_echo_latency = constants::NaN;
+            echo_jitter = constants::NaN;
         }
 
         if (q_echo_expected > 0) {
             if (q_echo_latencies.size() == 0) {
                 avg_q_echo_latency = "9999999";
+                q_echo_jitter = "9999999";
             } else {
                 const double q_echo_latencies_average = q_echo_latencies.size() > 0 ? (double)std::accumulate(q_echo_latencies.begin(), q_echo_latencies.end(), 0.0) / q_echo_latencies.size() : -1;
                 avg_q_echo_latency = q_echo_latencies.size() > 0 ? doubleToString(q_echo_latencies_average) : constants::NaN;
+                q_echo_jitter = doubleToString(computeIQR(q_echo_latencies));
             }
         } else {
             avg_q_echo_latency = constants::NaN;
+            q_echo_jitter = constants::NaN;
         }
 
         if (ready_expected > 0) {
             if (ready_latencies.size() == 0) {
                 avg_ready_latency = "9999999";
+                ready_jitter = "9999999";
             } else {
                 const double ready_latencies_average = ready_latencies.size() > 0 ? (double)std::accumulate(ready_latencies.begin(), ready_latencies.end(), 0.0) / ready_latencies.size() : -1;
                 avg_ready_latency = ready_latencies.size() > 0 ? doubleToString(ready_latencies_average) : constants::NaN;
+                ready_jitter = doubleToString(computeIQR(ready_latencies));
             }
         } else {
             avg_ready_latency = constants::NaN;
+            ready_jitter = constants::NaN;
         }
-
-        const std::string echo_jitter = echo_latencies.empty() ? "-1" : doubleToString(computeIQR(echo_latencies));
-        const std::string q_echo_jitter = q_echo_latencies.empty() ? "-1" : doubleToString(computeIQR(q_echo_latencies));
-        const std::string ready_jitter = ready_latencies.empty() ? "-1" : doubleToString(computeIQR(ready_latencies));
 
         csv_writer.append_row(id,
                               epoch,

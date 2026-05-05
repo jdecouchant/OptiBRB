@@ -738,13 +738,8 @@ func gracefulStopContainers(nodes []Node, testID int) {
 	}
 }
 
-// extractObservationCSVs runs `docker cp <container>:/app/<process>_obs.csv ...`
-// for every node, copying each container's per-process observation CSV to
-// runs/<timestamp>/test_<id>_observations_raw/<process>.csv on the host.
-// Best-effort: failures (e.g. for non-OptiBRB modes that don't write the file)
-// are logged but do not abort the run.
 func extractObservationCSVs(nodes []Node, dir string, testID int) {
-	obsRawDir := filepath.Join(dir, fmt.Sprintf("test_%d_observations_raw", testID))
+	obsRawDir := filepath.Join(dir, "observations")
 	if err := os.MkdirAll(obsRawDir, 0755); err != nil {
 		fmt.Printf("  [Test %d] warning: mkdir %s failed: %v\n", testID, obsRawDir, err)
 		return
