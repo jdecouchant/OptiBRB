@@ -5,8 +5,6 @@
 #include <map>
 #include <memory>
 #include <queue>
-#include <set>
-#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -16,6 +14,7 @@
 #include "../message.h"
 #include "../consensus.h"
 #include "salticidae/event.h"
+#include "quill/CsvWriter.h"
 
 enum class ObsPhase { OBS_SEND = 0, OBS_ECHO = 1, OBS_READY = 2, OBS_Q_ECHO = 3 };
 
@@ -33,13 +32,25 @@ struct MsgKeyHash {
 struct PhaseObs {
     bool was_expected = false;
     bool was_received = false;
+    std::chrono::steady_clock::time_point t_recv;
     int messages_received = 0;
-    std::set<std::string> msg_contents;
+    std::unordered_set<std::string> msg_contents;
 
     // Optional. This field stores the duration it took for the observed
     // process to send their Q-ECHO or READY message since the observer received
     // SEND for this broadcast id. Latency is measured in milliseconds.
     std::optional<double> duration_since_send;
+};
+
+struct BroadcastIdObservation {
+    std::unordered_map<std::string, std::map<ObsPhase, PhaseObs>> target_to_phase_to_observation;
+    bool recovery_triggered = false;
+};
+
+struct ObservationCsvSchema
+{
+  static constexpr char const* header = "id,epoch,target,echo_participation_rate,q_echo_participation_rate,ready_participation_rate,equiv,observed,recovery_rate,avg_echo_latency,avg_q_echo_latency,avg_ready_latency,echo_jitter,q_echo_jitter,ready_jitter";
+  static constexpr char const* format = "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}";
 };
 
 class OptiBRB: public Handler {
@@ -113,6 +124,8 @@ private:
     std::unique_ptr<salticidae::TimerEvent> broadcast_timer;
     std::unique_ptr<salticidae::TimerEvent> startup_timer;
 
+    quill::CsvWriter<ObservationCsvSchema, quill::FrontendOptions> csv_writer;
+
     int num_messages;
     int broadcast_interval_ms = 1000;
 
@@ -121,7 +134,7 @@ private:
 
     // Observation tracking: per broadcast_id -> per target -> per phase -> PhaseObs.
     // Inner ObsPhase map is kept as std::map (small, fixed enum keyset).
-    std::unordered_map<std::string, std::unordered_map<std::string, std::map<ObsPhase, PhaseObs>>> bid_to_observation;
+    std::unordered_map<std::string, BroadcastIdObservation> bid_to_observation;
     std::unordered_set<std::string> bid_to_recovery_triggered;
     std::unordered_map<int, std::vector<std::string>> epoch_to_bids; // store the bids that happened during the epoch.
 
@@ -152,4 +165,5 @@ private:
 
 public:
     OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f, int num_messages, const std::vector<int>& committee = {}, bool run_consensus = false, int broadcast_interval_ms = 1000);
+    ~OptiBRB();
 };

@@ -61,6 +61,10 @@ void OptiBRB::build_committees(const std::vector<int>& committee, std::vector<st
     build_sets(2*f + 1, q_echo_peers_names_optimistic, q_echo_peers_names_recovery,  committee_pool, f, non_pool);
 }
 
+OptiBRB::~OptiBRB() {
+    csv_writer.flush();
+}
+
 OptiBRB::OptiBRB(std::string &id,
                  std::string addr,
                  int port,
@@ -72,7 +76,8 @@ OptiBRB::OptiBRB(std::string &id,
                  const std::vector<int>& committee,
                  bool run_consensus,
                  int broadcast_interval_ms)
-    : Handler(id, addr, port, pconf, peers, byzantine_type, f) {
+    : Handler(id, addr, port, pconf, peers, byzantine_type, f),
+      csv_writer(id + "_obs.csv") {
 
     this->run_consensus = run_consensus;
     this->register_handlers();
@@ -140,13 +145,24 @@ OptiBRB::OptiBRB(std::string &id,
 
     // Schedule the first broadcast
     // Send messages to meet the desired throughout for 40 seconds.
-    const int number_of_messages = 40 * (1.0 / (this->broadcast_interval_ms / 1000.0));
-    LOG_INFO(logger, "Send message rate: {} msg/s", 1.0 / (this->broadcast_interval_ms / 1000.0));
-    this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, number_of_messages](salticidae::TimerEvent &) {
-        if (this->broadcast_counter < number_of_messages) {
+    
+    // --- THROUGHPUT TEST ONLY ---
+    // const int number_of_messages = 40 * (1.0 / (this->broadcast_interval_ms / 1000.0));
+    // LOG_INFO(logger, "Send message rate: {} msg/s", 1.0 / (this->broadcast_interval_ms / 1000.0));
+    // this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, number_of_messages](salticidae::TimerEvent &) {
+    //     if (this->broadcast_counter < number_of_messages) {
+    //         this->init_broadcast();
+    //         // Re-arm the timer according to the configured per-process interval.
+    //         this->broadcast_timer->add(this->broadcast_interval_ms / 1000.0);
+    //     }
+    // });
+
+    // --- OTHER TESTS ---
+    this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
+        if (this->broadcast_counter < this->num_messages) {
             this->init_broadcast();
             // Re-arm the timer according to the configured per-process interval.
-            this->broadcast_timer->add(this->broadcast_interval_ms / 1000.0);
+            this->broadcast_timer->add(1);
         }
     });
 
@@ -263,27 +279,25 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
                 continue;
             }
             if (target == broadcaster) {
-                obs[target][ObsPhase::OBS_SEND].was_expected = true;
+                obs.target_to_phase_to_observation[target][ObsPhase::OBS_SEND].was_expected = true;
             }
             if (send_peers_set_optimistic.count(target) && self_in_s_echo) {
-                obs[target][ObsPhase::OBS_ECHO].was_expected = true;
+                obs.target_to_phase_to_observation[target][ObsPhase::OBS_ECHO].was_expected = true;
             }
             if (echo_peers_set_optimistic.count(target) && self_in_s_q_echo) {
-                obs[target][ObsPhase::OBS_Q_ECHO].was_expected = true;
+                obs.target_to_phase_to_observation[target][ObsPhase::OBS_Q_ECHO].was_expected = true;
             }
             if (q_echo_peers_set_optimistic.count(target)) {
-                obs[target][ObsPhase::OBS_READY].was_expected = true;
+                obs.target_to_phase_to_observation[target][ObsPhase::OBS_READY].was_expected = true;
             }
         }
         bid_to_recovery_triggered.erase(broadcast_id);
 
         // Record SEND observation. Reuse the obs reference instead of re-finding.
-        auto& send_obs = obs[msg.sender][ObsPhase::OBS_SEND];
-        if (send_obs.was_expected) {
-            send_obs.was_received = true;
-            send_obs.messages_received++;
-            send_obs.msg_contents.insert(msg.payload.message);
-        }
+        auto& send_obs = obs.target_to_phase_to_observation[msg.sender][ObsPhase::OBS_SEND];
+        send_obs.was_received = true;
+        send_obs.messages_received++;
+        send_obs.msg_contents.insert(msg.payload.message);
     }
 
     this->recovery_enabled.erase(broadcast_id);
@@ -313,32 +327,16 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
 void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     const std::string& broadcast_id = msg.payload.broadcast_id;
 
-    // Already-delivered guard: see handle_send. Stops a post-grace ECHO flood
-    // from re-triggering Q-ECHO broadcasts.
-    if (delivered_payload_by_bid.count(broadcast_id)) {
-        return;
-    }
-
     // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
     const bool sender_is_in_S_SEND = send_peers_set_optimistic.count(msg.sender);
     const bool in_recovery = this->recovery_enabled.count(broadcast_id);
     if (!in_recovery && !sender_is_in_S_SEND) {
-        // std::move the entire incoming MsgEcho into the queue. The deferred-handle
-        // path doesn't read the serialized DataStream, but moving the whole MsgEcho
-        // avoids the fresh serialization that `MsgEcho(msg.sender, msg.payload)`
-        // construction did, plus all the string copies of sender/payload.
-        // Order: operator[] reads broadcast_id (still valid) before push() moves msg.
         this->messages_received_prior_recovery[broadcast_id].push(std::move(msg));
         return;
     }
 
     log_recv(constants::msg_type::ECHO_TYPE, msg.payload, msg.sender);
 
-    // Move msg.payload's strings directly into the MsgKey to avoid 3 string copies
-    // per ECHO. After this point, msg.payload.{broadcast_id,sender,message} are
-    // moved-from (empty); use std::get<...>(echos_it->first) for any subsequent
-    // need. msg.sender (the message-level sender, separate from msg.payload.sender)
-    // is unaffected and still usable.
     auto [echos_it, was_new_echo_key] = received_echos.try_emplace(
         std::make_tuple(
             std::move(msg.payload.broadcast_id),
@@ -354,11 +352,17 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
         // Record ECHO observation.
         auto obs_it = bid_to_observation.find(bid);
         if (obs_it != bid_to_observation.end()) {
-            auto& echo_obs = obs_it->second[msg.sender][ObsPhase::OBS_ECHO];
+            auto& echo_obs = obs_it->second.target_to_phase_to_observation[msg.sender][ObsPhase::OBS_ECHO];
             if (echo_obs.was_expected) {
                 echo_obs.was_received = true;
                 echo_obs.messages_received++;
                 echo_obs.msg_contents.insert(std::get<2>(echos_it->first));
+                echo_obs.t_recv = std::chrono::steady_clock::now();
+                auto it = send_receive_time.find(bid);
+                if (it != send_receive_time.end()) {
+                    auto elapsed = echo_obs.t_recv - it->second;
+                    echo_obs.duration_since_send = std::chrono::duration<double, std::milli>(elapsed).count();
+                }
             }
         }
     }
@@ -426,12 +430,6 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::Q_ECHO_TYPE, msg.payload, msg.sender);
     const std::string& broadcast_id = msg.payload.broadcast_id;
 
-    // Already-delivered guard: see handle_send. Stops a post-grace Q-ECHO flood
-    // from re-triggering READY broadcasts.
-    if (delivered_payload_by_bid.count(broadcast_id)) {
-        return;
-    }
-
     // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
     // Q-ECHO. After this point, use std::get<...>(q_echos_it->first) instead of
     // msg.payload.{broadcast_id,sender,message} (which are moved-from / empty).
@@ -448,18 +446,18 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
         // Record observation for receiving Q-ECHO.
         auto obs_it = bid_to_observation.find(bid);
         if (obs_it != bid_to_observation.end()) {
-            auto& q_echo_obs = obs_it->second[msg.sender][ObsPhase::OBS_Q_ECHO];
+            auto& q_echo_obs = obs_it->second.target_to_phase_to_observation[msg.sender][ObsPhase::OBS_Q_ECHO];
             if (q_echo_obs.was_expected) {
                 q_echo_obs.was_received = true;
                 q_echo_obs.messages_received++;
                 q_echo_obs.msg_contents.insert(std::get<2>(q_echos_it->first));
+                q_echo_obs.t_recv = std::chrono::steady_clock::now();
 
                 // Set the duration it took to receive this Q-ECHO since SEND was received.
                 auto it = send_receive_time.find(bid);
                 if (it != send_receive_time.end()) {
-                    auto elapsed = std::chrono::steady_clock::now() - it->second;
-                    const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
-                    q_echo_obs.duration_since_send = latency_ms;
+                    auto elapsed = q_echo_obs.t_recv - it->second;
+                    q_echo_obs.duration_since_send = std::chrono::duration<double, std::milli>(elapsed).count();
                 }
             }
         }
@@ -508,18 +506,18 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         // Record READY observation.
         auto obs_it = bid_to_observation.find(broadcast_id);
         if (obs_it != bid_to_observation.end()) {
-            auto& ready_obs = obs_it->second[msg.sender][ObsPhase::OBS_READY];
+            auto& ready_obs = obs_it->second.target_to_phase_to_observation[msg.sender][ObsPhase::OBS_READY];
             if (ready_obs.was_expected) {
                 ready_obs.was_received = true;
                 ready_obs.messages_received++;
                 ready_obs.msg_contents.insert(std::get<2>(readies_it->first));
+                ready_obs.t_recv = std::chrono::steady_clock::now();
 
                 // Set the duration it took to receive this READY since SEND was received.
                 auto it = send_receive_time.find(broadcast_id);
                 if (it != send_receive_time.end()) {
-                    const auto elapsed = std::chrono::steady_clock::now() - it->second;
-                    const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
-                    ready_obs.duration_since_send = latency_ms;
+                    const auto elapsed = ready_obs.t_recv - it->second;
+                    ready_obs.duration_since_send = std::chrono::duration<double, std::milli>(elapsed).count();
                 }
             }
         }
@@ -801,7 +799,7 @@ void OptiBRB::process_messages_received_prior_recovery(const std::string& broadc
     messages_received_prior_recovery.erase(it);
 }
 
-std::string doubleToString(double val, int precision = 4) {
+std::string doubleToString(double val, int precision = 3) {
     std::array<char, 64> buffer; 
     auto [ptr, ec] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), 
                                    val, std::chars_format::fixed, precision);
@@ -813,15 +811,33 @@ std::string doubleToString(double val, int precision = 4) {
     }
 }
 
+double computeIQR(std::vector<double> values) {
+    if (values.size() < 4) {
+        return 0.0; // Not enough data to compute meaningful IQR
+    }
+
+    std::sort(values.begin(), values.end());
+
+    size_t n = values.size();
+
+    double q1 = values[n / 4];         // 25th percentile
+    double q3 = values[(3 * n) / 4];   // 75th percentile
+
+    return q3 - q1;
+}
+
 void OptiBRB::print_epoch_observations(const int epoch) {
     for (const auto& target : nodes_names) {
         if (target == this->id) continue;
 
-        int q_echo_expected = 0, q_echo_missing = 0;
-        int ready_expected = 0, ready_missing = 0;
+        int echo_expected = 0, echo_actual = 0;
+        int q_echo_expected = 0, q_echo_actual = 0;
+        int ready_expected = 0, ready_actual = 0;
         int equiv_count = 0;
         int target_in_committee = 0, recovery_count = 0;
 
+        std::vector<double> echo_latencies;
+        echo_latencies.reserve(constants::TRIGGER_CONSENSUS_THRESHOLD);
         std::vector<double> q_echo_latencies;
         q_echo_latencies.reserve(constants::TRIGGER_CONSENSUS_THRESHOLD);
         std::vector<double> ready_latencies;
@@ -831,8 +847,8 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             auto obs_it = bid_to_observation.find(bid);
             if (obs_it == bid_to_observation.end()) continue;
 
-            auto target_it = obs_it->second.find(target);
-            if (target_it == obs_it->second.end()) continue;
+            auto target_it = obs_it->second.target_to_phase_to_observation.find(target);
+            if (target_it == obs_it->second.target_to_phase_to_observation.end()) continue;
 
             // If target was the broadcaster for this broadcast_id, store the
             // payload it sent to the current process.
@@ -858,12 +874,8 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             // This assumes that the order in which processes are added to a
             // committee is the same (i.e. first f+1 processes -> S_ECHO, first
             // 2f+1 -> S_Q-ECHO and first Q -> S_SEND).
-            const bool in_committee = send_peers_set_optimistic.count(target);
+            const bool in_committee = send_peers_set_optimistic.count(target) || echo_peers_set_optimistic.count(target) || q_echo_peers_set_optimistic.count(target);
             for (const auto& [phase, report] : target_it->second) {
-                if (phase == ObsPhase::OBS_SEND || phase == ObsPhase::OBS_ECHO) {
-                    continue;
-                }
-                
                 if (!report.was_expected) {
                     continue;
                 }
@@ -887,6 +899,17 @@ void OptiBRB::print_epoch_observations(const int epoch) {
                 }
 
                 switch (phase) {
+                    case ObsPhase::OBS_ECHO: {
+                        echo_expected++;
+                        if (report.was_received) {
+                            const double latency = report.duration_since_send.value_or(-1);
+                            if (latency != -1) {
+                                echo_latencies.push_back(latency);
+                            }
+                            echo_actual++;
+                        }
+                        break;
+                    }
                     case ObsPhase::OBS_Q_ECHO: {
                         q_echo_expected++;
                         if (report.was_received) {
@@ -894,8 +917,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
                             if (latency != -1) {
                                 q_echo_latencies.push_back(latency);
                             }
-                        } else {
-                            q_echo_missing++;
+                            q_echo_actual++;
                         }
                         break;
                     }
@@ -906,8 +928,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
                             if (latency != -1) {
                                 ready_latencies.push_back(latency);
                             }
-                        } else {
-                            ready_missing++;
+                            ready_actual++;
                         }
                         break;
                     }
@@ -928,18 +949,70 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         const int instances_observed = q_echo_expected + ready_expected;
         const std::string number_of_observations = std::to_string(instances_observed);
         const std::string equiv_counter = instances_observed > 0 ? std::to_string(equiv_count) : constants::NaN;
-        const std::string q_echo_silence = q_echo_expected > 0 ? doubleToString((double)q_echo_missing / q_echo_expected) : constants::NaN;
-        const std::string ready_silence = ready_expected > 0 ? doubleToString((double)ready_missing / ready_expected) : constants::NaN;
+        const std::string echo_participation_rate = echo_expected > 0 ? doubleToString((double)echo_actual / echo_expected) : constants::NaN;
+        const std::string q_echo_participation_rate = q_echo_expected > 0 ? doubleToString((double)q_echo_actual / q_echo_expected) : constants::NaN;
+        const std::string ready_participation_rate = ready_expected > 0 ? doubleToString((double)ready_actual / ready_expected) : constants::NaN;
         const std::string recovery_rate = target_in_committee > 0 ? doubleToString((double)recovery_count / target_in_committee) : constants::NaN;
         
-        const double q_echo_latencies_average = q_echo_latencies.size() > 0 ? (double)std::accumulate(q_echo_latencies.begin(), q_echo_latencies.end(), 0.0) / q_echo_latencies.size() : -1;
-        const std::string avg_q_echo_latency = q_echo_latencies.size() > 0 ? doubleToString(q_echo_latencies_average) : constants::NaN;
-        const double ready_latencies_average = ready_latencies.size() > 0 ? (double)std::accumulate(ready_latencies.begin(), ready_latencies.end(), 0.0) / ready_latencies.size() : -1;
-        const std::string avg_ready_latency = ready_latencies.size() > 0 ? doubleToString(ready_latencies_average) : constants::NaN;
-        
-        LOG_DEBUG(this->logger, "[OBSERVATION] {} epoch {} target={} q_echo_silence={} ready_silence={} equiv={} observed={} recovery_rate={} avg_q_echo_latency={} avg_ready_latency={}",
-               id, epoch, target, q_echo_silence, ready_silence, equiv_counter,
-               number_of_observations, recovery_rate, avg_q_echo_latency, avg_ready_latency);
+        std::string avg_echo_latency = "";
+        std::string avg_q_echo_latency = "";
+        std::string avg_ready_latency = "";
+        if (echo_expected > 0) {
+            if (echo_latencies.size() == 0) {
+                avg_echo_latency = "9999999";
+            } else {
+                const double echo_latencies_average = echo_latencies.size() > 0 ? (double)std::accumulate(echo_latencies.begin(), echo_latencies.end(), 0.0) / echo_latencies.size() : -1;
+                avg_echo_latency = echo_latencies.size() > 0 ? doubleToString(echo_latencies_average) : constants::NaN;
+            }
+        } else {
+            avg_echo_latency = constants::NaN;
+        }
+
+        if (q_echo_expected > 0) {
+            if (q_echo_latencies.size() == 0) {
+                avg_q_echo_latency = "9999999";
+            } else {
+                const double q_echo_latencies_average = q_echo_latencies.size() > 0 ? (double)std::accumulate(q_echo_latencies.begin(), q_echo_latencies.end(), 0.0) / q_echo_latencies.size() : -1;
+                avg_q_echo_latency = q_echo_latencies.size() > 0 ? doubleToString(q_echo_latencies_average) : constants::NaN;
+            }
+        } else {
+            avg_q_echo_latency = constants::NaN;
+        }
+
+        if (ready_expected > 0) {
+            if (ready_latencies.size() == 0) {
+                avg_ready_latency = "9999999";
+            } else {
+                const double ready_latencies_average = ready_latencies.size() > 0 ? (double)std::accumulate(ready_latencies.begin(), ready_latencies.end(), 0.0) / ready_latencies.size() : -1;
+                avg_ready_latency = ready_latencies.size() > 0 ? doubleToString(ready_latencies_average) : constants::NaN;
+            }
+        } else {
+            avg_ready_latency = constants::NaN;
+        }
+
+        const std::string echo_jitter = echo_latencies.empty() ? "-1" : doubleToString(computeIQR(echo_latencies));
+        const std::string q_echo_jitter = q_echo_latencies.empty() ? "-1" : doubleToString(computeIQR(q_echo_latencies));
+        const std::string ready_jitter = ready_latencies.empty() ? "-1" : doubleToString(computeIQR(ready_latencies));
+
+        csv_writer.append_row(id,
+                              epoch,
+                              target,
+                              echo_participation_rate,
+                              q_echo_participation_rate,
+                              ready_participation_rate,
+                              equiv_counter,
+                              number_of_observations,
+                              recovery_rate,
+                              avg_echo_latency,
+                              avg_q_echo_latency,
+                              avg_ready_latency,
+                              echo_jitter,
+                              q_echo_jitter,
+                              ready_jitter);
+
+        // LOG_DEBUG(this->logger, "[OBSERVATION] {} epoch {} target={} echo_participation_rate={} q_echo_participation_rate={} ready_participation_rate={}  equiv={} observed={} recovery_rate={} avg_echo_latency={} avg_q_echo_latency={} avg_ready_latency={}",
+        //        id, epoch, target, echo_participation_rate, q_echo_participation_rate, ready_participation_rate, equiv_counter,
+        //        number_of_observations, recovery_rate, avg_echo_latency, avg_q_echo_latency, avg_ready_latency);
     }
 }
 
@@ -990,23 +1063,40 @@ void OptiBRB::build_phase_observation_for_recovery(const MsgKey& key) {
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         const std::string broadcast_id = std::get<0>(key);
         bid_to_recovery_triggered.insert(broadcast_id);
+
+        // Current process entered recovery mode, by either:
+        //   1. it timed-out before brb-delivering a message.
+        //   2. it delivered and f+1 other processes sent RECOVERY messages.
+        auto obs_it = bid_to_observation.find(broadcast_id);
+        if (obs_it != bid_to_observation.end()) {
+            obs_it->second.recovery_triggered = true;
+        }
+
+        // Set up expectations for processes in the recovery committees.
+        const bool self_in_s_echo_rec = std::find(echo_peers_names_recovery.begin(), echo_peers_names_recovery.end(), this->id) != echo_peers_names_recovery.end();
+        const bool self_in_s_q_echo_rec = std::find(q_echo_peers_names_recovery.begin(), q_echo_peers_names_recovery.end(), this->id) != q_echo_peers_names_recovery.end();
+
+        for (const auto& target : nodes_names) {
+            if (target == this->id) {
+                continue;
+            }
+            
+            const bool target_in_s_send_rec = std::find(send_peers_names_recovery.begin(), send_peers_names_recovery.end(), target) != send_peers_names_recovery.end();
+            if (target_in_s_send_rec && self_in_s_echo_rec) {
+                obs_it->second.target_to_phase_to_observation[target][ObsPhase::OBS_ECHO].was_expected = true;
+            }
+            
+            const bool target_in_s_echo_rec = std::find(echo_peers_names_recovery.begin(), echo_peers_names_recovery.end(), target) != echo_peers_names_recovery.end();
+            if (target_in_s_echo_rec && self_in_s_q_echo_rec) {
+                obs_it->second.target_to_phase_to_observation[target][ObsPhase::OBS_Q_ECHO].was_expected = true;
+            }
+
+            const bool target_in_s_q_echo_rec = std::find(q_echo_peers_names_recovery.begin(), q_echo_peers_names_recovery.end(), target) != q_echo_peers_names_recovery.end();
+            if (target_in_s_q_echo_rec) {
+                obs_it->second.target_to_phase_to_observation[target][ObsPhase::OBS_READY].was_expected = true;
+            }
+        }
     }
-
-    // Do not add the recovery processes to the expectations.
-    // We are strictly interested in getting the data from the optimistic run.
-    // The recovery data can be misleading if not put separately.
-    // If really needed, look into this later.
-
-    // const bool self_in_s_echo_rec = is_element_in_vector(this->id, echo_peers_names_recovery);
-    // for (const auto& target : nodes_names) {
-    //     if (target == this->id) {
-    //         continue;
-    //     }
-    //     const bool target_in_s_send_rec = is_element_in_vector(target, send_peers_names_recovery);
-    //     if (target_in_s_send_rec && self_in_s_echo_rec) {
-    //         obs[target][ObsPhase::OBS_ECHO].was_expected = true;
-    //     }
-    // }
 }
 
 void OptiBRB::print_latency_for_bid(const std::string& broadcast_id, const int epoch) {

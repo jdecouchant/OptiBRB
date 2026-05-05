@@ -616,6 +616,20 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int, config *Con
 		return err
 	}
 
+	// Snapshot network stats first — collectNetworkStats requires running
+	// containers (docker stats --no-stream).
+	netStats, statsErr := collectNetworkStats(nodes)
+
+	// Send SIGTERM via `docker stop` so each C++ binary's OptiBRB destructor
+	// runs and flushes any in-memory observation epoch that never crossed
+	// TRIGGER_CONSENSUS_THRESHOLD. Without this graceful step, docker cp would
+	// snapshot a CSV that only has whatever the threshold-triggered flushes
+	// wrote — which is "header only" for short tests or bootstrap epochs where
+	// optimistic delivery fails. docker logs and docker cp both work on
+	// stopped-but-not-removed containers, so the rest of saveLogs proceeds
+	// against the post-shutdown filesystem.
+	gracefulStopContainers(nodes, testID)
+
 	filePath := filepath.Join(dir, fmt.Sprintf("test_%d.ans", testID))
 	f, err := os.Create(filePath)
 	if err != nil {
@@ -660,9 +674,9 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int, config *Con
 
 	// Write per-epoch latency CSV files.
 	if len(allLatencies) > 0 {
-		// if err := saveLatencyCSVs(allLatencies, dir, testID); err != nil {
-		// 	fmt.Printf("  [Test %d] warning: failed to save latency CSVs: %v\n", testID, err)
-		// }
+		if err := saveLatencyCSVs(allLatencies, dir, testID); err != nil {
+			fmt.Printf("  [Test %d] warning: failed to save latency CSVs: %v\n", testID, err)
+		}
 		if err := writeLatencySummary(allLatencies, dir, testID, config.TargetThroughput, config.NumberOfNodes, config.F, allSendCounts); err != nil {
 			fmt.Printf("  [Test %d] warning: failed to save latency summary: %v\n", testID, err)
 		}
@@ -680,15 +694,71 @@ func saveLogs(nodes []Node, outputDir, timestamp string, testID int, config *Con
 		}
 	}
 
-	// Collect and save Docker network stats (containers are still up at this point).
-	netStats, statsErr := collectNetworkStats(nodes)
+	// Collect and save Docker network stats (snapshot taken at top of saveLogs,
+	// before graceful stop, so docker stats had a running container to query).
 	if statsErr != nil {
 		fmt.Printf("  [Test %d] warning: failed to collect network stats: %v\n", testID, statsErr)
 	} else if err := saveNetStatsCSV(netStats, dir, testID); err != nil {
 		fmt.Printf("  [Test %d] warning: failed to save network stats CSV: %v\n", testID, err)
 	}
 
+	// Extract per-process *_obs.csv files from each container. Containers are
+	// already stopped by gracefulStopContainers above, so the destructor has
+	// flushed any pending observation epochs to /app/<process>_obs.csv.
+	extractObservationCSVs(nodes, dir, testID)
+
 	return nil
+}
+
+// gracefulStopContainers sends SIGTERM to each container with a 15s grace
+// period so the C++ binary's signal handler can call pec.stop(), unwind, run
+// OptiBRB::~OptiBRB() (which flushes pending observation epochs), and let
+// quill's CsvWriter destructor flush queued rows to disk. After this returns
+// every container is stopped (or force-killed if it ignored SIGTERM), but the
+// filesystem is preserved so docker logs / docker cp still work.
+func gracefulStopContainers(nodes []Node, testID int) {
+	type result struct {
+		name string
+		err  error
+		out  []byte
+	}
+	results := make(chan result, len(nodes))
+	for _, node := range nodes {
+		container := fmt.Sprintf("%s-1", node.Name)
+		go func(name string) {
+			out, err := exec.Command("docker", "stop", "--time=15", name).CombinedOutput()
+			results <- result{name: name, err: err, out: out}
+		}(container)
+	}
+	for i := 0; i < len(nodes); i++ {
+		r := <-results
+		if r.err != nil {
+			fmt.Printf("  [Test %d] note: docker stop %s failed: %v\n%s\n", testID, r.name, r.err, string(r.out))
+		}
+	}
+}
+
+// extractObservationCSVs runs `docker cp <container>:/app/<process>_obs.csv ...`
+// for every node, copying each container's per-process observation CSV to
+// runs/<timestamp>/test_<id>_observations_raw/<process>.csv on the host.
+// Best-effort: failures (e.g. for non-OptiBRB modes that don't write the file)
+// are logged but do not abort the run.
+func extractObservationCSVs(nodes []Node, dir string, testID int) {
+	obsRawDir := filepath.Join(dir, fmt.Sprintf("test_%d_observations_raw", testID))
+	if err := os.MkdirAll(obsRawDir, 0755); err != nil {
+		fmt.Printf("  [Test %d] warning: mkdir %s failed: %v\n", testID, obsRawDir, err)
+		return
+	}
+	testPrefix := fmt.Sprintf("t%d-", testID)
+	for _, node := range nodes {
+		container := fmt.Sprintf("%s-1", node.Name)
+		src := fmt.Sprintf("%s:/app/%s_obs.csv", container, node.Name)
+		displayName := strings.TrimPrefix(node.Name, testPrefix)
+		dst := filepath.Join(obsRawDir, fmt.Sprintf("%s.csv", displayName))
+		if out, err := exec.Command("docker", "cp", src, dst).CombinedOutput(); err != nil {
+			fmt.Printf("  [Test %d] note: docker cp %s failed (likely non-OptiBRB mode): %v\n%s\n", testID, src, err, string(out))
+		}
+	}
 }
 
 // saveNetStatsCSV writes per-container network I/O bytes to a CSV file,

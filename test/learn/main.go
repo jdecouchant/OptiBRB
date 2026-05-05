@@ -450,6 +450,32 @@ func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData
 		fmt.Printf("         Participation → %s\n", destPart)
 	}
 
+	// Copy per-process *_obs.csv files (extracted via docker cp by saveLogs)
+	// from runs/<ts>/test_0_observations_raw/ into learning_dir/observations_<epoch>/.
+	// These are the inputs to learning/final_learning.py.
+	obsRawDir := filepath.Join(latestDir, "test_0_observations_raw")
+	destObsDir := filepath.Join(baseData.learningDir, fmt.Sprintf("observations_%d", epoch))
+	if entries, readErr := os.ReadDir(obsRawDir); readErr == nil {
+		if mkErr := os.MkdirAll(destObsDir, 0755); mkErr != nil {
+			fmt.Printf("  ⚠ mkdir %s failed: %v\n", destObsDir, mkErr)
+		} else {
+			copied := 0
+			for _, e := range entries {
+				if e.IsDir() {
+					continue
+				}
+				src := filepath.Join(obsRawDir, e.Name())
+				dst := filepath.Join(destObsDir, e.Name())
+				if err := copyFile(src, dst); err == nil {
+					copied++
+				}
+			}
+			fmt.Printf("         Observations (raw) → %s (%d files)\n", destObsDir, copied)
+		}
+	} else {
+		fmt.Printf("  ⚠ observations_raw dir missing (%v) — final learner will bootstrap\n", readErr)
+	}
+
 	// ── Step 4: write config CSV ──────────────────────────────────────────
 	configCSV := filepath.Join(baseData.learningDir, fmt.Sprintf("config_%d.csv", epoch))
 	if err := writeConfigCSV(configCSV, committee, N); err != nil {
