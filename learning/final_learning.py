@@ -12,9 +12,10 @@ import numpy as np
 import pandas as pd
 
 # CONSTANTS
-BOOTSTRAPPING_THRESHOLD = 10
+SHOULD_SHADOW = True
+BOOTSTRAPPING_THRESHOLD = 5
 EPSILON_FLOOR = 0.05
-NUMBER_OF_COMMITTEES = 50
+NUMBER_OF_COMMITTEES = 10
 ALL_METRICS = (
     "echo_participation_rate",
     "q_echo_participation_rate",
@@ -46,6 +47,7 @@ def format_committee(committee: list[int]) -> list[str]:
             ans.append(f'node-{i}')
     return ans
 
+
 def generate_bootstrap_committee(n_epochs: int, rng: np.random.Generator) -> list[int]:
     latest_committee = []
     appearances = np.zeros(N, dtype=int)
@@ -61,7 +63,8 @@ def generate_bootstrap_committee(n_epochs: int, rng: np.random.Generator) -> lis
         appearances[selected] += 1    
         latest_committee = committee.tolist()
     
-    return latest_committee;
+    return latest_committee
+
 
 def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str, str]]:
     """Return sorted (epoch_num, latency_csv, config_csv, observation path) triples."""
@@ -75,7 +78,7 @@ def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str, str]]:
             continue
         latency_csv = os.path.join(learning_dir, f"latency_{n}.csv")
         config_csv = os.path.join(learning_dir, f"config_{n}.csv")
-        observations_path = os.path.join(learning_dir, f"observations_{n}.csv")
+        observations_path = os.path.join(learning_dir, f"observations_{n}")
         if not os.path.exists(config_csv):
             raise FileNotFoundError(f"missing config sidecar for {latency_csv}")
         if not os.path.isdir(observations_path):
@@ -83,6 +86,7 @@ def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str, str]]:
         out.append((n, latency_csv, config_csv, observations_path))
     out.sort(key=lambda t: t[0])
     return out
+
 
 def parse_committee(config_csv: str) -> list[int]:
     """Read config CSV and return a binary committee vector [0/1, ...]."""
@@ -102,6 +106,7 @@ def parse_latencies(csv_path: str) -> dict[int, list[float]]:
             process_latencies[proc_idx].append(latency)
     return dict(process_latencies)
 
+
 def aggregate_latencies_per_epoch(latencies: dict[int, list[float]]) -> float:
     """
     For an epoch, take each process median of the reported latencies and then take the coordinate-wise trimmed median of the medians.
@@ -116,12 +121,14 @@ def aggregate_latencies_per_epoch(latencies: dict[int, list[float]]) -> float:
     trimmed_latencies = sorted_median_latency_per_process[F : len(sorted_median_latency_per_process) - F]
     return float(np.median(trimmed_latencies))
 
+
 def build_training_data(committee: list[bool], latencies: dict[int, list[float]]) -> tuple[list[list[int]], list[float]]:
     X = []
     y = []
     X.append(committee)
     y.append(aggregate_latencies_per_epoch(latencies))
     return X, y
+
 
 def prepare_data_and_train_xgboost(observations: list[tuple[int, str, str, str]]) -> xgb.XGBRegressor:
     X_rows = []
@@ -136,9 +143,10 @@ def prepare_data_and_train_xgboost(observations: list[tuple[int, str, str, str]]
     X = np.array(X_rows, dtype=float)
     y = np.array(y_values)
 
-    model = xgb.XGBRegressor(n_estimators=100, max_depth=4, learning_rate=0.1)
+    model = xgb.XGBRegressor(n_estimators=500, max_depth=3, learning_rate=0.03)
     model.fit(X, y)
     return model
+
 
 def parse_node_idx(s: str):
     """Parse 'node-5' or 't0-node-5' into 5; return None on failure."""
@@ -151,6 +159,7 @@ def parse_node_idx(s: str):
         return int(parts[1])
     except ValueError:
         return None
+
 
 def parse_float_or_none(s: str):
     """Parse a CSV cell. Returns None for empty / 'nan' / unparseable."""
@@ -166,6 +175,7 @@ def parse_float_or_none(s: str):
     if math.isnan(v):
         return None
     return v
+
 
 def parse_observations(observations: list[tuple[int, str, str, str]]):
     """
@@ -249,79 +259,428 @@ def shape_neg(x, x0, tau, missing_score=0.05):
     return sigmoid(-(x - x0) / tau)
 
 
-def compute_reputation(aggregated_observations) -> np.ndarray:
+def compute_reputation_v2(aggregated_observations) -> np.ndarray:
+    """
+    Beta-reputation system with:
+      - exponential decay
+      - confidence weighting
+      - metric shaping
+
+    https://chatgpt.com/c/69fb7735-fde4-83eb-acbb-a3d246f496f5
+    """
+
+    # ---- Hyperparameters ----
+    alpha = 1.0   # prior positive
+    beta = 1.0    # prior negative
+
+    rho = 0.9     # decay for observed nodes
+    rho_idle = 0.98  # decay for unobserved nodes
+
+    # Metric weights (safety > performance)
+    weights = {
+        "echo_participation_rate": 2.0,
+        "q_echo_participation_rate": 2.5,
+        "ready_participation_rate": 3.0,
+        "equiv": 5.0,  # VERY IMPORTANT
+        "recovery_rate": 2.5,
+
+        "avg_echo_latency": 1.0,
+        "avg_q_echo_latency": 1.0,
+        "avg_ready_latency": 1.0,
+
+        "echo_jitter": 0.5,
+        "q_echo_jitter": 0.5,
+        "ready_jitter": 0.5,
+    }
+
+    # ---- Baselines ----
+    baselines = {
+        "echo_participation_rate": 0.8,
+        "q_echo_participation_rate": 0.8,
+        "ready_participation_rate": 0.9,
+
+        "recovery_rate": BASELINE_REC,
+
+        "avg_echo_latency": BASELINE_ECHO_LAT,
+        "avg_q_echo_latency": BASELINE_QECHO_LAT,
+        "avg_ready_latency": BASELINE_READY_LAT,
+
+        "echo_jitter": BASELINE_JIT,
+        "q_echo_jitter": BASELINE_JIT,
+        "ready_jitter": BASELINE_JIT,
+    }
+
+    taus = {
+        "echo_participation_rate": 0.1,
+        "q_echo_participation_rate": 0.1,
+        "ready_participation_rate": 0.05,
+
+        "recovery_rate": 0.05,
+
+        "avg_echo_latency": 20.0,
+        "avg_q_echo_latency": 30.0,
+        "avg_ready_latency": 40.0,
+
+        "echo_jitter": 15.0,
+        "q_echo_jitter": 15.0,
+        "ready_jitter": 15.0,
+    }
+
+    # ---- Initialize evidence ----
+    a = np.ones(N) * alpha
+    b = np.ones(N) * beta
+
+    # ---- Process epochs sequentially ----
+    for epoch in sorted(aggregated_observations.keys()):
+        epoch_data = aggregated_observations[epoch]
+
+        updated_nodes = set()
+
+        for i in range(N):
+            if i not in epoch_data:
+                continue
+
+            metrics = epoch_data[i]
+            updated_nodes.add(i)
+
+            scores = []
+            total_weight = 0.0
+
+            # ---- Build quality score q_i ----
+            for m in ALL_METRICS:
+                if m == "observed":
+                    continue
+                
+                if m not in metrics:
+                    continue
+
+                val = metrics[m]
+
+                # Equivocation: hard penalty
+                if m == "equiv":
+                    if val is not None and val > 0:
+                        score = 0.0
+                    else:
+                        score = 1.0
+                elif m in [
+                    "echo_participation_rate",
+                    "q_echo_participation_rate",
+                    "ready_participation_rate",
+                ]:
+                    score = shape_pos(val, baselines[m], taus[m])
+                else:
+                    score = shape_neg(val, baselines[m], taus[m])
+
+                if score is None:
+                    continue
+
+                w = weights.get(m, 1.0)
+                scores.append(w * score)
+                total_weight += w
+
+            if total_weight == 0:
+                continue
+
+            q_i = sum(scores) / total_weight
+
+            # ---- Confidence estimation ----
+            # Approximate confidence via "observed" metric if present
+            n_obs = metrics.get("observed", 0)
+
+            if n_obs is None:
+                n_obs = 0
+
+            coverage = min(1.0, n_obs / (2 * F + 1))
+
+            # Optional: reduce confidence if equivocation seen
+            if metrics.get("equiv", 0) > 0:
+                coverage *= 0.5
+
+            eta = coverage
+
+            # ---- Update Beta parameters ----
+            a[i] = rho * a[i] + eta * q_i
+            b[i] = rho * b[i] + eta * (1.0 - q_i)
+
+        # ---- Decay nodes with no observations ----
+        for i in range(N):
+            if i not in updated_nodes:
+                a[i] *= rho_idle
+                b[i] *= rho_idle
+
+    # ---- Final trust ----
+    trust = (a) / (a + b)
+
+    # ---- Safety floor ----
+    trust = np.clip(trust, EPSILON_FLOOR, 1.0)
+    print(f"Epoch {epoch}: SHADOW TRUST")
+    for i in range(N):
+        print(f"    Process {i}: {trust[i]:.2f}")
+    print("\n---------------------------\n")
+
+    return trust
+
+
+# === New tuning constants ============================================
+LAMBDA_DECAY = 0.9                  # Beta decay per epoch (~10-epoch horizon)
+ALPHA_BETA_CAP = 200.0              # cap on alpha + beta (avoid saturation)
+ALPHA_BETA_MIN = 1.0                # floor: keeps Beta(1,1) prior alive
+BETA_HARD_PENALTY = 50.0            # added to beta on confirmed equivocation
+SMALL_COMMITTEE_DISCOUNT = 0.5      # weight haircut when only f+1 observers exist
+CONFIDENCE_SCALE_OBSERVED = 50      # 'observed' count -> confidence saturation
+ 
+# Per-metric shaping: (kind, x0, tau, weight)
+# kind = "pos" -> higher value is better (use shape_pos)
+# kind = "neg" -> lower value is better  (use shape_neg)
+METRIC_WEIGHTS = {
+    "echo_participation_rate":   ("pos", 0.6, 0.15, 1.0),
+    "q_echo_participation_rate": ("pos", 0.6, 0.15, 1.0),
+    "ready_participation_rate":  ("pos", 0.6, 0.15, 1.0),
+    "recovery_rate":             ("neg", 0.2, 0.10, 0.7),
+    "avg_echo_latency":          ("neg", BASELINE_ECHO_LAT * 1.5,  BASELINE_ECHO_LAT,  0.5),
+    "avg_q_echo_latency":        ("neg", BASELINE_QECHO_LAT * 1.5, BASELINE_QECHO_LAT, 0.5),
+    "avg_ready_latency":         ("neg", BASELINE_READY_LAT * 1.5, BASELINE_READY_LAT, 0.5),
+    "echo_jitter":               ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.3),
+    "q_echo_jitter":             ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.3),
+    "ready_jitter":              ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.3),
+}
+ 
+ 
+# === Helpers =========================================================
+ 
+def evidence_from_obs(obs: dict) -> tuple[float | None, float, bool]:
+    """
+    Turn one observer's view of one target in one epoch into a score in
+    [0, 1], an evidence weight, and an equivocation flag.
+ 
+    obs: {metric_name: scalar_value}  (already collapsed across broadcasts)
+    Returns (score, weight, equiv_flag). score is None when there is
+    nothing usable.
+    """
+    num = 0.0
+    den = 0.0
+    for metric, (kind, x0, tau, w) in METRIC_WEIGHTS.items():
+        v = obs.get(metric)
+        s = shape_pos(v, x0, tau) if kind == "pos" else shape_neg(v, x0, tau)
+        if s is None:
+            continue
+        num += w * s
+        den += w
+    if den == 0:
+        return None, 0.0, False
+ 
+    score = num / den
+    equiv_flag = (obs.get("equiv") or 0) >= 1
+ 
+    # Confidence proportional to # of broadcasts the observer based this on.
+    n_obs = obs.get("observed") or 0
+    confidence = min(1.0, n_obs / CONFIDENCE_SCALE_OBSERVED)
+    weight = den * (0.25 + 0.75 * confidence)
+ 
+    if equiv_flag:
+        # This observer is reporting target equivocated -> strong "bad"
+        # signal from this observer. Aggregation across observers will
+        # decide whether to believe it.
+        score = 0.0
+        weight = max(weight, 5.0)
+ 
+    return score, weight, equiv_flag
+ 
+ 
+def collapse_observer_metric_lists(epoch_data: dict) -> dict:
+    """
+    parse_observations gives a list of values per (observer, target, metric)
+    (one entry per broadcast in the epoch). Collapse each list to a single
+    scalar via median, so each observer expresses one opinion per
+    (target, metric) per epoch.
+
+    The "list" contains only ONE element, so this median does nothing.
+    """
+    result = defaultdict(lambda: defaultdict(dict))
+    for observer, by_target in epoch_data.items():
+        for target, by_metric in by_target.items():
+            for metric, values in by_metric.items():
+                if values:
+                    result[observer][target][metric] = float(np.median(values))
+    return result
+ 
+ 
+def trust_weighted_median(values: list[float], weights: list[float]) -> float | None:
+    """Smallest x such that the cumulative weight is at least half the total."""
+    if not values:
+        return None
+    total = sum(weights)
+    if total <= 0:
+        return None
+    pairs = sorted(zip(values, weights))
+    acc = 0.0
+    for v, w in pairs:
+        acc += w
+        if acc >= total / 2.0:
+            return v
+    return pairs[-1][0]
+ 
+ 
+def aggregate_target_for_epoch(per_observer: list[tuple[int, float, float, bool]],
+                               prev_rep: np.ndarray
+                               ) -> tuple[float | None, float, bool]:
+    """
+    per_observer: list of (observer_id, score, weight, equiv_flag) for one
+    target in one epoch.
+    Returns (target_score, target_evidence_weight, hard_equiv_flag).
+ 
+    Three regimes by observer count:
+      n >= 2f+1: trim f from each end, then trust-weighted mean.
+      n >= f+1:  trust-weighted median, halved evidence weight.
+      else:      drop (no usable signal).
+    """
+    if not per_observer:
+        return None, 0.0, False
+ 
+    # Equivocation: trip the hard flag only if a trust-weighted majority of
+    # observers report it -- a single Byzantine accuser cannot frame an honest
+    # target.
+    equiv_yes_w = sum(max(EPSILON_FLOOR, prev_rep[o])
+                      for o, _, _, eq in per_observer if eq)
+    equiv_total_w = sum(max(EPSILON_FLOOR, prev_rep[o])
+                        for o, _, _, _ in per_observer)
+    hard_equiv = equiv_total_w > 0 and (equiv_yes_w / equiv_total_w) > 0.5
+ 
+    n = len(per_observer)
+ 
+    if n >= 2 * F + 1:
+        sorted_obs = sorted(per_observer, key=lambda t: t[1])
+        kept = sorted_obs[F:n - F]
+        wnum = sum(max(EPSILON_FLOOR, prev_rep[o]) * s * w
+                   for o, s, w, _ in kept)
+        wden = sum(max(EPSILON_FLOOR, prev_rep[o]) * w
+                   for o, s, w, _ in kept)
+        if wden == 0:
+            return None, 0.0, hard_equiv
+        return wnum / wden, wden, hard_equiv
+ 
+    if n >= F + 1:
+        scores = [s for _, s, _, _ in per_observer]
+        wts    = [max(EPSILON_FLOOR, prev_rep[o]) * w
+                  for o, _, w, _ in per_observer]
+        s_med = trust_weighted_median(scores, wts)
+        total_w = sum(wts)
+        if s_med is None or total_w == 0:
+            return None, 0.0, hard_equiv
+        return s_med, SMALL_COMMITTEE_DISCOUNT * total_w, hard_equiv
+ 
+    return None, 0.0, hard_equiv
+
+
+def compute_reputation(parsed_observations: dict) -> np.ndarray:
     """
     Input: defaultdict(epoch -> target -> metric -> value)
     """
-    trust = np.full(N, 1 - (N / F), dtype=float)
-    for epoch in aggregated_observations:
-        for j in range(N):
-            agg_j = aggregated_observations[epoch].get(j, {})
-            if agg_j.get("equiv", 0) == 1:
-                trust[j] = 0.0
+    """
+    Iterate epochs in order, doing trust-weighted aggregation and a
+    discounted-Beta update.
+ 
+    parsed_observations: epoch -> observer -> target -> metric -> [values]
+                         (output of parse_observations)
+ 
+    Returns a length-N numpy array of reputations in [0, 1].
+
+    https://claude.ai/chat/9e265543-4498-40a2-bbdc-9b13d32e475f
+    """
+    alpha = np.ones(N, dtype=float)
+    beta  = np.ones(N, dtype=float)
+ 
+    for epoch in sorted(parsed_observations.keys()):
+        epoch_data = parsed_observations[epoch]
+ 
+        # Reputation snapshot used for this epoch's aggregation must be
+        # taken BEFORE we decay alpha/beta -- otherwise newcomers and
+        # under-observed honest nodes lose weight against Byzantines.
+        prev_rep = alpha / (alpha + beta)
+ 
+        # Decay first so that the new evidence below is added on top of
+        # the discounted prior. Equivalent to:
+        #   alpha_{t+1} = lambda * alpha_t + w * s
+        #   beta_{t+1}  = lambda * beta_t  + w * (1 - s)
+        alpha *= LAMBDA_DECAY
+        beta  *= LAMBDA_DECAY
+ 
+        if not epoch_data:
+            # No data this epoch: pure decay (mean is preserved, confidence
+            # shrinks). Still apply caps/floors below.
+            alpha = np.maximum(alpha, ALPHA_BETA_MIN)
+            beta  = np.maximum(beta,  ALPHA_BETA_MIN)
+            continue
+ 
+        collapsed = collapse_observer_metric_lists(epoch_data)
+ 
+        for target in range(N):
+            per_observer = []
+            for observer in collapsed:
+                if observer == target:
+                    continue
+                obs = collapsed[observer].get(target)
+                if not obs:
+                    continue
+                s, w, eq = evidence_from_obs(obs)
+                if s is None or w == 0:
+                    continue
+                per_observer.append((observer, s, w, eq))
+ 
+            s_target, w_target, hard_equiv = aggregate_target_for_epoch(
+                per_observer, prev_rep)
+ 
+            if s_target is None:
+                # No usable evidence on this target this epoch -> only
+                # the decay above applies. Reputation mean is preserved.
                 continue
-            
-            s_echo = shape_pos(aggregated_observations[epoch][j]["echo_participation_rate"], 0.75, 0.07)
-            s_qecho = shape_pos(aggregated_observations[epoch][j]["q_echo_participation_rate"], 0.75, 0.07)
-            s_ready = shape_pos(aggregated_observations[epoch][j]["ready_participation_rate"], 0.80, 0.05)
+ 
+            alpha[target] += w_target * s_target
+            beta[target]  += w_target * (1.0 - s_target)
+ 
+            if hard_equiv:
+                beta[target] += BETA_HARD_PENALTY
+ 
+        # Caps + floors
+        total = alpha + beta
+        over_cap = total > ALPHA_BETA_CAP
+        if np.any(over_cap):
+            scale = ALPHA_BETA_CAP / total[over_cap]
+            alpha[over_cap] *= scale
+            beta[over_cap]  *= scale
+        alpha = np.maximum(alpha, ALPHA_BETA_MIN)
+        beta  = np.maximum(beta,  ALPHA_BETA_MIN)
 
-            s_rec = shape_neg(aggregated_observations[epoch][j]["recovery_rate"], BASELINE_REC, 0.05)
-
-            s_lat_echo  = shape_neg(aggregated_observations[epoch][j]["avg_echo_latency"],  BASELINE_ECHO_LAT,  BASELINE_ECHO_LAT  * 0.5)
-            s_lat_qecho = shape_neg(aggregated_observations[epoch][j]["avg_q_echo_latency"], BASELINE_QECHO_LAT, BASELINE_QECHO_LAT * 0.5)
-            s_lat_ready = shape_neg(aggregated_observations[epoch][j]["avg_ready_latency"], BASELINE_READY_LAT, BASELINE_READY_LAT * 0.5)
-
-            s_jit_echo  = shape_neg(aggregated_observations[epoch][j]["echo_jitter"],  BASELINE_JIT, BASELINE_JIT * 0.7)
-            s_jit_qecho = shape_neg(aggregated_observations[epoch][j]["q_echo_jitter"], BASELINE_JIT, BASELINE_JIT * 0.7)
-            s_jit_ready = shape_neg(aggregated_observations[epoch][j]["ready_jitter"], BASELINE_JIT, BASELINE_JIT * 0.7)
-
-            components = [
-                # (score, weight)
-                (s_echo,      1.0),
-                (s_qecho,     1.0),
-                (s_ready,     1.2),  # most reliable, slightly higher weight
-                (s_rec,       0.8),  # statistical, not direct
-                (s_lat_echo,  0.3),
-                (s_lat_qecho, 0.3),
-                (s_lat_ready, 0.3),
-                (s_jit_echo,  0.2),
-                (s_jit_qecho, 0.2),
-                (s_jit_ready, 0.2),
-            ]
-
-            log_sum = 0.0
-            weight_sum = 0.0
-            for score, weight in components:
-                if score is None:
-                    continue                             # skip missing — don't penalize
-                score = max(score, 1e-6)                 # avoid log(0)
-                log_sum += weight * math.log(score)
-                weight_sum += weight
-
-            if weight_sum == 0:
-                trust[j] = 1 - (F / N)                       # nothing observed — use prior
-
-            raw_trust = math.exp(log_sum / weight_sum)
-
-            # ============================================================
-            # Confidence blending — cold-start handling
-            # ============================================================
-            observed = aggregated_observations[epoch][j]["observed"]
-            confidence = 1.0 - math.exp(-observed / CONFIDENCE_SCALE)
-            
-            trust[j] = confidence * raw_trust + (1 - confidence) * (1 - (F / N))
+        print(f"Epoch {epoch}")
+        print(f"    Alpha {alpha}")
+        print(f"    Beta {beta}\n")
+ 
+    trust = alpha / (alpha + beta)
+    
+    print("---------------------------\n")
+    print(f"Epoch {epoch}: PRIMARY TRUST")
+    for i in range(N):
+        print(f"    Process {i}: {trust[i]:.2f}")
+    print("\n---------------------------\n")
     return trust
 
 
 def prepare_data_and_get_reputation(observations: list[tuple[int, str, str, str]]) -> np.ndarray:
     parsed_observations = parse_observations(observations)
     aggregated_observations = aggregate_observations(parsed_observations)
-    return compute_reputation(aggregated_observations)
+
+    trust = compute_reputation(parsed_observations)
+
+    if SHOULD_SHADOW:
+        compute_reputation_v2(aggregated_observations)
+
+    return trust
 
 
 def hash_seed(*parts) -> int:
     h = hashlib.sha256("|".join(str(p) for p in parts).encode()).digest()[:4]
     return int.from_bytes(h, "big")
+
 
 def committee_sample(reputation: np.ndarray, seed: int) -> list[list[int]]:
     """Efraimidis-Spirakis weighted random sampling without replacement.
@@ -346,16 +705,32 @@ def committee_sample(reputation: np.ndarray, seed: int) -> list[list[int]]:
         committees.append(mask)
     return committees
 
+
 def get_best_committee(reputation: np.ndarray, model: xgb.XGBRegressor, seed: int, epoch: int) -> list[int]:
     """
     Generate NUMBER_OF_COMMITTEES committees based on the processes' reputation.
     Evaluate committees performance using the XGBoost model.
+    Print each committee followed by its predicted latency.
     """
     candidate_committees = committee_sample(reputation, hash_seed(seed, epoch))
     X_candidates = np.array(candidate_committees, dtype=float)
     predicted_latencies = model.predict(X_candidates)
 
-    return candidate_committees[np.argmin(predicted_latencies)]
+    print(f"Generated {NUMBER_OF_COMMITTEES} committees: \n")
+    
+    for committee, latency in zip(candidate_committees, predicted_latencies):
+        print(f"Committee: {committee} -> Predicted latency: {latency:.4f}")
+
+    print("\n---------------------------\n")
+
+    best_committee_idx = np.argmin(predicted_latencies)
+    best_committee = candidate_committees[best_committee_idx]
+    best_predicted_latency = predicted_latencies[best_committee_idx]
+    
+    print(f"Selecting {best_committee} that yielded a predicted latency of {best_predicted_latency:.3f}")
+    print("\n---------------------------\n")
+    
+    return best_committee
 
 def run_pipeline(learning_dir: str, window_size: int, seed: int) -> list[int]:
     rng = np.random.default_rng(seed=seed)

@@ -133,6 +133,7 @@ var learners = map[string]learnerInfo{
 	"ridgerl":     {name: "ridgerl", scriptName: "learning_linear_regression.py", label: "ridge regression (UCB)"},
 	"boosted":     {name: "boosted", scriptName: "learning_boosted.py", label: "XGBoost"},
 	"ts":          {name: "ts", scriptName: "learning_ts.py", label: "Ts"},
+	"final":       {name: "final", scriptName: "final_learning.py", label: "final"},
 }
 
 type BaseData struct {
@@ -492,7 +493,7 @@ func writeEmptyObservationsCSV(path string) error {
 func RunLearningAlgorithm(learner learnerInfo, baseData BaseData) (LearningOutput, error) {
 	fmt.Printf("[Step 5] Running %s (window=%d)...\n\n", learner.label, windowSize)
 	var pyCmd *exec.Cmd
-	if learner.name == "boosted" || learner.name == "ts" {
+	if learner.name == "boosted" || learner.name == "ts" || learner.name == "final" {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, "--learning_dir", baseData.learningDir, "--window_size", fmt.Sprintf("%d", windowSize), "--n", fmt.Sprintf("%d", N), "--f", fmt.Sprintf("%d", F), "--seed", fmt.Sprintf("%d", seed))
 	} else if learner.name == "ridgerl" {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, "10")
