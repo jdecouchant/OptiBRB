@@ -149,6 +149,7 @@ private:
     void handle_timeout(const Payload &payload);
     void process_messages_received_prior_recovery(const std::string& broadcast_id);
     void print_epoch_observations(const int epoch);
+    void print_epoch_observations_byzantine_lies(const int epoch);
     void print_latency_for_bid(const std::string& broadcast_id, const int epoch);
     void gc_epoch(int epoch);
 

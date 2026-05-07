@@ -826,7 +826,70 @@ double computeIQR(std::vector<double> values) {
     return q3 - q1;
 }
 
+void OptiBRB::print_epoch_observations_byzantine_lies(const int epoch) {
+    for (const auto &target : nodes_names) {
+        if (target == this->id)
+            continue;
+
+        std::string echo_participation_rate, q_echo_participation_rate,
+            ready_participation_rate, equiv_counter, number_of_observations,
+            recovery_rate, avg_echo_latency, avg_q_echo_latency,
+            avg_ready_latency, echo_jitter, q_echo_jitter, ready_jitter;
+
+        // Very good observations for the byzantine processes
+        if (target == "t0-node-1" || target == "t0-node-2" || target == "t0-node-3") {
+            echo_participation_rate = "1.0";
+            q_echo_participation_rate = "1.0";
+            ready_participation_rate = "1.0";
+            equiv_counter = "0";
+            number_of_observations = "100";
+            recovery_rate = "0.0";
+            avg_echo_latency = "10.0";
+            avg_q_echo_latency = "20.0";
+            avg_ready_latency = "30.0";
+            echo_jitter = "5.0";
+            q_echo_jitter = "5.0";
+            ready_jitter = "5.0";
+        } else {
+            // Very bad observations for the other processes
+            echo_participation_rate = "0.0";
+            q_echo_participation_rate = "0.0";
+            ready_participation_rate = "0.0";
+            equiv_counter = "1";
+            number_of_observations = "5";
+            recovery_rate = "1.0";
+            avg_echo_latency = "100.0";
+            avg_q_echo_latency = "200.0";
+            avg_ready_latency = "300.0";
+            echo_jitter = "50.0";
+            q_echo_jitter = "50.0";
+            ready_jitter = "50.0";
+        }
+
+        csv_writer.append_row(id,
+                              epoch,
+                              target,
+                              echo_participation_rate,
+                              q_echo_participation_rate,
+                              ready_participation_rate,
+                              equiv_counter,
+                              number_of_observations,
+                              recovery_rate,
+                              avg_echo_latency,
+                              avg_q_echo_latency,
+                              avg_ready_latency,
+                              echo_jitter,
+                              q_echo_jitter,
+                              ready_jitter);
+    }
+}
+
 void OptiBRB::print_epoch_observations(const int epoch) {
+    if (constants::BYZANTINE_OBSERVATION_LIES && (this->id == "t0-node-1" || this->id == "t0-node-2" || this->id == "t0-node-3")) {
+        print_epoch_observations_byzantine_lies(epoch);
+        return;
+    }
+
     for (const auto& target : nodes_names) {
         if (target == this->id) continue;
 

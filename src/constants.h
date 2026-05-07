@@ -53,6 +53,8 @@ namespace constants {
 
     constexpr const char* PAYLOAD_4BYTES = "AAAA";
     constexpr const char* PAYLOAD_16BYTES = "AAAAAAAAAAAAAAAA";
+
+    constexpr bool BYZANTINE_OBSERVATION_LIES = false;
 }
 
 #endif // CONSTANTS_H
