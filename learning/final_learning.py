@@ -18,7 +18,7 @@ LEARNING_DIR = None
 SHOULD_SHADOW = True
 BOOTSTRAPPING_THRESHOLD = 5
 EPSILON_FLOOR = 0.05
-NUMBER_OF_COMMITTEES = 1
+NUMBER_OF_COMMITTEES = 50
 ALL_METRICS = (
     "echo_participation_rate",
     "q_echo_participation_rate",
