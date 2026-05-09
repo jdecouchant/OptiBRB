@@ -282,6 +282,8 @@ func runLearningLoop(committee []int, baseData BaseData) {
 		fmt.Printf("Byzantine     : none\n")
 	}
 	fmt.Println()
+	
+	clearTrustLogs(baseData.learningDir)
 
 	for epoch := 0; epoch < numIterations; epoch++ {
 		updateByzantineNodes(epoch)
@@ -292,6 +294,7 @@ func runLearningLoop(committee []int, baseData BaseData) {
 		RunProtocol(startTime, baseData.testDir)
 
 		MoveObservationsAndConfigToExpectedDir(epoch, committee, baseData, startTime)
+
 
 		output, err := RunLearningAlgorithm(learner, baseData)
 		if err != nil {
@@ -306,6 +309,13 @@ func runLearningLoop(committee []int, baseData BaseData) {
 func fatalf(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "FATAL: "+format+"\n", args...)
 	os.Exit(1)
+}
+
+func clearTrustLogs(learningDir string) {
+	trustScores := filepath.Join(learningDir, "trust_scores.csv")
+	if err := os.Remove(trustScores); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Printf("  ⚠ could not remove %s: %v\n", trustScores, err)
+	}
 }
 
 func updateByzantineNodes(epoch int) {

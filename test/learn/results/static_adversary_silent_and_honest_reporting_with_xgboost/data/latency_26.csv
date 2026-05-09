@@ -1,0 +1,8 @@
+process,broadcast_id,latency_ms
+node-0,node-8:0,10081.00
+node-10,node-8:0,10081.13
+node-11,node-8:0,10081.24
+node-4,node-8:0,10080.98
+node-5,node-8:0,10070.20
+node-8,node-8:0,10132.14
+node-9,node-8:0,10081.62

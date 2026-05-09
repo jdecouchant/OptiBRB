@@ -166,7 +166,7 @@ OptiBRB::OptiBRB(std::string &id,
         }
     });
 
-    const double wait_time = replica_id + 3.0;
+    const double wait_time = 3.0;
     this->startup_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, wait_time](salticidae::TimerEvent &) {
         this->broadcast_timer->add(wait_time);
     });

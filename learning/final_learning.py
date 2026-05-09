@@ -11,11 +11,14 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
+# Set in main(); used for trust_scores.csv output.
+LEARNING_DIR = None
+
 # CONSTANTS
 SHOULD_SHADOW = True
 BOOTSTRAPPING_THRESHOLD = 5
 EPSILON_FLOOR = 0.05
-NUMBER_OF_COMMITTEES = 10
+NUMBER_OF_COMMITTEES = 1
 ALL_METRICS = (
     "echo_participation_rate",
     "q_echo_participation_rate",
@@ -142,6 +145,10 @@ def prepare_data_and_train_xgboost(observations: list[tuple[int, str, str, str]]
 
     X = np.array(X_rows, dtype=float)
     y = np.array(y_values)
+
+    # During experiments, we saw that XGBoost started predicted negative latencies (even though training data was positive)
+    # Solution - https://datascience.stackexchange.com/questions/82851/negative-values-in-xgboost-regression#:~:text=Would%20mapping%20positive,rather%20than%20numerically
+    y = np.log(y + 1)
 
     model = xgb.XGBRegressor(n_estimators=500, max_depth=3, learning_rate=0.03)
     model.fit(X, y)
@@ -436,13 +443,13 @@ METRIC_WEIGHTS = {
     "echo_participation_rate":   ("pos", 0.6, 0.15, 1.0),
     "q_echo_participation_rate": ("pos", 0.6, 0.15, 1.0),
     "ready_participation_rate":  ("pos", 0.6, 0.15, 1.0),
-    "recovery_rate":             ("neg", 0.2, 0.10, 0.7),
+    "recovery_rate":             ("neg", 0.2, 0.10, 1.5),
     "avg_echo_latency":          ("neg", BASELINE_ECHO_LAT * 1.5,  BASELINE_ECHO_LAT,  0.5),
     "avg_q_echo_latency":        ("neg", BASELINE_QECHO_LAT * 1.5, BASELINE_QECHO_LAT, 0.5),
     "avg_ready_latency":         ("neg", BASELINE_READY_LAT * 1.5, BASELINE_READY_LAT, 0.5),
-    "echo_jitter":               ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.3),
-    "q_echo_jitter":             ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.3),
-    "ready_jitter":              ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.3),
+    "echo_jitter":               ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.5),
+    "q_echo_jitter":             ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.5),
+    "ready_jitter":              ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.5),
 }
  
  
@@ -580,8 +587,7 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
     Iterate epochs in order, doing trust-weighted aggregation and a
     discounted-Beta update.
  
-    parsed_observations: epoch -> observer -> target -> metric -> [values]
-                         (output of parse_observations)
+    parsed_observations: epoch -> observer -> target -> metric -> value
  
     Returns a length-N numpy array of reputations in [0, 1].
 
@@ -650,18 +656,28 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
             beta[over_cap]  *= scale
         alpha = np.maximum(alpha, ALPHA_BETA_MIN)
         beta  = np.maximum(beta,  ALPHA_BETA_MIN)
-
-        print(f"Epoch {epoch}")
-        print(f"    Alpha {alpha}")
-        print(f"    Beta {beta}\n")
  
+    # After computing the alpha/beta for the past epochs within the sliding window,
+    # compute the trust.
     trust = alpha / (alpha + beta)
+
+    # Save the trust to file.
+    if LEARNING_DIR:
+        epoch = sorted(parsed_observations.keys())[-1]
+        trust_scores_path = os.path.join(LEARNING_DIR, "trust_scores.csv")
+        write_header = not os.path.exists(trust_scores_path)
+        with open(trust_scores_path, "a", newline="") as fh:
+            w = csv.writer(fh)
+            if write_header:
+                w.writerow(["epoch"] + [f"node_{i}" for i in range(N)])
+            w.writerow([epoch] + [float(x) for x in trust.tolist()])
     
-    print("---------------------------\n")
-    print(f"Epoch {epoch}: PRIMARY TRUST")
-    for i in range(N):
-        print(f"    Process {i}: {trust[i]:.2f}")
-    print("\n---------------------------\n")
+    # print("---------------------------\n")
+    # print(f"Epoch {epoch}: PRIMARY TRUST")
+    # for i in range(N):
+    #     print(f"    Process {i}: {trust[i]:.2f}")
+    # print("\n---------------------------\n")
+
     return trust
 
 
@@ -716,6 +732,10 @@ def get_best_committee(reputation: np.ndarray, model: xgb.XGBRegressor, seed: in
     X_candidates = np.array(candidate_committees, dtype=float)
     predicted_latencies = model.predict(X_candidates)
 
+    # During experiments, we saw that XGBoost started predicted negative latencies (even though training data was positive)
+    # Solution - https://datascience.stackexchange.com/questions/82851/negative-values-in-xgboost-regression#:~:text=Would%20mapping%20positive,rather%20than%20numerically
+    predicted_latencies = np.exp(predicted_latencies) - 1
+
     print(f"Generated {NUMBER_OF_COMMITTEES} committees: \n")
     
     for committee, latency in zip(candidate_committees, predicted_latencies):
@@ -767,11 +787,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--seed", type=int, default=42, help="seed for the numpy RNG")
     args = parser.parse_args(argv)
     
-    global N, F, Q
+    global N, F, Q, LEARNING_DIR
     N = args.n
     F = args.f
     Q = int(np.ceil((N + F + 1) / 2))
     assert N >= 3 * F + 1, "N needs to be at least 3f+1. Failing."
+    LEARNING_DIR = args.learning_dir
 
     committee = run_pipeline(args.learning_dir, args.window_size, args.seed)
     print(f"Suggested committee: {format_committee(committee)}")
