@@ -249,7 +249,6 @@ def aggregate_observations(observations):
 def sigmoid(z):
     return 1.0 / (1.0 + math.exp(-z))
 
-
 def shape_pos(x, x0, tau):
     """Higher x → higher score. For participation rates."""
     if x is None or math.isnan(x):
@@ -434,7 +433,15 @@ ALPHA_BETA_CAP = 200.0              # cap on alpha + beta (avoid saturation)
 ALPHA_BETA_MIN = 1.0                # floor: keeps Beta(1,1) prior alive
 BETA_HARD_PENALTY = 50.0            # added to beta on confirmed equivocation
 SMALL_COMMITTEE_DISCOUNT = 0.5      # weight haircut when only f+1 observers exist
-CONFIDENCE_SCALE_OBSERVED = 50      # 'observed' count -> confidence saturation
+
+# This parameter should be tuned based on the number of messages brb-delivered within an epoch.
+# A process can observe from 0 to 4 messages from a process for a broadcast id.
+# The total number of observations is the previous number multiplied by the number of messages brb-delivered within an epoch.
+# For a message-bound epoch (i.e., an epoch is 10 messages brb-delivered), then this number is easy to compute
+# For a time-bound epoch (i.e., an epoch is 60 seconds long), then this number is quite hard to compute, because
+#   the number of messages brb-delivered within an epoch depends on the inter-process latency,
+#   processing speed of the processes etc.
+CONFIDENCE_SCALE_OBSERVED = 50
  
 # Per-metric shaping: (kind, x0, tau, weight)
 # kind = "pos" -> higher value is better (use shape_pos)
@@ -481,8 +488,8 @@ def evidence_from_obs(obs: dict) -> tuple[float | None, float, bool]:
  
     # Confidence proportional to # of broadcasts the observer based this on.
     n_obs = obs.get("observed") or 0
-    confidence = min(1.0, n_obs / CONFIDENCE_SCALE_OBSERVED)
-    weight = den * (0.25 + 0.75 * confidence)
+    # confidence = min(1.0, n_obs / CONFIDENCE_SCALE_OBSERVED)
+    weight = den * n_obs
  
     if equiv_flag:
         # This observer is reporting target equivocated -> strong "bad"
@@ -508,6 +515,7 @@ def collapse_observer_metric_lists(epoch_data: dict) -> dict:
         for target, by_metric in by_target.items():
             for metric, values in by_metric.items():
                 if values:
+                    # There should be only one element, so the median is not useful.
                     result[observer][target][metric] = float(np.median(values))
     return result
  
@@ -561,7 +569,7 @@ def aggregate_target_for_epoch(per_observer: list[tuple[int, float, float, bool]
         wnum = sum(max(EPSILON_FLOOR, prev_rep[o]) * s * w
                    for o, s, w, _ in kept)
         wden = sum(max(EPSILON_FLOOR, prev_rep[o]) * w
-                   for o, s, w, _ in kept)
+                   for o, _, w, _ in kept)
         if wden == 0:
             return None, 0.0, hard_equiv
         return wnum / wden, wden, hard_equiv
@@ -618,6 +626,7 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
             beta  = np.maximum(beta,  ALPHA_BETA_MIN)
             continue
  
+        # NO-OP in this context.
         collapsed = collapse_observer_metric_lists(epoch_data)
  
         for target in range(N):
@@ -651,6 +660,7 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
         total = alpha + beta
         over_cap = total > ALPHA_BETA_CAP
         if np.any(over_cap):
+            print(f"[WARN] Alpha + Beta for at least one process went over {ALPHA_BETA_CAP} - {total[over_cap]}")
             scale = ALPHA_BETA_CAP / total[over_cap]
             alpha[over_cap] *= scale
             beta[over_cap]  *= scale
@@ -670,7 +680,7 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
             w = csv.writer(fh)
             if write_header:
                 w.writerow(["epoch"] + [f"node_{i}" for i in range(N)])
-            w.writerow([epoch] + [float(x) for x in trust.tolist()])
+            w.writerow([epoch] + [f"{float(x):.3f}" for x in trust.tolist()])
     
     # print("---------------------------\n")
     # print(f"Epoch {epoch}: PRIMARY TRUST")
@@ -722,47 +732,64 @@ def committee_sample(reputation: np.ndarray, seed: int) -> list[list[int]]:
     return committees
 
 
-def get_best_committee(reputation: np.ndarray, model: xgb.XGBRegressor, seed: int, epoch: int) -> list[int]:
-    """
-    Generate NUMBER_OF_COMMITTEES committees based on the processes' reputation.
-    Evaluate committees performance using the XGBoost model.
-    Print each committee followed by its predicted latency.
-    """
-    candidate_committees = committee_sample(reputation, hash_seed(seed, epoch))
-    X_candidates = np.array(candidate_committees, dtype=float)
-    predicted_latencies = model.predict(X_candidates)
+# def get_best_committee(reputation: np.ndarray, model: xgb.XGBRegressor, seed: int, epoch: int) -> list[int]:
+#     """
+#     Generate NUMBER_OF_COMMITTEES committees based on the processes' reputation.
+#     Evaluate committees performance using the XGBoost model.
+#     Print each committee followed by its predicted latency.
+#     """
+#     candidate_committees = committee_sample(reputation, hash_seed(seed, epoch))
+#     X_candidates = np.array(candidate_committees, dtype=float)
+#     predicted_latencies = model.predict(X_candidates)
 
-    # During experiments, we saw that XGBoost started predicted negative latencies (even though training data was positive)
-    # Solution - https://datascience.stackexchange.com/questions/82851/negative-values-in-xgboost-regression#:~:text=Would%20mapping%20positive,rather%20than%20numerically
-    predicted_latencies = np.exp(predicted_latencies) - 1
+#     # During experiments, we saw that XGBoost started predicted negative latencies (even though training data was positive)
+#     # Solution - https://datascience.stackexchange.com/questions/82851/negative-values-in-xgboost-regression#:~:text=Would%20mapping%20positive,rather%20than%20numerically
+#     predicted_latencies = np.exp(predicted_latencies) - 1
 
-    print(f"Generated {NUMBER_OF_COMMITTEES} committees: \n")
+#     print(f"Generated {NUMBER_OF_COMMITTEES} committees: \n")
     
-    for committee, latency in zip(candidate_committees, predicted_latencies):
-        print(f"Committee: {committee} -> Predicted latency: {latency:.4f}")
+#     for committee, latency in zip(candidate_committees, predicted_latencies):
+#         print(f"Committee: {committee} -> Predicted latency: {latency:.4f}")
 
-    print("\n---------------------------\n")
+#     print("\n---------------------------\n")
 
-    best_committee_idx = np.argmin(predicted_latencies)
-    best_committee = candidate_committees[best_committee_idx]
-    best_predicted_latency = predicted_latencies[best_committee_idx]
+#     best_committee_idx = np.argmin(predicted_latencies)
+#     best_committee = candidate_committees[best_committee_idx]
+#     best_predicted_latency = predicted_latencies[best_committee_idx]
     
-    print(f"Selecting {best_committee} that yielded a predicted latency of {best_predicted_latency:.3f}")
-    print("\n---------------------------\n")
+#     print(f"Selecting {best_committee} that yielded a predicted latency of {best_predicted_latency:.3f}")
+#     print("\n---------------------------\n")
     
-    return best_committee
+#     return best_committee
+
+BETA_PRIOR_0 = 0.3
+def get_best_committee(reputation, model, seed, epoch, rng):
+    candidates = committee_sample(reputation, hash_seed(seed, epoch))
+    X_candidates = np.array(candidates, dtype=float)
+
+    # Was: predicted = np.exp(model.predict(X_candidates)) - 1
+    # Now: stay in log space so we can add the prior penalty additively.
+    log_pred = model.predict(X_candidates)             # log(latency + 1)
+
+    # Prior cost per committee = sum of -log(trust_i) for i in committee.
+    # High-trust committees ≈ 0; one Byzantine (trust≈0.03) adds ~3.5.
+    trust = np.maximum(reputation, EPSILON_FLOOR)
+    log_neg_trust = -np.log(trust)
+    prior_cost = X_candidates @ log_neg_trust
+
+    # πBO decay: prior dominates early, surrogate takes over with experience.
+    t = max(1, epoch - BOOTSTRAPPING_THRESHOLD + 1)
+    beta_t = BETA_PRIOR_0 / t
+
+    acq = log_pred + beta_t * prior_cost               # both cost-like; argmin
+    return candidates[int(np.argmin(acq))]
+
 
 def run_pipeline(learning_dir: str, window_size: int, seed: int) -> list[int]:
     rng = np.random.default_rng(seed=seed)
     observations = get_epoch_files(learning_dir)
     if not observations:
         raise ValueError(f"no observations found in {learning_dir}")
-
-    n_epochs = len(observations)
-    current_epoch = observations[-1][0]
-    if current_epoch < BOOTSTRAPPING_THRESHOLD - 1:
-        print(f"Bootstrapping period. Current epoch {current_epoch} < {BOOTSTRAPPING_THRESHOLD} (BOOTSTRAPPING_THRESHOLD).")
-        return generate_bootstrap_committee(n_epochs, rng)
 
     # Keep the observations within the current window.
     observations = observations[-window_size:]
@@ -773,8 +800,16 @@ def run_pipeline(learning_dir: str, window_size: int, seed: int) -> list[int]:
     # 2. Prepare local observations and execute the reputation system.
     reputation = prepare_data_and_get_reputation(observations)
 
-    # 3. Get best committee for the next epoch
-    best_committee = get_best_committee(reputation, model, seed, current_epoch)
+    # 3. Compute reputation. If we are still in bootstrapping period,
+    # generate committee at ranom. Otherwise, generate based on the computed trust.
+    n_epochs = len(observations)
+    current_epoch = observations[-1][0]
+    if current_epoch < BOOTSTRAPPING_THRESHOLD - 1:
+        print(f"Bootstrapping period. Current epoch {current_epoch} < {BOOTSTRAPPING_THRESHOLD} (BOOTSTRAPPING_THRESHOLD).")
+        return generate_bootstrap_committee(n_epochs, rng)
+
+    # 4. Get best committee for the next epoch
+    best_committee = get_best_committee(reputation, model, seed, current_epoch, rng)
 
     return best_committee
 

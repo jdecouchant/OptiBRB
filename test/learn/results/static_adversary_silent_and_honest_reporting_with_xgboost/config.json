@@ -7,7 +7,7 @@
     "learner_name": "final",
     "exploration_epochs": 5,
     "num_iterations": 30,
-    "window_size": 20,
+    "window_size": 10,
     "seed": 0,
     "run_consensus": false,
     "byzantine_nodes": {
