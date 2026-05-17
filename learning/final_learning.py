@@ -782,6 +782,13 @@ def get_best_committee(reputation, model, seed, epoch, rng):
     beta_t = BETA_PRIOR_0 / t
 
     acq = log_pred + beta_t * prior_cost               # both cost-like; argmin
+
+    # Print each candidate committee followed by its acq score
+    print(f"Generated {len(candidates)} candidate committees with acquisition scores:\n")
+    for committee, acq_score in zip(candidates, acq):
+        print(f"Committee: {committee} -> Acquisition score: {acq_score:.4f}")
+    print("\n---------------------------\n")
+
     return candidates[int(np.argmin(acq))]
 
 
