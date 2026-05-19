@@ -42,6 +42,8 @@ var (
 
 	throughputSweep []int
 	fixedCommittee  []int
+
+	driftDetection bool
 )
 
 type NetworkConfig struct {
@@ -67,6 +69,7 @@ type RunConfig struct {
 	Network                []*NetworkConfig `json:"network"`
 	ThroughputSweep        []int            `json:"throughput_sweep"`
 	FixedCommittee         []int            `json:"fixed_committee"`
+	DriftDetection         bool             `json:"drift_detection"`
 }
 
 func loadRunConfig(path string) {
@@ -91,6 +94,7 @@ func loadRunConfig(path string) {
 	numIterations = cfg.NumIterations
 	windowSize = cfg.WindowSize
 	seed = cfg.Seed
+	driftDetection = cfg.DriftDetection
 	switchEpoch = cfg.SwitchEpoch
 	runConsensus = cfg.RunConsensus
 	byzantineNodes = cfg.ByzantineNodes
@@ -282,7 +286,7 @@ func runLearningLoop(committee []int, baseData BaseData) {
 		fmt.Printf("Byzantine     : none\n")
 	}
 	fmt.Println()
-	
+
 	clearTrustLogs(baseData.learningDir)
 
 	for epoch := 0; epoch < numIterations; epoch++ {
@@ -294,7 +298,6 @@ func runLearningLoop(committee []int, baseData BaseData) {
 		RunProtocol(startTime, baseData.testDir)
 
 		MoveObservationsAndConfigToExpectedDir(epoch, committee, baseData, startTime)
-
 
 		output, err := RunLearningAlgorithm(learner, baseData)
 		if err != nil {
@@ -503,7 +506,9 @@ func writeEmptyObservationsCSV(path string) error {
 func RunLearningAlgorithm(learner learnerInfo, baseData BaseData) (LearningOutput, error) {
 	fmt.Printf("[Step 5] Running %s (window=%d)...\n\n", learner.label, windowSize)
 	var pyCmd *exec.Cmd
-	if learner.name == "boosted" || learner.name == "ts" || learner.name == "final" {
+	if learner.name == "final" {
+		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, "--learning_dir", baseData.learningDir, "--window_size", fmt.Sprintf("%d", windowSize), "--n", fmt.Sprintf("%d", N), "--f", fmt.Sprintf("%d", F), "--seed", fmt.Sprintf("%d", seed), "--drift_detection", fmt.Sprintf("%t", driftDetection))
+	} else if learner.name == "boosted" || learner.name == "ts" {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, "--learning_dir", baseData.learningDir, "--window_size", fmt.Sprintf("%d", windowSize), "--n", fmt.Sprintf("%d", N), "--f", fmt.Sprintf("%d", F), "--seed", fmt.Sprintf("%d", seed))
 	} else if learner.name == "ridgerl" {
 		pyCmd = exec.Command(baseData.pythonBin, baseData.pythonScript, baseData.learningDir, "10")

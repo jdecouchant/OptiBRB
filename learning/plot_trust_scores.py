@@ -133,7 +133,7 @@ def main(argv: list[str]) -> int:
 
     plt.xlabel("Epoch Count")
     plt.ylabel("Reputation Value (R)")
-    plt.grid(True, axis="y", alpha=0.3, linewidth=0.8)
+    plt.grid(True, axis="both", alpha=0.3, linewidth=0.8)
     ax = plt.gca()
     ax.spines["left"].set_visible(False)
     ax.spines["right"].set_visible(False)

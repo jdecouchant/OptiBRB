@@ -11,8 +11,22 @@ from collections import defaultdict
 import numpy as np
 import pandas as pd
 
+import pickle
+from dataclasses import dataclass, field
+
 # Set in main(); used for trust_scores.csv output.
 LEARNING_DIR = None
+
+
+def _parse_bool(value: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on", "t", "y"}:
+        return True
+    if normalized in {"0", "false", "no", "off", "f", "n"}:
+        return False
+    raise argparse.ArgumentTypeError(f"invalid boolean: {value!r}")
 
 # CONSTANTS
 SHOULD_SHADOW = True
@@ -40,6 +54,17 @@ BASELINE_QECHO_LAT = 80.0
 BASELINE_READY_LAT = 120.0
 BASELINE_JIT = 30.0
 CONFIDENCE_SCALE = 50                # observations to reach ~63% confidence
+
+# === Drift detection ============================================
+# After each epoch e, train XGBoost on [e-W, .., e-1], predict latency
+# for the committee used in e, compare to registered median latency.
+# Relative error > threshold => drift; reactive window + πBO reset follow.
+#
+# State persisted to <learning_dir>/drift_state.pkl. Legacy pht_state.pkl
+# is migrated on load.
+DRIFT_STATE_FILE = "drift_state.pkl"
+DRIFT_LEGACY_STATE_FILE = "pht_state.pkl"
+DRIFT_REL_ERROR_THRESHOLD = 0.10
 
 
 def format_committee(committee: list[int]) -> list[str]:
@@ -153,6 +178,11 @@ def prepare_data_and_train_xgboost(observations: list[tuple[int, str, str, str]]
     model = xgb.XGBRegressor(n_estimators=500, max_depth=3, learning_rate=0.03)
     model.fit(X, y)
     return model
+
+
+def predict_latency_ms(model: xgb.XGBRegressor, committee: list[int]) -> float:
+    log_y = model.predict(np.array([committee], dtype=float))[0]
+    return float(np.exp(log_y) - 1)
 
 
 def parse_node_idx(s: str):
@@ -487,9 +517,12 @@ def evidence_from_obs(obs: dict) -> tuple[float | None, float, bool]:
     equiv_flag = (obs.get("equiv") or 0) >= 1
  
     # Confidence proportional to # of broadcasts the observer based this on.
+    # This is incorrect. What happens if the byzantine processes are silent. THere are not going to be any
+    # messages received by an honest process from a byzantine process.
+    # Keep the weight only based on the sum of the weights that participated to get the score for this process.
     n_obs = obs.get("observed") or 0
     # confidence = min(1.0, n_obs / CONFIDENCE_SCALE_OBSERVED)
-    weight = den * n_obs
+    weight = den
  
     if equiv_flag:
         # This observer is reporting target equivocated -> strong "bad"
@@ -612,13 +645,6 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
         # under-observed honest nodes lose weight against Byzantines.
         prev_rep = alpha / (alpha + beta)
  
-        # Decay first so that the new evidence below is added on top of
-        # the discounted prior. Equivalent to:
-        #   alpha_{t+1} = lambda * alpha_t + w * s
-        #   beta_{t+1}  = lambda * beta_t  + w * (1 - s)
-        alpha *= LAMBDA_DECAY
-        beta  *= LAMBDA_DECAY
- 
         if not epoch_data:
             # No data this epoch: pure decay (mean is preserved, confidence
             # shrinks). Still apply caps/floors below.
@@ -648,10 +674,11 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
             if s_target is None:
                 # No usable evidence on this target this epoch -> only
                 # the decay above applies. Reputation mean is preserved.
+                print(f"[INFO] Epoch {epoch}, target {target}: No usable evidence for reputation update; no alpha/beta decay.")
                 continue
  
-            alpha[target] += w_target * s_target
-            beta[target]  += w_target * (1.0 - s_target)
+            alpha[target] = LAMBDA_DECAY * alpha[target] + w_target * s_target
+            beta[target] = LAMBDA_DECAY * beta[target] + w_target * (1.0 - s_target)
  
             if hard_equiv:
                 beta[target] += BETA_HARD_PENALTY
@@ -660,7 +687,8 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
         total = alpha + beta
         over_cap = total > ALPHA_BETA_CAP
         if np.any(over_cap):
-            print(f"[WARN] Alpha + Beta for at least one process went over {ALPHA_BETA_CAP} - {total[over_cap]}")
+            indices = np.where(over_cap)[0]
+            print(f"[WARN] Alpha + Beta for processes {indices.tolist()} went over {ALPHA_BETA_CAP} - {total[over_cap]}")
             scale = ALPHA_BETA_CAP / total[over_cap]
             alpha[over_cap] *= scale
             beta[over_cap]  *= scale
@@ -763,7 +791,7 @@ def committee_sample(reputation: np.ndarray, seed: int) -> list[list[int]]:
 #     return best_committee
 
 BETA_PRIOR_0 = 0.3
-def get_best_committee(reputation, model, seed, epoch, rng):
+def get_best_committee(reputation, model, seed, epoch, drift_epoch: int | None = None):
     candidates = committee_sample(reputation, hash_seed(seed, epoch))
     X_candidates = np.array(candidates, dtype=float)
 
@@ -777,48 +805,164 @@ def get_best_committee(reputation, model, seed, epoch, rng):
     log_neg_trust = -np.log(trust)
     prior_cost = X_candidates @ log_neg_trust
 
-    # πBO decay: prior dominates early, surrogate takes over with experience.
-    t = max(1, epoch - BOOTSTRAPPING_THRESHOLD + 1)
+    # πBO decay timer. When we're reacting to a drift, reset the clock to the
+    # drift epoch so the prior dominates again — mirrors the post-bootstrap
+    # regime where the surrogate hasn't earned trust yet under the new dist.
+    if drift_epoch is not None:
+        t = max(1, epoch - drift_epoch + 1)
+    else:
+        t = max(1, epoch - BOOTSTRAPPING_THRESHOLD + 1)
     beta_t = BETA_PRIOR_0 / t
 
     acq = log_pred + beta_t * prior_cost               # both cost-like; argmin
 
-    # Print each candidate committee followed by its acq score
-    print(f"Generated {len(candidates)} candidate committees with acquisition scores:\n")
-    for committee, acq_score in zip(candidates, acq):
-        print(f"Committee: {committee} -> Acquisition score: {acq_score:.4f}")
+    # Print each candidate with its acquisition value
+    print(f"Generated {len(candidates)} committees and their acquisition values (acq). The value of t is {t}.\n")
+    for i, (committee, acq_val, log_pred_val, prior_cost_val) in enumerate(zip(candidates, acq, log_pred, prior_cost)):
+        print(f"Committee {i}: {committee} -> log_pred: {log_pred_val:.2f}, beta_t: {beta_t:.2f}, prior_cost: {prior_cost_val:.2f}, acq: {acq_val:.6f}")
     print("\n---------------------------\n")
 
     return candidates[int(np.argmin(acq))]
 
 
-def run_pipeline(learning_dir: str, window_size: int, seed: int) -> list[int]:
+@dataclass
+class DriftState:
+    processed_epochs: set = field(default_factory=set)
+    last_drift_epoch: int = -1
+    last_drift_signal: str | None = None   # "latency"
+
+    @classmethod
+    def load(cls, learning_dir: str) -> "DriftState":
+        candidates = [
+            os.path.join(learning_dir, DRIFT_STATE_FILE),
+            os.path.join(learning_dir, DRIFT_LEGACY_STATE_FILE),
+        ]
+        for path in candidates:
+            if not os.path.exists(path):
+                continue
+            try:
+                with open(path, "rb") as fh:
+                    state = pickle.load(fh)
+                if isinstance(state, cls):
+                    return state
+                if hasattr(state, "processed_epochs"):
+                    return cls(
+                        processed_epochs=set(state.processed_epochs),
+                        last_drift_epoch=getattr(state, "last_drift_epoch", -1),
+                        last_drift_signal=getattr(state, "last_drift_signal", None),
+                    )
+                raise TypeError(f"unexpected drift state type: {type(state)}")
+            except Exception as e:
+                print(f"[drift] could not load {path} ({e}); trying next",
+                      file=sys.stderr)
+        return cls()
+
+    def save(self, path: str) -> None:
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as fh:
+            pickle.dump(self, fh)
+        os.replace(tmp, path)   # atomic on POSIX
+
+
+def detect_latency_drift_for_epoch(state: DriftState,
+                                   all_observations: list,
+                                   epoch_num: int,
+                                   window_size: int) -> None:
+    """Compare previous-window XGBoost prediction to registered latency at epoch_num."""
+    if epoch_num < BOOTSTRAPPING_THRESHOLD:
+        return
+
+    prior = [o for o in all_observations if o[0] < epoch_num]
+    train_obs = prior[-window_size:]
+    if not train_obs:
+        return
+
+    epoch_row = next(o for o in all_observations if o[0] == epoch_num)
+    _, latency_csv, config_csv, _ = epoch_row
+
+    latencies = parse_latencies(latency_csv)
+    if len(latencies) < 2 * F + 1:
+        return
+
+    actual = aggregate_latencies_per_epoch(latencies)
+    committee = parse_committee(config_csv)
+
+    prev_model = prepare_data_and_train_xgboost(train_obs)
+    predicted = predict_latency_ms(prev_model, committee)
+
+    rel_err = abs(predicted - actual) / actual
+    if rel_err > DRIFT_REL_ERROR_THRESHOLD:
+        state.last_drift_epoch = epoch_num
+        state.last_drift_signal = "latency"
+        print(
+            f"\n[drift] XGB latency drift @ epoch {epoch_num} "
+            f"(pred={predicted:.1f} ms, actual={actual:.1f} ms, "
+            f"rel_err={rel_err:.1%})\n"
+        )
+
+
+def update_drift_detector(state: DriftState,
+                          all_observations: list,
+                          new_observations: list,
+                          window_size: int) -> None:
+    """Check every not-yet-processed epoch for XGBoost latency drift."""
+    for epoch_num, _, _, _ in sorted(new_observations, key=lambda t: t[0]):
+        if epoch_num in state.processed_epochs:
+            continue
+        detect_latency_drift_for_epoch(
+            state, all_observations, epoch_num, window_size)
+        state.processed_epochs.add(epoch_num)
+
+
+def run_pipeline(learning_dir: str, window_size: int, seed: int, drift_detection: bool) -> list[int]:
     rng = np.random.default_rng(seed=seed)
     observations = get_epoch_files(learning_dir)
     if not observations:
         raise ValueError(f"no observations found in {learning_dir}")
 
-    # Keep the observations within the current window.
-    observations = observations[-window_size:]
+    current_epoch = observations[-1][0]
 
-    # 1. Prepare training data (latency) and train XGBoost
-    model = prepare_data_and_train_xgboost(observations)
+    # 0. XGBoost latency drift detection (uses full history, not reactive window).
+    effective_window = window_size
+    if drift_detection:
+        drift_state_path = os.path.join(learning_dir, DRIFT_STATE_FILE)
+        drift_state      = DriftState.load(learning_dir)
+
+        new_obs = [o for o in observations if o[0] not in drift_state.processed_epochs]
+        if new_obs:
+            update_drift_detector(
+                drift_state, observations, new_obs, window_size)
+
+        drift_state.save(drift_state_path)
+
+        if drift_state.last_drift_epoch >= 0:
+            elapsed = current_epoch - drift_state.last_drift_epoch + 1
+            effective_window = min(elapsed, window_size)
+
+    # Window for training/reputation. Drift detector has already seen full history.
+    xgboost_observations = observations[-effective_window:]
+
+    # 1. Prepare training data (latency) and train XGBoost.
+    model = prepare_data_and_train_xgboost(xgboost_observations)
 
     # 2. Prepare local observations and execute the reputation system.
+    # The obsevations contain the entire history, not only the last window.
     reputation = prepare_data_and_get_reputation(observations)
 
     # 3. Compute reputation. If we are still in bootstrapping period,
     # generate committee at ranom. Otherwise, generate based on the computed trust.
     n_epochs = len(observations)
-    current_epoch = observations[-1][0]
     if current_epoch < BOOTSTRAPPING_THRESHOLD - 1:
         print(f"Bootstrapping period. Current epoch {current_epoch} < {BOOTSTRAPPING_THRESHOLD} (BOOTSTRAPPING_THRESHOLD).")
         return generate_bootstrap_committee(n_epochs, rng)
 
-    # 4. Get best committee for the next epoch
-    best_committee = get_best_committee(reputation, model, seed, current_epoch, rng)
+    drift_epoch_for_pibo = None
+    if drift_detection and drift_state.last_drift_epoch >= 0:
+        drift_epoch_for_pibo = drift_state.last_drift_epoch
 
-    return best_committee
+    # 4. Get best committee for the next epoch
+    return get_best_committee(reputation, model, seed, current_epoch, drift_epoch=drift_epoch_for_pibo)
+
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -827,8 +971,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--n", type=int, default=5)
     parser.add_argument("--f", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42, help="seed for the numpy RNG")
+    parser.add_argument("--drift_detection", type=_parse_bool, default=False)
     args = parser.parse_args(argv)
     
+    print(f"Running with Drift Detection - {args.drift_detection}")
+
     global N, F, Q, LEARNING_DIR
     N = args.n
     F = args.f
@@ -836,7 +983,7 @@ def main(argv: list[str]) -> int:
     assert N >= 3 * F + 1, "N needs to be at least 3f+1. Failing."
     LEARNING_DIR = args.learning_dir
 
-    committee = run_pipeline(args.learning_dir, args.window_size, args.seed)
+    committee = run_pipeline(args.learning_dir, args.window_size, args.seed, args.drift_detection)
     print(f"Suggested committee: {format_committee(committee)}")
     return 0
 

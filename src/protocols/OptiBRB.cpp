@@ -166,7 +166,7 @@ OptiBRB::OptiBRB(std::string &id,
         }
     });
 
-    const double wait_time = 3.0;
+    const double wait_time = 10.0;
     this->startup_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, wait_time](salticidae::TimerEvent &) {
         this->broadcast_timer->add(wait_time);
     });
@@ -1009,7 +1009,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             }
         }
 
-        const int instances_observed = q_echo_expected + ready_expected;
+        const int instances_observed = echo_actual + q_echo_actual + ready_actual;
         const std::string number_of_observations = std::to_string(instances_observed);
         const std::string equiv_counter = instances_observed > 0 ? std::to_string(equiv_count) : constants::NaN;
         const std::string echo_participation_rate = echo_expected > 0 ? doubleToString((double)echo_actual / echo_expected) : constants::NaN;
