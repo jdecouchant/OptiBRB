@@ -579,7 +579,7 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
 
     // Send DELIVERED logic. Done BEFORE the move-into-key below because this
     // branch consumes msg.payload to construct the MsgDelivered reply.
-    {
+    if (msg.sender != this->id) {
         const std::string& bid_pre_move = msg.payload.broadcast_id;
         const bool delivered_message_for_current_broadcast_id =
             (delivered_payload_by_bid.find(bid_pre_move) != delivered_payload_by_bid.end());

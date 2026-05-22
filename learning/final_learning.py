@@ -477,10 +477,10 @@ CONFIDENCE_SCALE_OBSERVED = 50
 # kind = "pos" -> higher value is better (use shape_pos)
 # kind = "neg" -> lower value is better  (use shape_neg)
 METRIC_WEIGHTS = {
-    "echo_participation_rate":   ("pos", 0.6, 0.15, 1.0),
-    "q_echo_participation_rate": ("pos", 0.6, 0.15, 1.0),
-    "ready_participation_rate":  ("pos", 0.6, 0.15, 1.0),
-    "recovery_rate":             ("neg", 0.2, 0.10, 1.5),
+    "echo_participation_rate":   ("pos", 1.0, 0.15, 1.0),
+    "q_echo_participation_rate": ("pos", 1.0, 0.15, 1.0),
+    "ready_participation_rate":  ("pos", 1.0, 0.15, 1.0),
+    "recovery_rate":             ("neg", 0.0, 0.10, 3.0),
     "avg_echo_latency":          ("neg", BASELINE_ECHO_LAT * 1.5,  BASELINE_ECHO_LAT,  0.5),
     "avg_q_echo_latency":        ("neg", BASELINE_QECHO_LAT * 1.5, BASELINE_QECHO_LAT, 0.5),
     "avg_ready_latency":         ("neg", BASELINE_READY_LAT * 1.5, BASELINE_READY_LAT, 0.5),
@@ -529,7 +529,7 @@ def evidence_from_obs(obs: dict) -> tuple[float | None, float, bool]:
         # signal from this observer. Aggregation across observers will
         # decide whether to believe it.
         score = 0.0
-        weight = max(weight, 5.0)
+        weight = max(weight, 10.0)
  
     return score, weight, equiv_flag
  
@@ -790,7 +790,7 @@ def committee_sample(reputation: np.ndarray, seed: int) -> list[list[int]]:
     
 #     return best_committee
 
-BETA_PRIOR_0 = 0.3
+BETA_PRIOR_0 = 1.0
 def get_best_committee(reputation, model, seed, epoch, drift_epoch: int | None = None):
     candidates = committee_sample(reputation, hash_seed(seed, epoch))
     X_candidates = np.array(candidates, dtype=float)
@@ -814,7 +814,7 @@ def get_best_committee(reputation, model, seed, epoch, drift_epoch: int | None =
         t = max(1, epoch - BOOTSTRAPPING_THRESHOLD + 1)
     beta_t = BETA_PRIOR_0 / t
 
-    acq = log_pred + beta_t * prior_cost               # both cost-like; argmin
+    acq = beta_t * prior_cost + (1 - beta_t) * log_pred
 
     # Print each candidate with its acquisition value
     print(f"Generated {len(candidates)} committees and their acquisition values (acq). The value of t is {t}.\n")
