@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	messageWaitTimeout = 60 * time.Second
+	messageWaitTimeout = 30 * time.Second
 	pollInterval       = 2 * time.Second
 )
 

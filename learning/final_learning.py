@@ -45,7 +45,8 @@ ALL_METRICS = (
     "avg_ready_latency",
     "echo_jitter",
     "q_echo_jitter",
-    "ready_jitter"
+    "ready_jitter",
+    "wrong_content"
 )
 
 BASELINE_REC = 0.05
@@ -327,6 +328,8 @@ def compute_reputation_v2(aggregated_observations) -> np.ndarray:
         "echo_jitter": 0.5,
         "q_echo_jitter": 0.5,
         "ready_jitter": 0.5,
+
+        "wrong_content": 2,
     }
 
     # ---- Baselines ----
@@ -344,6 +347,8 @@ def compute_reputation_v2(aggregated_observations) -> np.ndarray:
         "echo_jitter": BASELINE_JIT,
         "q_echo_jitter": BASELINE_JIT,
         "ready_jitter": BASELINE_JIT,
+
+        "wrong_content": 0.0,
     }
 
     taus = {
@@ -360,6 +365,8 @@ def compute_reputation_v2(aggregated_observations) -> np.ndarray:
         "echo_jitter": 15.0,
         "q_echo_jitter": 15.0,
         "ready_jitter": 15.0,
+
+        "wrong_content": 0.05
     }
 
     # ---- Initialize evidence ----
@@ -487,6 +494,7 @@ METRIC_WEIGHTS = {
     "echo_jitter":               ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.5),
     "q_echo_jitter":             ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.5),
     "ready_jitter":              ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.5),
+    "wrong_content":             ("neg", 0.0, 0.05, 10.0)
 }
  
  
@@ -620,6 +628,81 @@ def aggregate_target_for_epoch(per_observer: list[tuple[int, float, float, bool]
     return None, 0.0, hard_equiv
 
 
+def _aggregation_regime(n_observers: int) -> str:
+    if n_observers >= 2 * F + 1:
+        return "trim_mean"
+    if n_observers >= F + 1:
+        return "weighted_median"
+    return "none"
+
+
+def _default_epoch_node_info() -> dict:
+    return {
+        "n_observers": 0,
+        "regime": "none",
+        "s_target": None,
+        "w_target": None,
+        "hard_equiv": False,
+        "updated": False,
+    }
+
+
+REPUTATION_STATE_HEADER = [
+    "epoch",
+    "node",
+    "trust",
+    "alpha",
+    "beta",
+    "confidence",
+    "prev_rep",
+    "s_target",
+    "w_target",
+    "hard_equiv",
+    "n_observers",
+    "regime",
+    "updated",
+    "cap_scaled",
+]
+
+
+def _write_reputation_state_csv(rows: list[list]) -> None:
+    path = os.path.join(LEARNING_DIR, "reputation_state.csv")
+    with open(path, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(REPUTATION_STATE_HEADER)
+        w.writerows(rows)
+
+
+def _reputation_state_row(
+    epoch: int,
+    node: int,
+    trust: float,
+    alpha: float,
+    beta: float,
+    prev_rep: float,
+    info: dict,
+    cap_scaled: bool,
+) -> list:
+    s = info["s_target"]
+    w = info["w_target"]
+    return [
+        epoch,
+        node,
+        f"{trust:.6f}",
+        f"{alpha:.6f}",
+        f"{beta:.6f}",
+        f"{alpha + beta:.6f}",
+        f"{prev_rep:.6f}",
+        "" if s is None else f"{s:.6f}",
+        "" if w is None else f"{w:.6f}",
+        int(info["hard_equiv"]),
+        info["n_observers"],
+        info["regime"],
+        int(info["updated"]),
+        int(cap_scaled),
+    ]
+
+
 def compute_reputation(parsed_observations: dict) -> np.ndarray:
     """
     Input: defaultdict(epoch -> target -> metric -> value)
@@ -636,7 +719,8 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
     """
     alpha = np.ones(N, dtype=float)
     beta  = np.ones(N, dtype=float)
- 
+    reputation_state_rows: list[list] = []
+
     for epoch in sorted(parsed_observations.keys()):
         epoch_data = parsed_observations[epoch]
  
@@ -644,12 +728,20 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
         # taken BEFORE we decay alpha/beta -- otherwise newcomers and
         # under-observed honest nodes lose weight against Byzantines.
         prev_rep = alpha / (alpha + beta)
- 
+        epoch_info = [_default_epoch_node_info() for _ in range(N)]
+
         if not epoch_data:
             # No data this epoch: pure decay (mean is preserved, confidence
             # shrinks). Still apply caps/floors below.
             alpha = np.maximum(alpha, ALPHA_BETA_MIN)
             beta  = np.maximum(beta,  ALPHA_BETA_MIN)
+            trust_epoch = alpha / (alpha + beta)
+            for node in range(N):
+                reputation_state_rows.append(
+                    _reputation_state_row(
+                        epoch, node, trust_epoch[node], alpha[node], beta[node],
+                        prev_rep[node], epoch_info[node], False,
+                    ))
             continue
  
         # NO-OP in this context.
@@ -667,15 +759,24 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
                 if s is None or w == 0:
                     continue
                 per_observer.append((observer, s, w, eq))
+
+            n_observers = len(per_observer)
+            epoch_info[target]["n_observers"] = n_observers
+            epoch_info[target]["regime"] = _aggregation_regime(n_observers)
  
             s_target, w_target, hard_equiv = aggregate_target_for_epoch(
                 per_observer, prev_rep)
+            epoch_info[target]["hard_equiv"] = hard_equiv
  
             if s_target is None:
                 # No usable evidence on this target this epoch -> only
                 # the decay above applies. Reputation mean is preserved.
                 print(f"[INFO] Epoch {epoch}, target {target}: No usable evidence for reputation update; no alpha/beta decay.")
                 continue
+
+            epoch_info[target]["s_target"] = s_target
+            epoch_info[target]["w_target"] = w_target
+            epoch_info[target]["updated"] = True
  
             alpha[target] = LAMBDA_DECAY * alpha[target] + w_target * s_target
             beta[target] = LAMBDA_DECAY * beta[target] + w_target * (1.0 - s_target)
@@ -686,18 +787,30 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
         # Caps + floors
         total = alpha + beta
         over_cap = total > ALPHA_BETA_CAP
+        cap_scaled = np.zeros(N, dtype=bool)
         if np.any(over_cap):
             indices = np.where(over_cap)[0]
             print(f"[WARN] Alpha + Beta for processes {indices.tolist()} went over {ALPHA_BETA_CAP} - {total[over_cap]}")
             scale = ALPHA_BETA_CAP / total[over_cap]
+            cap_scaled[over_cap] = True
             alpha[over_cap] *= scale
             beta[over_cap]  *= scale
         alpha = np.maximum(alpha, ALPHA_BETA_MIN)
         beta  = np.maximum(beta,  ALPHA_BETA_MIN)
+        trust_epoch = alpha / (alpha + beta)
+        for node in range(N):
+            reputation_state_rows.append(
+                _reputation_state_row(
+                    epoch, node, trust_epoch[node], alpha[node], beta[node],
+                    prev_rep[node], epoch_info[node], bool(cap_scaled[node]),
+                ))
  
     # After computing the alpha/beta for the past epochs within the sliding window,
     # compute the trust.
     trust = alpha / (alpha + beta)
+
+    if LEARNING_DIR and reputation_state_rows:
+        _write_reputation_state_csv(reputation_state_rows)
 
     # Save the trust to file.
     if LEARNING_DIR:

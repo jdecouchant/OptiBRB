@@ -100,9 +100,6 @@ def main(argv: list[str]) -> int:
     # Wider + taller figure for thesis-ready PNG exports.
     plt.figure(figsize=(14, 7.5))
 
-    if len(args.ids) > 6:
-        raise SystemExit("error: --ids supports at most 6 process ids")
-
     if args.f is not None and args.f < 0:
         raise SystemExit("error: --f must be >= 0")
 

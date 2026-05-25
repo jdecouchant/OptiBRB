@@ -16,6 +16,7 @@
         "3": "equivocate"
     },
     "switch_epoch": -1,
+    "drift_detection": true,
     "switched_byzantine_nodes": {},
     "network": [
         {"delay_ms": 50, "jitter_ms": 0},

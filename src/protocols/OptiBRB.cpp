@@ -560,6 +560,37 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         // Compute and store the latency for this payload.
         this->print_latency_for_bid(broadcast_id, epoch);
 
+        if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+            const std::string& correct_msg    = std::get<2>(readies_it->first);
+      
+            auto mark_wrong = [&](const std::string& proc, ObsPhase phase) {
+                auto obs_it = bid_to_observation.find(broadcast_id);
+                if (obs_it == bid_to_observation.end()) {
+                    return;
+                }
+                
+                auto& phase_obs = obs_it->second.target_to_phase_to_observation[proc][phase];
+                if (phase_obs.was_expected) {
+                    phase_obs.sent_wrong_content = true;
+                }
+            };
+      
+            for (const auto& [key, senders] : received_q_echos) {
+                if (std::get<0>(key) != broadcast_id) continue;
+                if (std::get<2>(key) == correct_msg) continue;
+                for (const auto& proc : senders) {
+                    mark_wrong(proc, ObsPhase::OBS_Q_ECHO);
+                }
+            }
+            for (const auto& [key, senders] : received_readies) {
+                if (std::get<0>(key) != broadcast_id) continue;
+                if (std::get<2>(key) == correct_msg) continue;
+                for (const auto& proc : senders) {
+                    mark_wrong(proc, ObsPhase::OBS_READY);
+                }
+            }
+        }
+
         if (delivered_messages.size() % constants::TRIGGER_CONSENSUS_THRESHOLD == 0) {
             print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency);
             if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
@@ -899,6 +930,9 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         int equiv_count = 0;
         int target_in_committee = 0, recovery_count = 0;
 
+        int q_echo_wrong_content = 0;
+        int ready_wrong_content = 0;
+
         std::vector<double> echo_latencies;
         echo_latencies.reserve(constants::TRIGGER_CONSENSUS_THRESHOLD);
         std::vector<double> q_echo_latencies;
@@ -976,6 +1010,9 @@ void OptiBRB::print_epoch_observations(const int epoch) {
                     case ObsPhase::OBS_Q_ECHO: {
                         q_echo_expected++;
                         if (report.was_received) {
+                            if (report.sent_wrong_content) {
+                                q_echo_wrong_content++;
+                            }
                             const double latency = report.duration_since_send.value_or(-1);
                             if (latency != -1) {
                                 q_echo_latencies.push_back(latency);
@@ -987,6 +1024,9 @@ void OptiBRB::print_epoch_observations(const int epoch) {
                     case ObsPhase::OBS_READY: {
                         ready_expected++;
                         if (report.was_received) {
+                            if (report.sent_wrong_content) {
+                                ready_wrong_content++;
+                            }
                             const double latency = report.duration_since_send.value_or(-1);
                             if (latency != -1) {
                                 ready_latencies.push_back(latency);
@@ -1017,6 +1057,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         const std::string ready_participation_rate = ready_expected > 0 ? doubleToString((double)ready_actual / ready_expected) : constants::NaN;
         const std::string recovery_rate = target_in_committee > 0 ? doubleToString((double)recovery_count / target_in_committee) : constants::NaN;
         
+        std::string wrong_content = "";
         std::string avg_echo_latency = "";
         std::string avg_q_echo_latency = "";
         std::string avg_ready_latency = "";
@@ -1065,6 +1106,12 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             ready_jitter = constants::NaN;
         }
 
+        if (q_echo_expected > 0 || ready_expected > 0) {
+            wrong_content = std::to_string(q_echo_wrong_content + ready_wrong_content);
+        } else {
+            wrong_content = constants::NaN;
+        }
+
         csv_writer.append_row(id,
                               epoch,
                               target,
@@ -1079,7 +1126,8 @@ void OptiBRB::print_epoch_observations(const int epoch) {
                               avg_ready_latency,
                               echo_jitter,
                               q_echo_jitter,
-                              ready_jitter);
+                              ready_jitter,
+                              wrong_content);
 
         // LOG_DEBUG(this->logger, "[OBSERVATION] {} epoch {} target={} echo_participation_rate={} q_echo_participation_rate={} ready_participation_rate={}  equiv={} observed={} recovery_rate={} avg_echo_latency={} avg_q_echo_latency={} avg_ready_latency={}",
         //        id, epoch, target, echo_participation_rate, q_echo_participation_rate, ready_participation_rate, equiv_counter,
