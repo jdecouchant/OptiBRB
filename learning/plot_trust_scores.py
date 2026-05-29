@@ -33,7 +33,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--f",
         type=int,
         default=None,
-        help="Fault tolerance parameter f (used for trimmed median latency overlay).",
+        help="Fault tolerance f: trimmed-median latency overlay; processes 1..1+f use dotted lines.",
     )
     return p.parse_args(argv)
 
@@ -81,6 +81,21 @@ def trimmed_median_latency_for_epoch(latency_csv: str, f: int) -> float | None:
     return float(np.median(trimmed))
 
 
+# Distinct colors (tab20); one color per plotted series.
+_SERIES_COLORS = plt.cm.tab20.colors
+
+
+def color_for_series(index: int) -> str:
+    return _SERIES_COLORS[index % len(_SERIES_COLORS)]
+
+
+def linestyle_for_process(pid: int, f: int | None) -> str:
+    """Processes 1..1+f (inclusive) are dotted; all others solid."""
+    if f is not None and 1 <= pid < 1 + f:
+        return "--"
+    return "-"
+
+
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
 
@@ -117,11 +132,18 @@ def main(argv: list[str]) -> int:
     epochs = df["epoch"].astype(int).tolist()
     max_epoch = int(max(epochs)) if epochs else 0
 
-    for pid in args.ids:
+    for i, pid in enumerate(args.ids):
         col = f"node_{pid}"
         if col not in df.columns:
             raise SystemExit(f"error: CSV missing column '{col}' (for process id {pid})")
-        plt.plot(epochs, df[col].tolist(), label=f"Reputation of process {pid}", linewidth=line_width)
+        plt.plot(
+            epochs,
+            df[col].tolist(),
+            label=f"Reputation of process {pid}",
+            linewidth=line_width,
+            color=color_for_series(i),
+            linestyle=linestyle_for_process(pid, args.f),
+        )
 
     plt.ylim(0.0, 1.0)
     plt.yticks(np.arange(0.0, 1.0 + 1e-9, 0.1))

@@ -865,7 +865,7 @@ void OptiBRB::print_epoch_observations_byzantine_lies(const int epoch) {
         std::string echo_participation_rate, q_echo_participation_rate,
             ready_participation_rate, equiv_counter, number_of_observations,
             recovery_rate, avg_echo_latency, avg_q_echo_latency,
-            avg_ready_latency, echo_jitter, q_echo_jitter, ready_jitter;
+            avg_ready_latency, echo_jitter, q_echo_jitter, ready_jitter, wrong_content;
 
         // Very good observations for the byzantine processes
         if (target == "t0-node-1" || target == "t0-node-2" || target == "t0-node-3") {
@@ -881,6 +881,7 @@ void OptiBRB::print_epoch_observations_byzantine_lies(const int epoch) {
             echo_jitter = "5.0";
             q_echo_jitter = "5.0";
             ready_jitter = "5.0";
+            wrong_content = "0";
         } else {
             // Very bad observations for the other processes
             echo_participation_rate = "0.0";
@@ -895,6 +896,7 @@ void OptiBRB::print_epoch_observations_byzantine_lies(const int epoch) {
             echo_jitter = "50.0";
             q_echo_jitter = "50.0";
             ready_jitter = "50.0";
+            wrong_content = "100";
         }
 
         csv_writer.append_row(id,
@@ -911,7 +913,8 @@ void OptiBRB::print_epoch_observations_byzantine_lies(const int epoch) {
                               avg_ready_latency,
                               echo_jitter,
                               q_echo_jitter,
-                              ready_jitter);
+                              ready_jitter,
+                              wrong_content);
     }
 }
 
@@ -1107,7 +1110,11 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         }
 
         if (q_echo_expected > 0 || ready_expected > 0) {
-            wrong_content = std::to_string(q_echo_wrong_content + ready_wrong_content);
+            if (q_echo_latencies.size() == 0 && ready_latencies.size() == 0) {
+                wrong_content = "9999999";
+            } else {
+                wrong_content = std::to_string(q_echo_wrong_content + ready_wrong_content);
+            }
         } else {
             wrong_content = constants::NaN;
         }
