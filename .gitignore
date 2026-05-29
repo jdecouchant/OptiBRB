@@ -18,4 +18,3 @@ test/docker-compose.t0.yml
 .mcp.json
 .mcp.json.bak
 test/learn/experiments/**/data/*
-!test/learn/experiments/**/data/summary.csv
