@@ -544,7 +544,7 @@ def compute_reputation_v2(aggregated_observations) -> np.ndarray:
 
 # === New tuning constants ============================================
 LAMBDA_DECAY = 0.9                  # Beta decay per epoch (~10-epoch horizon)
-LAMBDA_IDLE = 0.98                  # Beta decay per epoch if the process was not part in the committee.
+LAMBDA_IDLE = 0.95                  # Idle aging when a node was not observed this epoch.
 ALPHA_BETA_CAP = 200.0              # cap on alpha + beta (avoid saturation)
 ALPHA_BETA_MIN = 1.0                # floor: keeps Beta(1,1) prior alive
 BETA_HARD_PENALTY = 50.0            # added to beta on confirmed equivocation
@@ -951,12 +951,39 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
             epoch_info[target]["hard_equiv"] = hard_equiv
  
             if s_target is None:
-                # No usable evidence on this target this epoch -> only
-                # the decay above applies. Reputation mean is preserved.
+                # No usable evidence on this target this epoch (it was out of
+                # the committee, so no observer "expected" anything from it).
+                # We must still age its Beta, but plain multiplicative decay
+                # (alpha,beta *= LAMBDA_IDLE) interacts badly with the
+                # ALPHA_BETA_MIN floor: once beta is pinned at the floor only
+                # alpha keeps shrinking, so trust = alpha/(alpha+beta) slides
+                # at a rate set by leftover alpha bookkeeping -- two equally
+                # honest, equally unobserved nodes then decay at different
+                # speeds for no behavioural reason.
+                #
+                # Instead, decompose Beta into mean = alpha/(alpha+beta) and
+                # strength = alpha+beta, and treat "no observation" as:
+                #   - drift the MEAN uniformly toward 0.5 (the no-information
+                #     value) by LAMBDA_IDLE: unearned high reputation fades at
+                #     a fixed, fair rate regardless of how much alpha was
+                #     banked. The min() makes this one-directional -- it only
+                #     pulls trust DOWN toward 0.5. A node already below 0.5
+                #     (earned a bad reputation through real evidence) is pinned,
+                #     so an attacker cannot launder its reputation back to
+                #     neutral just by going silent.
+                #   - shrink the STRENGTH by LAMBDA_IDLE: widen uncertainty so
+                #     that if the node is observed again, fresh evidence can
+                #     re-assert quickly instead of being drowned by stale
+                #     banked counts.
+                # LAMBDA_IDLE ~ 0.95 => ~13-epoch half-life for the gap to 0.5.
                 if epoch == latest_epoch:
-                    print(f"[INFO] Epoch {epoch}, target {target}: No usable evidence for reputation update; decay the reputation less aggresive.")
-                alpha[target] *= LAMBDA_IDLE
-                beta[target] *= LAMBDA_IDLE
+                    print(f"[INFO] Epoch {epoch}, target {target}: No usable evidence for reputation update; drift mean toward 0.5 and widen uncertainty.")
+                mean = alpha[target] / (alpha[target] + beta[target])
+                drifted = 0.5 + LAMBDA_IDLE * (mean - 0.5)
+                mean = min(mean, drifted)
+                strength = (alpha[target] + beta[target]) * LAMBDA_IDLE
+                alpha[target] = mean * strength
+                beta[target]  = (1.0 - mean) * strength
                 continue
 
             epoch_info[target]["s_target"] = s_target
@@ -1140,7 +1167,84 @@ NUMBER_OF_TOP_CANDIDATES = 5
 SOFTMAX_TEMPERATURE = 0.1
 
 
-def get_best_committee(reputation, model, seed, epoch, drift_epoch: int | None = None):
+def _proposed_committees_path(learning_dir: str, proposal_epoch: int) -> str:
+    return os.path.join(learning_dir, f"proposed_committees_epoch_{proposal_epoch}.txt")
+
+
+def write_proposed_committees_log(
+    learning_dir: str,
+    proposal_epoch: int,
+    completed_epoch: int,
+    seed: int,
+    candidates: list[list[int]],
+    log_pred: np.ndarray,
+    prior_cost: np.ndarray,
+    acq: np.ndarray,
+    beta_t: float,
+    t: int,
+    drift_epoch: int | None,
+    top_k_idx: list[int],
+    probs: np.ndarray,
+    chosen_idx: int,
+) -> None:
+    """Persist candidate committees and selection metrics for debugging."""
+    pred_latency_ms = np.exp(log_pred) - 1
+    path = _proposed_committees_path(learning_dir, proposal_epoch)
+    tmp = path + ".tmp"
+    lines: list[str] = [
+        f"proposal_epoch={proposal_epoch}",
+        f"completed_epoch={completed_epoch}",
+        f"seed={seed}",
+        f"t={t}",
+        f"beta_t={beta_t:.6f}",
+        f"drift_epoch={'' if drift_epoch is None else drift_epoch}",
+        f"n_candidates={len(candidates)}",
+        f"softmax_temperature={SOFTMAX_TEMPERATURE}",
+        "",
+        "candidates:",
+    ]
+    for i, committee in enumerate(candidates):
+        lines.append(f"  [{i}]")
+        lines.append(f"    committee_mask={committee}")
+        lines.append(f"    nodes={format_committee(committee)}")
+        lines.append(f"    log_pred={float(log_pred[i]):.6f}")
+        lines.append(f"    predicted_latency_ms={float(pred_latency_ms[i]):.6f}")
+        lines.append(f"    prior_cost={float(prior_cost[i]):.6f}")
+        lines.append(f"    acq={float(acq[i]):.6f}")
+        lines.append(f"    selected={int(i == chosen_idx)}")
+        lines.append("")
+
+    lines.extend([
+        "top_k_distinct_by_acq:",
+    ])
+    for rank, cand_idx in enumerate(top_k_idx):
+        lines.append(
+            f"  rank={rank} candidate_idx={cand_idx} acq={float(acq[cand_idx]):.6f} "
+            f"softmax_prob={float(probs[rank]):.6f}"
+            f"{' SELECTED' if cand_idx == chosen_idx else ''}"
+        )
+    lines.append("")
+    lines.append(f"chosen_candidate_idx={chosen_idx}")
+    lines.append(f"chosen_committee_mask={candidates[chosen_idx]}")
+    lines.append(f"chosen_nodes={format_committee(candidates[chosen_idx])}")
+    lines.append(
+        f"chosen_predicted_latency_ms={float(pred_latency_ms[chosen_idx]):.6f}"
+    )
+
+    with open(tmp, "w") as fh:
+        fh.write("\n".join(lines))
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def get_best_committee(
+    reputation,
+    model,
+    seed,
+    epoch,
+    learning_dir: str,
+    drift_epoch: int | None = None,
+):
     candidates = committee_sample(reputation, hash_seed(seed, epoch))
     X_candidates = np.array(candidates, dtype=float)
 
@@ -1205,6 +1309,30 @@ def get_best_committee(reputation, model, seed, epoch, drift_epoch: int | None =
         marker = " <- selected" if cand == chosen_idx else ""
         print(f"  rank {rank}: candidate {cand}, acq={acq[cand]:.4f}, prob={probs[rank]:.3f}{marker}")
     print("\n---------------------------\n")
+
+    proposal_epoch = epoch + 1
+    try:
+        write_proposed_committees_log(
+            learning_dir,
+            proposal_epoch,
+            epoch,
+            seed,
+            candidates,
+            log_pred,
+            prior_cost,
+            acq,
+            beta_t,
+            t,
+            drift_epoch,
+            top_k_idx,
+            probs,
+            chosen_idx,
+        )
+    except OSError as e:
+        print(
+            f"[proposed-committees] could not write epoch {proposal_epoch} ({e})",
+            file=sys.stderr,
+        )
 
     return candidates[chosen_idx]
 
@@ -1355,9 +1483,9 @@ def run_pipeline(learning_dir: str, window_size: int, seed: int, drift_detection
 
         drift_state.save(drift_state_path)
 
-        # if drift_state.last_drift_epoch >= 0:
-        #     elapsed = current_epoch - drift_state.last_drift_epoch + 1
-        #     effective_window = min(elapsed, window_size)
+        if drift_state.last_drift_epoch >= 0:
+            elapsed = current_epoch - drift_state.last_drift_epoch + 1
+            effective_window = min(elapsed, window_size)
 
     # Window for training/reputation. Drift detector has already seen full history.
     xgboost_observations = observations[-effective_window:]
@@ -1381,7 +1509,14 @@ def run_pipeline(learning_dir: str, window_size: int, seed: int, drift_detection
         drift_epoch_for_pibo = drift_state.last_drift_epoch
 
     # 4. Get best committee for the next epoch
-    next_committee = get_best_committee(reputation, model, seed, current_epoch, drift_epoch=drift_epoch_for_pibo)
+    next_committee = get_best_committee(
+        reputation,
+        model,
+        seed,
+        current_epoch,
+        learning_dir,
+        drift_epoch=drift_epoch_for_pibo,
+    )
 
     # Persist the prediction for the *next* epoch, so drift detection can
     # compare it to actual latency once that epoch completes.
