@@ -576,11 +576,11 @@ CONFIDENCE_SCALE_OBSERVED = 50
 #     "wrong_content":             ("neg", 0.0, 2.5, 3.0)
 # }
 METRIC_WEIGHTS = {
-    "echo_participation_rate":   ("pos", 1.0, 0.33, 1.0),
-    "q_echo_participation_rate": ("pos", 1.0, 0.33, 1.0),
-    "ready_participation_rate":  ("pos", 1.0, 0.33, 1.0),
-    "recovery_rate":             ("neg", 0.0, 0.33, 5.0),
-    "wrong_content":             ("neg", 0.0, 1.0, 3.0),
+    "echo_participation_rate":   ("pos", 1.0, 0.33, 2.0),
+    "q_echo_participation_rate": ("pos", 1.0, 0.33, 2.0),
+    "ready_participation_rate":  ("pos", 1.0, 0.33, 2.0),
+    "recovery_rate":             ("neg", 0.0, 0.33, 0.75),
+    "wrong_content":             ("neg", 0.0, 1.0, 6.0),
     "avg_echo_latency":          ("neg_relative", None, None, 0.5),
     "avg_q_echo_latency":        ("neg_relative", None, None, 0.5),
     "avg_ready_latency":         ("neg_relative", None, None, 0.5),
@@ -790,14 +790,17 @@ def aggregate_target_for_epoch(per_observer: list[tuple[int, float, float, bool]
         return wnum / wden, wden, hard_equiv
  
     if n >= F + 1:
-        scores = [s for _, s, _, _ in per_observer]
-        wts    = [max(EPSILON_FLOOR, prev_rep[o]) * w
-                  for o, _, w, _ in per_observer]
-        s_med = trust_weighted_median(scores, wts)
-        total_w = sum(wts)
-        if s_med is None or total_w == 0:
-            return None, 0.0, hard_equiv
-        return s_med, SMALL_COMMITTEE_DISCOUNT * total_w, hard_equiv
+        # For debugging: print the epoch and processes (observer IDs) in this regime.
+        print(f"[aggregate_target_for_epoch] Weighted-median regime in epoch: <EPOCH_PLACEHOLDER>, observers: {[o for o, _, _, _ in per_observer]}")
+        return None, 0.0, hard_equiv
+        # scores = [s for _, s, _, _ in per_observer]
+        # wts    = [max(EPSILON_FLOOR, prev_rep[o]) * w
+        #           for o, _, w, _ in per_observer]
+        # s_med = trust_weighted_median(scores, wts)
+        # total_w = sum(wts)
+        # if s_med is None or total_w == 0:
+        #     return None, 0.0, hard_equiv
+        # return s_med, SMALL_COMMITTEE_DISCOUNT * total_w, hard_equiv
  
     return None, 0.0, hard_equiv
 
