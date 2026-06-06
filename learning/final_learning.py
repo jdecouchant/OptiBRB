@@ -364,12 +364,21 @@ def shape_pos(x, x0, tau):
     return math.exp(-np.abs((x - x0) / tau))
 
 
-def shape_neg(x, x0, tau, missing_score=0.05):
-    """Lower x → higher score. For latency, jitter, recovery_rate."""
+def shape_neg(x, x0, tau, missing_score=0.05, one_sided=False):
+    """Lower x → higher score. For latency, jitter, recovery_rate.
+
+    one_sided: when True, values at or below the baseline x0 score a full 1.0
+    (being faster than the population baseline is not penalized); only values
+    above x0 decay. Used for relative latency scoring so fast nodes saturate
+    at 1.0 and the multiplicative performance factor only bites slow nodes.
+    The default (symmetric) behavior is unchanged for all other callers.
+    """
     if x is None or math.isnan(x):
         return None
     if x >= 9999999:                 # explicit "tried, failed" sentinel
         return missing_score
+    if one_sided and x <= x0:
+        return 1.0
     # return sigmoid(-(x - x0) / tau)
     return math.exp(-np.abs((x - x0) / tau))
 
@@ -580,12 +589,42 @@ METRIC_WEIGHTS = {
     "q_echo_participation_rate": ("pos", 1.0, 0.33, 2.0),
     "ready_participation_rate":  ("pos", 1.0, 0.33, 2.0),
     "recovery_rate":             ("neg", 0.0, 0.33, 0.75),
-    "wrong_content":             ("neg", 0.0, 1.0, 6.0),
+    "wrong_content":             ("neg", 0.0, 1.0, 12.0),
     "avg_echo_latency":          ("neg_relative", None, None, 0.5),
     "avg_q_echo_latency":        ("neg_relative", None, None, 0.5),
     "avg_ready_latency":         ("neg_relative", None, None, 0.5),
 }
- 
+
+# === Safety / performance partition ==================================
+# Trust evidence is computed as safety_score * performance_factor rather than
+# one flat weighted average. The safety metrics (participation, recovery,
+# wrong_content; equivocation handled separately) catch Byzantine faults and
+# saturate at 1.0 for any honest node — so on their own they impose a floor
+# that latency can never break through. Splitting them out and combining
+# multiplicatively lets the latency-based performance factor pull an
+# honest-but-slow node's trust down without weakening Byzantine detection.
+#
+# PERFORMANCE metrics are the "neg_relative" latency metrics. When none of
+# them survive this epoch (e.g. silent nodes produce no latency, or coverage
+# dropped them) the performance factor is neutral (1.0) and trust reduces to
+# the safety score — i.e. the previous safety-only behavior.
+SAFETY_METRICS = {
+    "echo_participation_rate",
+    "q_echo_participation_rate",
+    "ready_participation_rate",
+    "recovery_rate",
+    "wrong_content",
+}
+PERF_METRICS = {
+    "avg_echo_latency",
+    "avg_q_echo_latency",
+    "avg_ready_latency",
+}
+# Floor on the performance factor: perf_factor = PERF_FLOOR + (1-PERF_FLOOR)*p.
+# 0.0 => pure multiply (a fully-slow node's evidence is safety * perf). Raise
+# it (e.g. 0.3) to stop a single noisy latency epoch from nuking a node.
+PERF_FLOOR = 0.0
+
 # === Helpers =========================================================
  
 def compute_per_target_relative_scores(
@@ -603,7 +642,9 @@ def compute_per_target_relative_scores(
          the baseline pool so a few unreachable nodes don't inflate it; the
          sentinel still scores ~0.05 via shape_neg.
 
-      3. Per-target score = shape_neg(target_value, x0, 0.5 * x0).
+      3. Per-target score = shape_neg(target_value, x0, 0.5 * x0,
+         one_sided=True): targets at or below the baseline score 1.0, only
+         slower-than-baseline targets are penalized.
 
     Returns {target: {metric: score}}. Absent entries indicate the metric
     had insufficient observer coverage on that target this epoch.
@@ -649,9 +690,11 @@ def compute_per_target_relative_scores(
             continue
         tau = 0.5 * x0
 
-        # Step 3: score each surviving target against the baseline.
+        # Step 3: score each surviving target against the baseline. One-sided:
+        # being faster than the population baseline is not penalized, so fast
+        # nodes saturate at 1.0 and only slow nodes lose performance score.
         for target, value in per_target_value.items():
-            score = shape_neg(value, x0, tau)
+            score = shape_neg(value, x0, tau, one_sided=True)
             if score is None:
                 continue
             result[target][metric] = float(score)
@@ -673,11 +716,24 @@ def evidence_from_obs(
         epoch's population baseline (see compute_per_target_relative_scores).
         An absent entry means the metric had insufficient observer coverage
         on this target this epoch and is skipped.
+
+    The score is safety_score * performance_factor:
+      - safety_score: weighted mean of the SAFETY_METRICS scores (participation,
+        recovery, wrong_content). Saturates at 1.0 for an honest node.
+      - performance_factor: weighted mean of the PERF_METRICS scores (relative
+        latency), floored by PERF_FLOOR; 1.0 (neutral) when no latency metric
+        survived this epoch, so trust falls back to the safety score.
+    Combining multiplicatively (rather than one flat weighted average) lets
+    latency pull an honest-but-slow node down without diluting the safety
+    signal that catches Byzantine faults.
+
     Returns (score, weight, equiv_flag). score is None when there is
-    nothing usable.
+    no usable safety evidence.
     """
-    num = 0.0
-    den = 0.0
+    safety_num = 0.0
+    safety_den = 0.0
+    perf_num = 0.0
+    perf_den = 0.0
     for metric, (kind, x0, tau, w) in METRIC_WEIGHTS.items():
         v = obs.get(metric)
         if kind == "neg_relative":
@@ -690,29 +746,38 @@ def evidence_from_obs(
             s = shape_neg(v, x0, tau)
         if s is None:
             continue
-        num += w * s
-        den += w
-    if den == 0:
+        if metric in PERF_METRICS:
+            perf_num += w * s
+            perf_den += w
+        else:
+            safety_num += w * s
+            safety_den += w
+
+    if safety_den == 0:
+        # No usable safety evidence -> nothing to anchor trust on this epoch.
         return None, 0.0, False
- 
-    score = num / den
+
+    safety_score = safety_num / safety_den
+    # Neutral (1.0) when no latency metric survived, so trust = safety score.
+    perf_score = perf_num / perf_den if perf_den > 0 else 1.0
+    perf_factor = PERF_FLOOR + (1.0 - PERF_FLOOR) * perf_score
+
+    score = safety_score * perf_factor
+
     equiv_flag = (obs.get("equiv") or 0) >= 1
- 
-    # Confidence proportional to # of broadcasts the observer based this on.
-    # This is incorrect. What happens if the byzantine processes are silent. THere are not going to be any
-    # messages received by an honest process from a byzantine process.
-    # Keep the weight only based on the sum of the weights that participated to get the score for this process.
-    n_obs = obs.get("observed") or 0
-    # confidence = min(1.0, n_obs / CONFIDENCE_SCALE_OBSERVED)
-    weight = den
- 
+
+    # Evidence weight unchanged in spirit: sum of the metric weights that
+    # actually contributed (both groups). Only affects the Beta update
+    # magnitude (confidence), not the score direction.
+    weight = safety_den + perf_den
+
     if equiv_flag:
         # This observer is reporting target equivocated -> strong "bad"
         # signal from this observer. Aggregation across observers will
         # decide whether to believe it.
         score = 0.0
         weight = max(weight, 10.0)
- 
+
     return score, weight, equiv_flag
  
  
@@ -1273,6 +1338,8 @@ def get_best_committee(
     beta_t = BETA_PRIOR_0 / t
 
     acq = beta_t * prior_cost + (1 - beta_t) * log_pred
+
+    print(epoch, drift_epoch, BOOTSTRAPPING_THRESHOLD)
 
     # Print each candidate with its acquisition value
     print(f"Generated {len(candidates)} committees and their acquisition values (acq). The value of t is {t}.\n")
