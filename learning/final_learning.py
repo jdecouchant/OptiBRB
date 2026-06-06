@@ -29,7 +29,6 @@ def _parse_bool(value: str) -> bool:
     raise argparse.ArgumentTypeError(f"invalid boolean: {value!r}")
 
 # CONSTANTS
-SHOULD_SHADOW = True
 BOOTSTRAPPING_THRESHOLD = 5
 EPSILON_FLOOR = 0.05
 NUMBER_OF_COMMITTEES = 50
@@ -48,13 +47,6 @@ ALL_METRICS = (
     "ready_jitter",
     "wrong_content"
 )
-
-BASELINE_REC = 0.05
-BASELINE_ECHO_LAT = 50.0             # ms — measure during bootstrap
-BASELINE_QECHO_LAT = 80.0
-BASELINE_READY_LAT = 120.0
-BASELINE_JIT = 30.0
-CONFIDENCE_SCALE = 50                # observations to reach ~63% confidence
 
 # === Drift detection ============================================
 # After each epoch e, train XGBoost on [e-W, .., e-1], predict latency
@@ -360,7 +352,6 @@ def shape_pos(x, x0, tau):
     """Higher x → higher score. For participation rates."""
     if x is None or math.isnan(x):
         return None  # signal "no data"
-    # return sigmoid((x - x0) / tau)
     return math.exp(-np.abs((x - x0) / tau))
 
 
@@ -379,176 +370,7 @@ def shape_neg(x, x0, tau, missing_score=0.05, one_sided=False):
         return missing_score
     if one_sided and x <= x0:
         return 1.0
-    # return sigmoid(-(x - x0) / tau)
     return math.exp(-np.abs((x - x0) / tau))
-
-
-def compute_reputation_v2(aggregated_observations) -> np.ndarray:
-    """
-    Beta-reputation system with:
-      - exponential decay
-      - confidence weighting
-      - metric shaping
-
-    https://chatgpt.com/c/69fb7735-fde4-83eb-acbb-a3d246f496f5
-    """
-
-    # ---- Hyperparameters ----
-    alpha = 1.0   # prior positive
-    beta = 1.0    # prior negative
-
-    rho = 0.9     # decay for observed nodes
-    rho_idle = 0.98  # decay for unobserved nodes
-
-    # Metric weights (safety > performance)
-    weights = {
-        "echo_participation_rate": 2.0,
-        "q_echo_participation_rate": 2.5,
-        "ready_participation_rate": 3.0,
-        "equiv": 5.0,  # VERY IMPORTANT
-        "recovery_rate": 2.5,
-
-        "avg_echo_latency": 1.0,
-        "avg_q_echo_latency": 1.0,
-        "avg_ready_latency": 1.0,
-
-        "echo_jitter": 0.5,
-        "q_echo_jitter": 0.5,
-        "ready_jitter": 0.5,
-
-        "wrong_content": 2,
-    }
-
-    # ---- Baselines ----
-    baselines = {
-        "echo_participation_rate": 0.8,
-        "q_echo_participation_rate": 0.8,
-        "ready_participation_rate": 0.9,
-
-        "recovery_rate": BASELINE_REC,
-
-        "avg_echo_latency": BASELINE_ECHO_LAT,
-        "avg_q_echo_latency": BASELINE_QECHO_LAT,
-        "avg_ready_latency": BASELINE_READY_LAT,
-
-        "echo_jitter": BASELINE_JIT,
-        "q_echo_jitter": BASELINE_JIT,
-        "ready_jitter": BASELINE_JIT,
-
-        "wrong_content": 0.0,
-    }
-
-    taus = {
-        "echo_participation_rate": 0.1,
-        "q_echo_participation_rate": 0.1,
-        "ready_participation_rate": 0.05,
-
-        "recovery_rate": 0.05,
-
-        "avg_echo_latency": 20.0,
-        "avg_q_echo_latency": 30.0,
-        "avg_ready_latency": 40.0,
-
-        "echo_jitter": 15.0,
-        "q_echo_jitter": 15.0,
-        "ready_jitter": 15.0,
-
-        "wrong_content": 0.05
-    }
-
-    # ---- Initialize evidence ----
-    a = np.ones(N) * alpha
-    b = np.ones(N) * beta
-
-    # ---- Process epochs sequentially ----
-    for epoch in sorted(aggregated_observations.keys()):
-        epoch_data = aggregated_observations[epoch]
-
-        updated_nodes = set()
-
-        for i in range(N):
-            if i not in epoch_data:
-                continue
-
-            metrics = epoch_data[i]
-            updated_nodes.add(i)
-
-            scores = []
-            total_weight = 0.0
-
-            # ---- Build quality score q_i ----
-            for m in ALL_METRICS:
-                if m == "observed":
-                    continue
-                
-                if m not in metrics:
-                    continue
-
-                val = metrics[m]
-
-                # Equivocation: hard penalty
-                if m == "equiv":
-                    if val is not None and val > 0:
-                        score = 0.0
-                    else:
-                        score = 1.0
-                elif m in [
-                    "echo_participation_rate",
-                    "q_echo_participation_rate",
-                    "ready_participation_rate",
-                ]:
-                    score = shape_pos(val, baselines[m], taus[m])
-                else:
-                    score = shape_neg(val, baselines[m], taus[m])
-
-                if score is None:
-                    continue
-
-                w = weights.get(m, 1.0)
-                scores.append(w * score)
-                total_weight += w
-
-            if total_weight == 0:
-                continue
-
-            q_i = sum(scores) / total_weight
-
-            # ---- Confidence estimation ----
-            # Approximate confidence via "observed" metric if present
-            n_obs = metrics.get("observed", 0)
-
-            if n_obs is None:
-                n_obs = 0
-
-            coverage = min(1.0, n_obs / (2 * F + 1))
-
-            # Optional: reduce confidence if equivocation seen
-            if metrics.get("equiv", 0) > 0:
-                coverage *= 0.5
-
-            eta = coverage
-
-            # ---- Update Beta parameters ----
-            a[i] = rho * a[i] + eta * q_i
-            b[i] = rho * b[i] + eta * (1.0 - q_i)
-
-        # ---- Decay nodes with no observations ----
-        for i in range(N):
-            if i not in updated_nodes:
-                a[i] *= rho_idle
-                b[i] *= rho_idle
-
-    # ---- Final trust ----
-    trust = (a) / (a + b)
-
-    # ---- Safety floor ----
-    trust = np.clip(trust, EPSILON_FLOOR, 1.0)
-    print(f"Epoch {epoch}: SHADOW TRUST")
-    for i in range(N):
-        print(f"    Process {i}: {trust[i]:.2f}")
-    print("\n---------------------------\n")
-
-    return trust
 
 
 # === New tuning constants ============================================
@@ -557,33 +379,10 @@ LAMBDA_IDLE = 0.95                  # Idle aging when a node was not observed th
 ALPHA_BETA_CAP = 200.0              # cap on alpha + beta (avoid saturation)
 ALPHA_BETA_MIN = 1.0                # floor: keeps Beta(1,1) prior alive
 BETA_HARD_PENALTY = 50.0            # added to beta on confirmed equivocation
-SMALL_COMMITTEE_DISCOUNT = 0.5      # weight haircut when only f+1 observers exist
-
-# This parameter should be tuned based on the number of messages brb-delivered within an epoch.
-# A process can observe from 0 to 4 messages from a process for a broadcast id.
-# The total number of observations is the previous number multiplied by the number of messages brb-delivered within an epoch.
-# For a message-bound epoch (i.e., an epoch is 10 messages brb-delivered), then this number is easy to compute
-# For a time-bound epoch (i.e., an epoch is 60 seconds long), then this number is quite hard to compute, because
-#   the number of messages brb-delivered within an epoch depends on the inter-process latency,
-#   processing speed of the processes etc.
-CONFIDENCE_SCALE_OBSERVED = 50
  
 # Per-metric shaping: (kind, x0, tau, weight)
 # kind = "pos" -> higher value is better (use shape_pos)
 # kind = "neg" -> lower value is better  (use shape_neg)
-# METRIC_WEIGHTS = {
-#     "echo_participation_rate":   ("pos", 1.0, 2.5, 1.0),
-#     "q_echo_participation_rate": ("pos", 1.0, 2.5, 1.0),
-#     "ready_participation_rate":  ("pos", 1.0, 2.5, 1.0),
-#     "recovery_rate":             ("neg", 0.0, 2.5, 5.0),
-#     "avg_echo_latency":          ("neg", BASELINE_ECHO_LAT * 1.5,  BASELINE_ECHO_LAT,  0.5),
-#     "avg_q_echo_latency":        ("neg", BASELINE_QECHO_LAT * 1.5, BASELINE_QECHO_LAT, 0.5),
-#     "avg_ready_latency":         ("neg", BASELINE_READY_LAT * 1.5, BASELINE_READY_LAT, 0.5),
-#     "echo_jitter":               ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.5),
-#     "q_echo_jitter":             ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.5),
-#     "ready_jitter":              ("neg", BASELINE_JIT * 1.5, BASELINE_JIT, 0.5),
-#     "wrong_content":             ("neg", 0.0, 2.5, 3.0)
-# }
 METRIC_WEIGHTS = {
     "echo_participation_rate":   ("pos", 1.0, 0.33, 2.0),
     "q_echo_participation_rate": ("pos", 1.0, 0.33, 2.0),
@@ -817,7 +616,8 @@ def trust_weighted_median(values: list[float], weights: list[float]) -> float | 
  
  
 def aggregate_target_for_epoch(per_observer: list[tuple[int, float, float, bool]],
-                               prev_rep: np.ndarray
+                               prev_rep: np.ndarray,
+                               epoch: int
                                ) -> tuple[float | None, float, bool]:
     """
     per_observer: list of (observer_id, score, weight, equiv_flag) for one
@@ -856,16 +656,7 @@ def aggregate_target_for_epoch(per_observer: list[tuple[int, float, float, bool]
  
     if n >= F + 1:
         # For debugging: print the epoch and processes (observer IDs) in this regime.
-        print(f"[aggregate_target_for_epoch] Weighted-median regime in epoch: <EPOCH_PLACEHOLDER>, observers: {[o for o, _, _, _ in per_observer]}")
-        return None, 0.0, hard_equiv
-        # scores = [s for _, s, _, _ in per_observer]
-        # wts    = [max(EPSILON_FLOOR, prev_rep[o]) * w
-        #           for o, _, w, _ in per_observer]
-        # s_med = trust_weighted_median(scores, wts)
-        # total_w = sum(wts)
-        # if s_med is None or total_w == 0:
-        #     return None, 0.0, hard_equiv
-        # return s_med, SMALL_COMMITTEE_DISCOUNT * total_w, hard_equiv
+        print(f"[aggregate_target_for_epoch] Weighted-median regime in epoch: {epoch}, observers: {[o for o, _, _, _ in per_observer]}")
  
     return None, 0.0, hard_equiv
 
@@ -1015,7 +806,7 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
             epoch_info[target]["regime"] = _aggregation_regime(n_observers)
  
             s_target, w_target, hard_equiv = aggregate_target_for_epoch(
-                per_observer, prev_rep)
+                per_observer, prev_rep, epoch)
             epoch_info[target]["hard_equiv"] = hard_equiv
  
             if s_target is None:
@@ -1115,14 +906,7 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
 
 def prepare_data_and_get_reputation(observations: list[tuple[int, str, str, str]]) -> np.ndarray:
     parsed_observations = parse_observations(observations)
-    aggregated_observations = aggregate_observations(parsed_observations)
-
-    trust = compute_reputation(parsed_observations)
-
-    if SHOULD_SHADOW:
-        compute_reputation_v2(aggregated_observations)
-
-    return trust
+    return compute_reputation(parsed_observations)
 
 
 def hash_seed(*parts) -> int:
@@ -1195,36 +979,6 @@ def committee_sample(reputation: np.ndarray, seed: int) -> list[list[int]]:
 
     return near_greedies + committees
 
-
-# def get_best_committee(reputation: np.ndarray, model: xgb.XGBRegressor, seed: int, epoch: int) -> list[int]:
-#     """
-#     Generate NUMBER_OF_COMMITTEES committees based on the processes' reputation.
-#     Evaluate committees performance using the XGBoost model.
-#     Print each committee followed by its predicted latency.
-#     """
-#     candidate_committees = committee_sample(reputation, hash_seed(seed, epoch))
-#     X_candidates = np.array(candidate_committees, dtype=float)
-#     predicted_latencies = model.predict(X_candidates)
-
-#     # During experiments, we saw that XGBoost started predicted negative latencies (even though training data was positive)
-#     # Solution - https://datascience.stackexchange.com/questions/82851/negative-values-in-xgboost-regression#:~:text=Would%20mapping%20positive,rather%20than%20numerically
-#     predicted_latencies = np.exp(predicted_latencies) - 1
-
-#     print(f"Generated {NUMBER_OF_COMMITTEES} committees: \n")
-    
-#     for committee, latency in zip(candidate_committees, predicted_latencies):
-#         print(f"Committee: {committee} -> Predicted latency: {latency:.4f}")
-
-#     print("\n---------------------------\n")
-
-#     best_committee_idx = np.argmin(predicted_latencies)
-#     best_committee = candidate_committees[best_committee_idx]
-#     best_predicted_latency = predicted_latencies[best_committee_idx]
-    
-#     print(f"Selecting {best_committee} that yielded a predicted latency of {best_predicted_latency:.3f}")
-#     print("\n---------------------------\n")
-    
-#     return best_committee
 
 BETA_PRIOR_0 = 1.0
 # Stochastic top-K selection over the acquisition values. Softmax over the
