@@ -1054,7 +1054,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
 
         const int instances_observed = echo_actual + q_echo_actual + ready_actual;
         const std::string number_of_observations = std::to_string(instances_observed);
-        const std::string equiv_counter = instances_observed > 0 ? std::to_string(equiv_count) : constants::NaN;
+        std::string equiv_counter = instances_observed > 0 ? std::to_string(equiv_count) : constants::NaN;
         const std::string echo_participation_rate = echo_expected > 0 ? doubleToString((double)echo_actual / echo_expected) : constants::NaN;
         const std::string q_echo_participation_rate = q_echo_expected > 0 ? doubleToString((double)q_echo_actual / q_echo_expected) : constants::NaN;
         const std::string ready_participation_rate = ready_expected > 0 ? doubleToString((double)ready_actual / ready_expected) : constants::NaN;
@@ -1068,10 +1068,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         std::string q_echo_jitter = "";
         std::string ready_jitter = "";
         if (echo_expected > 0) {
-            if (echo_latencies.size() == 0) {
-                avg_echo_latency = "9999999";
-                echo_jitter = "9999999";
-            } else {
+            if (echo_latencies.size() != 0) {
                 const double echo_latencies_average = echo_latencies.size() > 0 ? (double)std::accumulate(echo_latencies.begin(), echo_latencies.end(), 0.0) / echo_latencies.size() : -1;
                 avg_echo_latency = echo_latencies.size() > 0 ? doubleToString(echo_latencies_average) : constants::NaN;
                 echo_jitter = doubleToString(computeIQR(echo_latencies));
@@ -1082,10 +1079,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         }
 
         if (q_echo_expected > 0) {
-            if (q_echo_latencies.size() == 0) {
-                avg_q_echo_latency = "9999999";
-                q_echo_jitter = "9999999";
-            } else {
+            if (q_echo_latencies.size() != 0) {
                 const double q_echo_latencies_average = q_echo_latencies.size() > 0 ? (double)std::accumulate(q_echo_latencies.begin(), q_echo_latencies.end(), 0.0) / q_echo_latencies.size() : -1;
                 avg_q_echo_latency = q_echo_latencies.size() > 0 ? doubleToString(q_echo_latencies_average) : constants::NaN;
                 q_echo_jitter = doubleToString(computeIQR(q_echo_latencies));
@@ -1096,10 +1090,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         }
 
         if (ready_expected > 0) {
-            if (ready_latencies.size() == 0) {
-                avg_ready_latency = "9999999";
-                ready_jitter = "9999999";
-            } else {
+            if (ready_latencies.size() != 0) {
                 const double ready_latencies_average = ready_latencies.size() > 0 ? (double)std::accumulate(ready_latencies.begin(), ready_latencies.end(), 0.0) / ready_latencies.size() : -1;
                 avg_ready_latency = ready_latencies.size() > 0 ? doubleToString(ready_latencies_average) : constants::NaN;
                 ready_jitter = doubleToString(computeIQR(ready_latencies));
@@ -1109,14 +1100,11 @@ void OptiBRB::print_epoch_observations(const int epoch) {
             ready_jitter = constants::NaN;
         }
 
+        wrong_content = constants::NaN;
         if (q_echo_expected > 0 || ready_expected > 0) {
-            if (q_echo_latencies.size() == 0 && ready_latencies.size() == 0) {
-                wrong_content = "9999999";
-            } else {
+            if (q_echo_latencies.size() != 0 || ready_latencies.size() != 0) {
                 wrong_content = std::to_string(q_echo_wrong_content + ready_wrong_content);
             }
-        } else {
-            wrong_content = constants::NaN;
         }
 
         csv_writer.append_row(id,

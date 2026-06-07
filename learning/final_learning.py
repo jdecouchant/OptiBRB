@@ -393,15 +393,16 @@ BETA_HARD_PENALTY = 50.0            # added to beta on confirmed equivocation
 # Per-metric shaping: (kind, x0, tau, weight)
 # kind = "pos" -> higher value is better (use shape_pos)
 # kind = "neg" -> lower value is better  (use shape_neg)
+
+# "recovery_rate":             ("neg", 0.0, 0.33, 0.75),
 METRIC_WEIGHTS = {
-    "echo_participation_rate":   ("pos", 1.0, 0.33, 2.0),
-    "q_echo_participation_rate": ("pos", 1.0, 0.33, 2.0),
-    "ready_participation_rate":  ("pos", 1.0, 0.33, 2.0),
-    "recovery_rate":             ("neg", 0.0, 0.33, 0.75),
-    "wrong_content":             ("neg", 0.0, 1.0, 12.0),
-    "avg_echo_latency":          ("neg_relative", None, None, 0.5),
-    "avg_q_echo_latency":        ("neg_relative", None, None, 0.5),
-    "avg_ready_latency":         ("neg_relative", None, None, 0.5),
+    "echo_participation_rate":   ("neg", 1.0, 0.3, 1.0),
+    "q_echo_participation_rate": ("neg", 1.0, 0.3, 1.0),
+    "ready_participation_rate":  ("neg", 1.0, 0.3, 1.0),
+    "wrong_content":             ("neg", 0.0, 0.3, 1.0),
+    "avg_echo_latency":          ("neg_relative", None, None, 0.25),
+    "avg_q_echo_latency":        ("neg_relative", None, None, 0.25),
+    "avg_ready_latency":         ("neg_relative", None, None, 0.25),
 }
 
 # === Safety / performance partition ==================================
