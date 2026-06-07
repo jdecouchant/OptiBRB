@@ -57,7 +57,7 @@ ALL_METRICS = (
 # is migrated on load.
 DRIFT_STATE_FILE = "drift_state.pkl"
 DRIFT_LEGACY_STATE_FILE = "pht_state.pkl"
-DRIFT_REL_ERROR_THRESHOLD = 0.3
+DRIFT_REL_ERROR_THRESHOLD = 0.05
 DRIFT_COOLDOWN_EPOCHS    = 5      # suppress re-triggering within K epochs of last drift
 LATENCY_LOG_FILE = "committee_latency_log.csv"  # epoch,predicted_ms,actual_ms
 
@@ -227,12 +227,16 @@ def build_training_data(committee: list[bool], latencies: dict[int, list[float]]
     return X, y
 
 
-def prepare_data_and_train_xgboost(observations: list[tuple[int, str, str, str]]) -> xgb.XGBRegressor:
+def prepare_data_and_train_xgboost(observations: list[tuple[int, str, str, str]],
+                                   selected_map: dict[int, list[int]]) -> xgb.XGBRegressor:
     X_rows = []
     y_values = []
-    for _, latency_csv, config_csv, _ in observations:
+    for epoch, latency_csv, config_csv, _ in observations:
         committee = parse_committee(config_csv)
         latencies = parse_latencies(latency_csv)
+        # Keep only the processes that "reported" this epoch (by node index).
+        selected = set(selected_map.get(epoch, range(N)))
+        latencies = {p: v for p, v in latencies.items() if p in selected}
         X_curr, y_curr = build_training_data(committee, latencies)
         X_rows.extend(X_curr)
         y_values.extend(y_curr)
@@ -283,14 +287,20 @@ def parse_float_or_none(s: str):
     return v
 
 
-def parse_observations(observations: list[tuple[int, str, str, str]]):
+def parse_observations(observations: list[tuple[int, str, str, str]],
+                       selected_map: dict[int, list[int]]):
     """
     Output: epoch -> observer -> target -> metric -> value
     """
     raw = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(list))))
     for epoch, _, _, obs_dir in observations:
+        selected = set(selected_map.get(epoch, range(N)))
         for fname in sorted(os.listdir(obs_dir)):
             if not fname.endswith(".csv"):
+                continue
+            # Keep only the "reporting" processes' files (node-<id>.csv).
+            file_node = parse_node_idx(fname[:-len(".csv")])
+            if file_node is None or file_node not in selected:
                 continue
             path = os.path.join(obs_dir, fname)
             try:
@@ -904,14 +914,78 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
     return trust
 
 
-def prepare_data_and_get_reputation(observations: list[tuple[int, str, str, str]]) -> np.ndarray:
-    parsed_observations = parse_observations(observations)
+def prepare_data_and_get_reputation(observations: list[tuple[int, str, str, str]],
+                                    selected_map: dict[int, list[int]]) -> np.ndarray:
+    parsed_observations = parse_observations(observations, selected_map)
     return compute_reputation(parsed_observations)
 
 
 def hash_seed(*parts) -> int:
     h = hashlib.sha256("|".join(str(p) for p in parts).encode()).digest()[:4]
     return int.from_bytes(h, "big")
+
+
+# === Reporting-process selection =====================================
+# Each epoch only N-F processes "report" their observations/latencies to the
+# learner; the remaining F are treated as non-reporting for that epoch. The
+# selection is seeded (deterministic per (seed, epoch)) and persisted so a
+# replay over already-collected data reproduces the same subset.
+SELECTED_PROCESSES_FILE = "selected_processes.csv"  # epoch,selected (";"-joined)
+
+
+def _selected_processes_path(learning_dir: str) -> str:
+    return os.path.join(learning_dir, SELECTED_PROCESSES_FILE)
+
+
+def _read_selected_processes(learning_dir: str) -> dict[int, list[int]]:
+    path = _selected_processes_path(learning_dir)
+    out: dict[int, list[int]] = {}
+    if not os.path.exists(path):
+        return out
+    with open(path, newline="") as fh:
+        reader = csv.DictReader(fh)
+        for row in reader:
+            try:
+                epoch = int(row["epoch"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            sel = [int(x) for x in str(row.get("selected", "")).split(";") if x.strip() != ""]
+            out[epoch] = sorted(sel)
+    return out
+
+
+def _write_selected_processes(learning_dir: str, mapping: dict[int, list[int]]) -> None:
+    path = _selected_processes_path(learning_dir)
+    tmp = path + ".tmp"
+    with open(tmp, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["epoch", "selected"])
+        for epoch in sorted(mapping):
+            w.writerow([epoch, ";".join(str(p) for p in sorted(mapping[epoch]))])
+    os.replace(tmp, path)  # atomic on POSIX
+
+
+def _select_processes_for_epoch(epoch: int, seed: int) -> list[int]:
+    """Deterministically pick N-F process indices in [0, N-1] for this epoch."""
+    rng = np.random.default_rng(hash_seed(seed, epoch, "selected_processes"))
+    chosen = rng.choice(N, size=N - F, replace=False)
+    return sorted(int(x) for x in chosen)
+
+
+def ensure_selected_processes(learning_dir: str,
+                              epochs: list[int],
+                              seed: int) -> dict[int, list[int]]:
+    """Return {epoch: [reporting process indices]}, backfilling/persisting any
+    epoch not already on disk so the selection is stable across re-runs."""
+    mapping = _read_selected_processes(learning_dir)
+    changed = False
+    for epoch in epochs:
+        if epoch not in mapping:
+            mapping[epoch] = _select_processes_for_epoch(epoch, seed)
+            changed = True
+    if changed:
+        _write_selected_processes(learning_dir, mapping)
+    return mapping
 
 
 NUMBER_OF_NEAR_GREEDY = 5
@@ -1290,6 +1364,12 @@ def run_pipeline(learning_dir: str, window_size: int, seed: int, drift_detection
 
     current_epoch = observations[-1][0]
 
+    # Select the N-F processes that "report" each epoch (seeded) and persist
+    # the mapping. Done up front so current_epoch is recorded even on the
+    # bootstrap early-return below, and so historical epochs are backfilled.
+    selected_map = ensure_selected_processes(
+        learning_dir, [o[0] for o in observations], seed)
+
     # Persist actual latency for the epoch that just completed (current_epoch).
     # The prediction for this epoch was written when it was selected previously.
     try_record_actual_latency_for_epoch(learning_dir, observations, current_epoch)
@@ -1315,11 +1395,11 @@ def run_pipeline(learning_dir: str, window_size: int, seed: int, drift_detection
     xgboost_observations = observations[-effective_window:]
 
     # 1. Prepare training data (latency) and train XGBoost.
-    model = prepare_data_and_train_xgboost(xgboost_observations)
+    model = prepare_data_and_train_xgboost(xgboost_observations, selected_map)
 
     # 2. Prepare local observations and execute the reputation system.
     # The obsevations contain the entire history, not only the last window.
-    reputation = prepare_data_and_get_reputation(observations)
+    reputation = prepare_data_and_get_reputation(observations, selected_map)
 
     # 3. Compute reputation. If we are still in bootstrapping period,
     # generate committee at ranom. Otherwise, generate based on the computed trust.
