@@ -21,6 +21,16 @@ var composeTemplate = template.Must(template.New("compose").Funcs(template.FuncM
 		}
 		return strings.Join(parts, " ")
 	},
+	"peersAll": func(nodes []Node) string {
+		var parts []string
+		for _, other := range nodes {
+			parts = append(parts, fmt.Sprintf("%s,%s", other.Name, other.FullAddr))
+		}
+		return strings.Join(parts, " ")
+	},
+	// numExclSelf returns len(nodes)-1, used to embed the num_replica_peers
+	// count in the replica command so main.cpp can split replica vs client peers.
+	"numExclSelf": func(nodes []Node) int { return len(nodes) - 1 },
 }).Parse(`version: '3.8'
 services:
 {{- range $i, $node := .Nodes }}
@@ -29,7 +39,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     container_name: {{ $node.Name }}-1
-    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.ByzantineType }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} {{ $.RunConsensus }} {{ $.BroadcastIntervalMs }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}
+    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.ByzantineType }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} {{ $.RunConsensus }} {{ $.BroadcastIntervalMs }} {{ numExclSelf $.Nodes }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}{{ with peersAll $.Clients }} {{ . }}{{ end }}
     deploy:
       resources:
         limits:
@@ -40,6 +50,22 @@ services:
     networks:
       salt_net_t{{ $.TestID }}:
         ipv4_address: {{ $node.IP }}
+{{- end }}
+{{- range $i, $client := .Clients }}
+  {{ $client.Name }}:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: {{ $client.Name }}-1
+    command: ./main {{ $client.Name }} 4 none {{ $client.IP }} {{ $client.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} 0 {{ $.BroadcastIntervalMs }} {{ len $.Nodes }}{{ with peersAll $.Nodes }} {{ . }}{{ end }}
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+    networks:
+      salt_net_t{{ $.TestID }}:
+        ipv4_address: {{ $client.IP }}
 {{- end }}
 
 networks:
@@ -52,6 +78,7 @@ networks:
 
 type composeData struct {
 	Nodes               []Node
+	Clients             []Node
 	Mode                int
 	F                   int
 	NumMessages         int
@@ -62,7 +89,7 @@ type composeData struct {
 	BroadcastIntervalMs int
 }
 
-func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, testID int, config *Config) error {
+func generateDockerCompose(nodes []Node, clients []Node, mode int, fileName, subnet string, testID int, config *Config) error {
 	committeeStr := "none"
 	if config.Committee != nil {
 		parts := make([]string, len(config.Committee))
@@ -80,13 +107,14 @@ func generateDockerCompose(nodes []Node, mode int, fileName, subnet string, test
 	// broadcast_interval_ms = ceil(1000 * N / target_throughput).
 	// Each of the N processes broadcasts at 1000/interval_ms msg/s, so the
 	// aggregate cluster throughput ≈ target_throughput msg/s.
-	intervalMs := (1000*(config.NumberOfNodes-config.F) + config.TargetThroughput - 1) / config.TargetThroughput
+	intervalMs := (1000*config.NumberOfNodes + config.TargetThroughput - 1) / config.TargetThroughput
 	if intervalMs < 1 {
 		intervalMs = 1
 	}
 
 	data := composeData{
 		Nodes:               nodes,
+		Clients:             clients,
 		Mode:                mode,
 		F:                   config.F,
 		NumMessages:         config.NumberOfMessages,

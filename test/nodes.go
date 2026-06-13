@@ -37,3 +37,23 @@ func createNodes(config Config, testID int) []Node {
 	}
 	return nodes
 }
+
+func createClients(config Config, testID int) []Node {
+	subnetPrefix := 20 + testID
+	basePort := 50000 + testID*100
+	nodes := make([]Node, config.NumberOfNodes)
+
+	for i := range nodes {
+		ip := fmt.Sprintf("172.%d.0.%d", subnetPrefix, 110+i)
+		port := basePort + i
+
+		nodes[i] = Node{
+			Name:          fmt.Sprintf("t%d-client-%d", testID, i),
+			IP:            ip,
+			Port:          port,
+			FullAddr:      fmt.Sprintf("%s:%d", ip, port),
+			ByzantineType: "none",
+		}
+	}
+	return nodes
+}

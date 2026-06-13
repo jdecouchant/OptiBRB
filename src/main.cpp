@@ -1,11 +1,13 @@
+#include <optional>
 #include <sstream>
 #include <string>
 
 #include "byzantine_type.h"
 #include "constants.h"
 #include "protocols/BrachaHandler.h"
-#include "protocols/StreamlinedBrachaHandler.h"
 #include "protocols/OptiBRB.h"
+#include "client.h"
+#include "entity.h"
 
 #include "salticidae/network.h"
 
@@ -18,7 +20,7 @@
 using Net = salticidae::PeerNetwork<uint8_t>;
 
 namespace mode {
-enum Mode { Bracha = 1, StreamlinedBracha = 2, OptiBRB = 3 };
+enum Mode { Bracha = 1, StreamlinedBracha = 2, OptiBRB = 3, Client = 4 };
 }
 
 int main(int argc, char *argv[]) {
@@ -51,30 +53,32 @@ int main(int argc, char *argv[]) {
     bool run_consensus = atoi(argv[9]) != 0;
     int broadcast_interval_ms = std::atoi(argv[10]);
     if (broadcast_interval_ms <= 0) broadcast_interval_ms = 1000;
-    const int number_of_peers = argc - constants::ARGUMENT_THRESHOLD;
+    int num_replica_peers = std::atoi(argv[11]);
+    const int total_peer_args = argc - constants::ARGUMENT_THRESHOLD;
 
-    std::vector<Peer> peers;
-    peers.resize(number_of_peers);
-    for (int i = 0; i < peers.size(); ++i) {
-        const std::string raw_peer = argv[constants::ARGUMENT_THRESHOLD + i];
-        Peer current;
-        size_t first_comma = raw_peer.find(',');
-        size_t colon = raw_peer.find(':', first_comma + 1);
-
+    auto parse_peer = [&](int arg_idx) -> optibrb::Peer {
+        const std::string raw = argv[arg_idx];
+        size_t first_comma = raw.find(',');
+        size_t colon = raw.find(':', first_comma + 1);
         if (first_comma == std::string::npos || colon == std::string::npos) {
-            LOG_ERROR(logger, "Peer format incorrect: {}", raw_peer);
-            return 1;
+            LOG_ERROR(logger, "Peer format incorrect: {}", raw);
+            std::exit(1);
         }
+        optibrb::Peer p;
+        p.id      = raw.substr(0, first_comma);
+        p.address = raw.substr(first_comma + 1, colon - first_comma - 1);
+        p.port    = std::stoi(raw.substr(colon + 1));
+        return p;
+    };
 
-        std::string peer_name = raw_peer.substr(0, first_comma);
-        std::string peer_ip = raw_peer.substr(first_comma + 1, colon - first_comma - 1);
-        std::string peer_port_str = raw_peer.substr(colon + 1);
-        int peer_port = std::stoi(peer_port_str);
-
-        current.id = peer_name;
-        current.address = peer_ip;
-        current.port = peer_port;
-        peers[i] = current;
+    std::vector<optibrb::Peer> peers;
+    std::vector<optibrb::Peer> clients;
+    for (int i = 0; i < total_peer_args; ++i) {
+        optibrb::Peer p = parse_peer(constants::ARGUMENT_THRESHOLD + i);
+        if (i < num_replica_peers)
+            peers.push_back(p);
+        else
+            clients.push_back(p);
     }
 
     PeerNet::Config pconfig;
@@ -87,16 +91,18 @@ int main(int argc, char *argv[]) {
     switch (mode) {
         case mode::Bracha: {
             BrachaHandler bracha(my_name, addr, port, pconfig, peers,
-                                byzantine_type, f, broadcast_interval_ms);
-            break;
-        }
-        case mode::StreamlinedBracha: {
-            StreamlinedBrachaHandler streamlined_bracha(
-                my_name, addr, port, pconfig, peers, byzantine_type, f);
+                                byzantine_type, f, clients);
             break;
         }
         case mode::OptiBRB: {
-            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, num_messages, committee, run_consensus, broadcast_interval_ms);
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, committee, run_consensus, clients);
+            break;
+        }
+        case mode::Client: {
+            ClientConstructor params;
+            params.committee = committee;
+            params.normal_test = NormalTest{num_messages};
+            Client client(my_name, addr, port, pconfig, peers, f, params);
             break;
         }
         default: {

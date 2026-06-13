@@ -7,34 +7,15 @@
 #include <iterator>
 #include <utility>
 
-BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f, int broadcast_interval_ms) : Handler(id, addr, port, pconf, peers, byzantine_type, f) {
+BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, std::vector<optibrb::Peer> clients) : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients) {
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_send, this, _1, _2));
+    this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_send_with_tag, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_echo, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_ready, this, _1, _2));
-
-    this->broadcast_interval_ms = broadcast_interval_ms > 0 ? broadcast_interval_ms : 1000;
 
     this->Q = ceil((n + f + 1) / 2.0);
 
     usleep(constants::STARTUP_DELAY_US);
-
-    // Schedule the first broadcast
-    const int number_of_messages = 40 * (1.0 / (this->broadcast_interval_ms / 1000.0));
-    this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, number_of_messages](salticidae::TimerEvent &) {
-        if (this->broadcast_counter < number_of_messages) {
-            this->init_broadcast();
-            // Re-arm the timer according to the configured per-process interval.
-            this->broadcast_timer->add(this->broadcast_interval_ms / 1000.0);
-        }
-    });
-
-    const auto it_self = std::find(this->nodes_names.begin(), this->nodes_names.end(), this->id);
-    const long replica_id = std::distance(this->nodes_names.begin(), it_self);
-    const double wait_time = replica_id + 3.0;
-    this->startup_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, wait_time](salticidae::TimerEvent &) {
-        this->broadcast_timer->add(wait_time);
-    });
-    this->startup_timer->add(0);
 
     auto shutdown = [&](int) { pec.stop(); };
     salticidae::SigEvent ev_sigint(pec, shutdown);
@@ -45,18 +26,9 @@ BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNe
     pec.dispatch();
 }
 
-void BrachaHandler::init_broadcast() {
-    const std::string message = constants::PAYLOAD_4BYTES;
-    const std::string broadcast_id = id + ":" + std::to_string(broadcast_counter++);
-    Payload payload(id, message, broadcast_id);
-    MsgSend msg(id, payload);
-
-    broadcast_to(nodes_names, true, msg, [this](MsgSend m) {
-        log_send_self(constants::msg_type::SEND_TYPE,
-            m.payload,
-            this->id);
-        handle_send(std::move(m), PeerNet::conn_t{});
-    });
+void BrachaHandler::handle_send_with_tag(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
+    MsgSend plain(msg.sender, msg.payload);
+    handle_send(std::move(plain), conn);
 }
 
 void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {

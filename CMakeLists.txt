@@ -7,13 +7,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_subdirectory(quill)
 
 add_executable(main
+    src/client.cpp    
     src/main.cpp
     src/handler.cpp
     src/protocols/BrachaHandler.cpp
-    src/protocols/StreamlinedBrachaHandler.cpp
     src/protocols/OptiBRB.cpp
-    src/protocols/OptimisticBRB.cpp
-    src/protocols/OptimisticBRBNaive.cpp
 )
 
 target_include_directories(main PRIVATE

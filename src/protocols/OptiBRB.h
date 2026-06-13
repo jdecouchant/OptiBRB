@@ -123,13 +123,9 @@ private:
     std::unique_ptr<salticidae::TimerEvent> timeout_sweeper;
     std::vector<std::unique_ptr<salticidae::TimerEvent>> flush_timers;
 
-    std::unique_ptr<salticidae::TimerEvent> broadcast_timer;
-    std::unique_ptr<salticidae::TimerEvent> startup_timer;
-
     quill::CsvWriter<ObservationCsvSchema, quill::FrontendOptions> csv_writer;
 
     int num_messages;
-    int broadcast_interval_ms = 1000;
 
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> send_receive_time;
     std::unordered_map<std::string, double> bid_to_latency;
@@ -167,6 +163,6 @@ private:
     void try_amplify_ready(const std::string& broadcast_id);
 
 public:
-    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f, int num_messages, const std::vector<int>& committee = {}, bool run_consensus = false, int broadcast_interval_ms = 1000);
+    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, const std::vector<int>& committee = {}, bool run_consensus = false, std::vector<optibrb::Peer> clients = {});
     ~OptiBRB();
 };

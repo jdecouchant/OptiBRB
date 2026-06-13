@@ -21,12 +21,6 @@ using PeerNet = salticidae::PeerNetwork<uint8_t>;
 using std::placeholders::_1;
 using std::placeholders::_2;
 
-struct Peer {
-	std::string id;
-	std::string address;
-	int port;
-};
-
 using MsgKey = std::tuple<std::string, std::string, std::string>;
 
 class Handler {
@@ -121,7 +115,8 @@ class Handler {
 	const std::string malicious_message = constants::MALICIOUS_MESSAGE;
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
-            std::vector<Peer> peers, ByzantineType byzantine_type, int f);
+            std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f,
+            std::vector<optibrb::Peer> clients = {});
 
 	template<typename Msg, typename SelfHandler>
 	void broadcast_to(const std::vector<std::string>& peers, const Msg& msg, SelfHandler on_self) {

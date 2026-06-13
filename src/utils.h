@@ -1,5 +1,6 @@
+#pragma once
+
 #include <vector>
-#include <map>
 #include <algorithm>
 #include "constants.h"
 #include "quill/Logger.h"
@@ -40,4 +41,12 @@ inline void print_epoch_latency(quill::Logger* logger, std::string id, int epoch
     const double avg = sum / constants::TRIGGER_CONSENSUS_THRESHOLD;
     LOG_INFO(logger, "[LATENCY] {} epoch {}: avg delivery latency = {:.2f} ms ({} messages)",
             id, epoch, avg, constants::TRIGGER_CONSENSUS_THRESHOLD);
+}
+
+namespace optibrb {
+    struct Peer {
+	    std::string id;
+	    std::string address;
+	    int port;
+    };
 }

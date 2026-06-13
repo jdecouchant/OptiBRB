@@ -66,7 +66,7 @@ func verifyLogs(nodes []Node, config *Config) (bool, string) {
 
 	for _, bid := range bids {
 		broadcaster := broadcasterOf(bid)
-		byzantineBroadcaster := !honestSet[broadcaster]
+		byzantineBroadcaster := !honestSet[broadcaster] && !strings.Contains(broadcaster, "client")
 		delivered := len(deliveries[bid])
 		total := len(honestNodes)
 

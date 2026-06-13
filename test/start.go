@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	messageWaitTimeout = 30 * time.Second
+	messageWaitTimeout = 60 * time.Second
 	pollInterval       = 2 * time.Second
 )
 
@@ -19,6 +19,7 @@ const (
 type testInstance struct {
 	testID      int
 	nodes       []Node
+	clients     []Node
 	composeFile string
 	projectName string
 	config      *Config
@@ -157,11 +158,14 @@ countdown:
 // initTest generates the compose file and runs docker-compose up.
 func initTest(t *testInstance) {
 	t.nodes = createNodes(*t.config, t.testID)
+	if t.config.Mode == 1 || t.config.Mode == 3 {
+		t.clients = createClients(*t.config, t.testID)
+	}
 	t.composeFile = fmt.Sprintf("docker-compose.t%d.yml", t.testID)
 	t.projectName = fmt.Sprintf("test-run-%d", t.testID)
 	subnet := fmt.Sprintf("172.%d.0.0/16", 20+t.testID)
 
-	if err := generateDockerCompose(t.nodes, t.config.Mode, t.composeFile, subnet, t.testID, t.config); err != nil {
+	if err := generateDockerCompose(t.nodes, t.clients, t.config.Mode, t.composeFile, subnet, t.testID, t.config); err != nil {
 		t.initErr = err
 		t.result = fmt.Sprintf("[Test %d] ❌ Init failed: %v", t.testID, err)
 		return

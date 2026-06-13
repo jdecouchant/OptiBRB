@@ -21,7 +21,7 @@ const uint8_t MsgRecover_DEPRECATED::opcode;
 const uint8_t MsgRecover::opcode;
 const uint8_t MsgReport::opcode;
 
-Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<Peer> peers, ByzantineType byzantine_type, int f) : pnet(pec, pconf) {
+Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, std::vector<optibrb::Peer> clients) : pnet(pec, pconf) {
     this->id = id;
     this->address = addr;
     this->port = port;
@@ -63,6 +63,17 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
         return idx(a) < idx(b);
     });
 
+    // Register extra peers (e.g. client nodes) in the salticidae peer table so
+    // their inbound connections are accepted, but do NOT add them to nodes_names
+    // — they are not protocol participants.
+    for (const auto& ep : clients) {
+        const std::string ep_addr_str = ep.address + ":" + std::to_string(ep.port);
+        salticidae::NetAddr ep_addr(ep_addr_str);
+        salticidae::PeerId ep_id{ep_addr};
+        this->pnet.add_peer(ep_id);
+        this->pnet.set_peer_addr(ep_id, ep_addr);
+        this->pnet.conn_peer(ep_id);
+    }
 }
 
 void Handler::log_recv(const char* type, const Payload& p, const std::string& from) {

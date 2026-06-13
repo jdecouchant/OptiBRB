@@ -69,20 +69,17 @@ OptiBRB::OptiBRB(std::string &id,
                  std::string addr,
                  int port,
                  PeerNet::Config pconf,
-                 std::vector<Peer> peers,
+                 std::vector<optibrb::Peer> peers,
                  ByzantineType byzantine_type,
                  int f,
-                 int num_messages,
                  const std::vector<int>& committee,
                  bool run_consensus,
-                 int broadcast_interval_ms)
-    : Handler(id, addr, port, pconf, peers, byzantine_type, f),
+                 std::vector<optibrb::Peer> clients)
+    : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients),
       csv_writer(id + "_obs.csv") {
 
     this->run_consensus = run_consensus;
     this->register_handlers();
-    this->num_messages = num_messages;
-    this->broadcast_interval_ms = broadcast_interval_ms > 0 ? broadcast_interval_ms : 1000;
 
     // Process' id is of form `t%d-node-%d`, so derive ReplicaID from sorted position in nodes_names.
     const auto it_self = std::find(this->nodes_names.begin(), this->nodes_names.end(), id);
@@ -101,8 +98,8 @@ OptiBRB::OptiBRB(std::string &id,
     echo_peers_set_optimistic  = {echo_peers_names_optimistic.begin(),  echo_peers_names_optimistic.end()};
     q_echo_peers_set_optimistic = {q_echo_peers_names_optimistic.begin(), q_echo_peers_names_optimistic.end()};
 
-    // Precompute set differences used by init_broadcast / handle_echo /
-    // handle_recover / handle_timeout. Inputs are immutable after build_committees,
+    // Precompute set differences used by handle_echo / handle_recover /
+    // handle_timeout. Inputs are immutable after build_committees,
     // and all source vectors are sorted (assumption preserved from original code).
     std::set_difference(nodes_names.begin(), nodes_names.end(),
                         send_peers_names_optimistic.begin(), send_peers_names_optimistic.end(),
@@ -143,35 +140,6 @@ OptiBRB::OptiBRB(std::string &id,
         consensus->start(replicas, false);
     }
 
-    // Schedule the first broadcast
-    // Send messages to meet the desired throughout for 40 seconds.
-    
-    // --- THROUGHPUT TEST ONLY ---
-    // const int number_of_messages = 40 * (1.0 / (this->broadcast_interval_ms / 1000.0));
-    // LOG_INFO(logger, "Send message rate: {} msg/s", 1.0 / (this->broadcast_interval_ms / 1000.0));
-    // this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, number_of_messages](salticidae::TimerEvent &) {
-    //     if (this->broadcast_counter < number_of_messages) {
-    //         this->init_broadcast();
-    //         // Re-arm the timer according to the configured per-process interval.
-    //         this->broadcast_timer->add(this->broadcast_interval_ms / 1000.0);
-    //     }
-    // });
-
-    // --- OTHER TESTS ---
-    this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
-        if (this->broadcast_counter < this->num_messages) {
-            this->init_broadcast();
-            // Re-arm the timer according to the configured per-process interval.
-            this->broadcast_timer->add(1);
-        }
-    });
-
-    const double wait_time = 10.0;
-    this->startup_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, wait_time](salticidae::TimerEvent &) {
-        this->broadcast_timer->add(wait_time);
-    });
-    this->startup_timer->add(0);
-
     this->timeout_sweeper = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
         const auto now = std::chrono::steady_clock::now();
         while (!pending_timeouts.empty() && pending_timeouts.front().first <= now) {
@@ -203,33 +171,6 @@ OptiBRB::OptiBRB(std::string &id,
     ev_sigterm.add(SIGTERM);
 
     pec.dispatch();
-}
-
-void OptiBRB::init_broadcast() {
-    const int msg_num = broadcast_counter++;
-    std::string broadcast_id = id + ":" + std::to_string(msg_num);
-    Payload payload(id, constants::PAYLOAD_4BYTES, broadcast_id);
-
-    MsgSendWithTag send_optimistic(id, payload, SendTag::OPTIMISTIC);
-    MsgSendWithTag send_recovery(id, payload, SendTag::RECOVERY);
-
-    broadcast_to(send_peers_names_optimistic, self_in_send_opt, send_optimistic, [this](MsgSendWithTag m) {
-        log_send_self(constants::msg_type::SEND_TYPE,
-            constants::TAG_OPTIMISTIC,
-            m.payload,
-            this->id);
-        handle_send(std::move(m), PeerNet::conn_t{});
-    });
-
-    // Send [SEND, Pi] to the peers not in S_SEND, using the precomputed
-    // pi_minus_send_peers_optimistic.
-    broadcast_to(pi_minus_send_peers_optimistic, self_in_pi_minus_send_opt, send_recovery, [this](MsgSendWithTag m) {
-        log_send_self(constants::msg_type::SEND_TYPE,
-            constants::TAG_OTHERS,
-            m.payload,
-            this->id);
-        handle_send(std::move(m), PeerNet::conn_t{});
-    });
 }
 
 void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
