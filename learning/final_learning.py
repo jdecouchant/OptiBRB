@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 import pickle
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 # Set in main(); used for trust_scores.csv output.
 LEARNING_DIR = None
@@ -60,6 +60,25 @@ DRIFT_LEGACY_STATE_FILE = "pht_state.pkl"
 DRIFT_REL_ERROR_THRESHOLD = 0.05
 DRIFT_COOLDOWN_EPOCHS    = 5      # suppress re-triggering within K epochs of last drift
 LATENCY_LOG_FILE = "committee_latency_log.csv"  # epoch,predicted_ms,actual_ms
+
+@dataclass
+class Committee:
+    S_SEND_OPT: np.uint64
+    S_SEND_REC: np.uint64
+    S_ECHO_OPT: np.uint64
+    S_ECHO_REC: np.uint64
+    S_Q_ECHO_OPT: np.uint64
+    S_Q_ECHO_REC: np.uint64
+
+    def __str__(self):
+        return (
+            f"{self.S_SEND_OPT:064b}, "
+            f"{self.S_SEND_REC:064b}, "
+            f"{self.S_ECHO_OPT:064b}, "
+            f"{self.S_ECHO_REC:064b}, "
+            f"{self.S_Q_ECHO_OPT:064b}, "
+            f"{self.S_Q_ECHO_REC:064b}"
+        )
 
 
 def _latency_log_path(learning_dir: str) -> str:
@@ -145,7 +164,7 @@ def format_committee(committee: list[int]) -> list[str]:
     return ans
 
 
-def generate_bootstrap_committee(n_epochs: int, rng: np.random.Generator) -> list[int]:
+def generate_bootstrap_committee(n_epochs: int, rng: np.random.Generator) -> Committee:
     latest_committee = []
     appearances = np.zeros(N, dtype=int)
     for _ in range(n_epochs):
@@ -160,7 +179,7 @@ def generate_bootstrap_committee(n_epochs: int, rng: np.random.Generator) -> lis
         appearances[selected] += 1    
         latest_committee = committee.tolist()
     
-    return latest_committee
+    return create_committee(latest_committee)
 
 
 def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str, str]]:
@@ -186,10 +205,24 @@ def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str, str]]:
 
 
 def parse_committee(config_csv: str) -> list[int]:
-    """Read config CSV and return a binary committee vector [0/1, ...]."""
-    cfg = pd.read_csv(config_csv)
-    mask = cfg["in_committee"].astype(str).str.lower().isin(["true", "1"])
-    return [1 if m else 0 for m in mask]
+    values = {}
+    with open(config_csv, newline="") as f:
+        reader = csv.reader(f)
+        for row in reader:
+            if not row:
+                continue
+            name, bits = row[0].strip(), row[1].strip()
+            values[name] = np.uint64(int(bits, 2))
+ 
+    valid_names = {f.name for f in fields(Committee)}
+    missing = valid_names - values.keys()
+    extra = values.keys() - valid_names
+    if missing:
+        raise ValueError(f"CSV is missing fields: {missing}")
+    if extra:
+        raise ValueError(f"CSV has unexpected fields: {extra}")
+ 
+    return Committee(**values)
 
 
 def parse_latencies(csv_path: str) -> dict[int, list[float]]:
@@ -1085,7 +1118,8 @@ def write_proposed_committees_log(
     chosen_idx: int,
 ) -> None:
     """Persist candidate committees and selection metrics for debugging."""
-    pred_latency_ms = np.exp(log_pred) - 1
+    pred_latency_ms = np.zeros(len(candidates))
+    # pred_latency_ms = np.exp(log_pred) - 1
     path = _proposed_committees_path(learning_dir, proposal_epoch)
     tmp = path + ".tmp"
     lines: list[str] = [
@@ -1134,6 +1168,37 @@ def write_proposed_committees_log(
     os.replace(tmp, path)
 
 
+def create_committee(committee: list[int]) -> Committee:
+    print(f"Input committee: {committee}")
+    S_SEND_OPT = np.uint64(0)
+    S_SEND_REC = np.uint64(0)
+    S_ECHO_OPT = np.uint64(0)
+    S_ECHO_REC = np.uint64(0)
+    S_Q_ECHO_OPT = np.uint64(0)
+    S_Q_ECHO_REC = np.uint64(0)
+
+    pool     = [idx for idx in range(N) if committee[idx] == 1]
+    non_pool = [idx for idx in range(N) if committee[idx] == 0]
+
+    for enum_idx, i in enumerate(pool):
+        if enum_idx < Q:
+            S_SEND_OPT |= (np.uint64(1) << (63 - i))
+            S_SEND_REC |= (np.uint64(1) << (63 - i))
+        if enum_idx < F + 1:
+            S_ECHO_OPT |= (np.uint64(1) << (63 - i))
+            S_ECHO_REC |= (np.uint64(1) << (63 - i))
+        if enum_idx < 2 * F + 1:
+            S_Q_ECHO_OPT |= (np.uint64(1) << (63 - i))
+            S_Q_ECHO_REC |= (np.uint64(1) << (63 - i))
+
+    for i in non_pool[:F]:
+        S_SEND_REC   |= (np.uint64(1) << (63 - i))
+        S_ECHO_REC   |= (np.uint64(1) << (63 - i))
+        S_Q_ECHO_REC |= (np.uint64(1) << (63 - i))
+
+    return Committee(S_SEND_OPT, S_SEND_REC, S_ECHO_OPT, S_ECHO_REC, S_Q_ECHO_OPT, S_Q_ECHO_REC)
+
+
 def get_best_committee(
     reputation,
     model,
@@ -1141,13 +1206,13 @@ def get_best_committee(
     epoch,
     learning_dir: str,
     drift_epoch: int | None = None,
-):
+) -> Committee:
     candidates = committee_sample(reputation, hash_seed(seed, epoch))
     X_candidates = np.array(candidates, dtype=float)
 
     # Was: predicted = np.exp(model.predict(X_candidates)) - 1
     # Now: stay in log space so we can add the prior penalty additively.
-    log_pred = model.predict(X_candidates)             # log(latency + 1)
+    # log_pred = model.predict(X_candidates)             # log(latency + 1)
 
     # Prior cost per committee = sum of -log(trust_i) for i in committee.
     # High-trust committees ≈ 0; one Byzantine (trust≈0.03) adds ~3.5.
@@ -1166,14 +1231,17 @@ def get_best_committee(
         t = max(1, epoch - BOOTSTRAPPING_THRESHOLD + 1)
     beta_t = BETA_PRIOR_0 / t
 
-    acq = beta_t * prior_cost + (1 - beta_t) * log_pred
+    # acq = beta_t * prior_cost + (1 - beta_t) * log_pred
+    acq = prior_cost
 
     print(epoch, drift_epoch, BOOTSTRAPPING_THRESHOLD)
 
     # Print each candidate with its acquisition value
     print(f"Generated {len(candidates)} committees and their acquisition values (acq). The value of t is {t}.\n")
-    for i, (committee, acq_val, log_pred_val, prior_cost_val) in enumerate(zip(candidates, acq, log_pred, prior_cost)):
-        print(f"Committee {i}: {committee} -> log_pred: {log_pred_val:.2f}, beta_t: {beta_t:.2f}, prior_cost: {prior_cost_val:.2f}, acq: {acq_val:.6f}")
+    # for i, (committee, acq_val, log_pred_val, prior_cost_val) in enumerate(zip(candidates, acq, log_pred, prior_cost)):
+    #     print(f"Committee {i}: {committee} -> log_pred: {log_pred_val:.2f}, beta_t: {beta_t:.2f}, prior_cost: {prior_cost_val:.2f}, acq: {acq_val:.6f}")
+    for i, (committee, prior_cost_val) in enumerate(zip(candidates, prior_cost)):
+        print(f"Committee {i}: {committee} -> prior_cost: {prior_cost_val:.2f}")
     print("\n---------------------------\n")
 
     # Stochastic selection over the top-K *distinct* committees by
@@ -1217,7 +1285,7 @@ def get_best_committee(
             epoch,
             seed,
             candidates,
-            log_pred,
+            None, # log_pred
             prior_cost,
             acq,
             beta_t,
@@ -1227,13 +1295,14 @@ def get_best_committee(
             probs,
             chosen_idx,
         )
-    except OSError as e:
+    except Exception as e:
         print(
             f"[proposed-committees] could not write epoch {proposal_epoch} ({e})",
             file=sys.stderr,
         )
 
-    return candidates[chosen_idx]
+    chosen_candidate = candidates[chosen_idx]
+    return create_committee(chosen_candidate)
 
 
 @dataclass
@@ -1357,7 +1426,7 @@ def update_drift_detector(state: DriftState,
         state.processed_epochs.add(epoch_num)
 
 
-def run_pipeline(learning_dir: str, window_size: int, seed: int, drift_detection: bool) -> list[int]:
+def run_pipeline(learning_dir: str, window_size: int, seed: int, drift_detection: bool) -> Committee:
     rng = np.random.default_rng(seed=seed)
     observations = get_epoch_files(learning_dir)
     if not observations:
@@ -1396,7 +1465,8 @@ def run_pipeline(learning_dir: str, window_size: int, seed: int, drift_detection
     xgboost_observations = observations[-effective_window:]
 
     # 1. Prepare training data (latency) and train XGBoost.
-    model = prepare_data_and_train_xgboost(xgboost_observations, selected_map)
+    model = None
+    # model = prepare_data_and_train_xgboost(xgboost_observations, selected_map)
 
     # 2. Prepare local observations and execute the reputation system.
     # The obsevations contain the entire history, not only the last window.
@@ -1455,7 +1525,7 @@ def main(argv: list[str]) -> int:
     LEARNING_DIR = args.learning_dir
 
     committee = run_pipeline(args.learning_dir, args.window_size, args.seed, args.drift_detection)
-    print(f"Suggested committee: {format_committee(committee)}")
+    print(f"Suggested committee: {committee}")
     return 0
 
 if __name__ == "__main__":

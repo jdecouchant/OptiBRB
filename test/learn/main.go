@@ -116,14 +116,14 @@ type Config struct {
 	Mode             int              `json:"mode"`
 	ByzantineNodes   map[int]string   `json:"byzantine_nodes"`
 	NumberOfMessages int              `json:"number_of_messages"`
-	Committee        []int            `json:"committee"`
+	Committee        []uint64         `json:"committee"`
 	Network          []*NetworkConfig `json:"network"`
 	RunConsensus     bool             `json:"run_consensus"`
 	TargetThroughput int              `json:"target_throughput"`
 }
 
 type LearningOutput struct {
-	Committee []int
+	Committee Committee
 }
 
 type learnerInfo struct {
@@ -149,8 +149,42 @@ type BaseData struct {
 	pythonBin    string
 }
 
-func main() {
+type Committee struct {
+	S_SEND_OPT   uint64
+	S_SEND_REC   uint64
+	S_ECHO_OPT   uint64
+	S_ECHO_REC   uint64
+	S_Q_ECHO_OPT uint64
+	S_Q_ECHO_REC uint64
+}
 
+func topNBits(v uint64, n int) string {
+	b := make([]byte, n)
+	for i := range n {
+		if v&(1<<(63-i)) != 0 {
+			b[i] = '1'
+		} else {
+			b[i] = '0'
+		}
+	}
+	return string(b)
+}
+
+func (c Committee) String() string {
+	return fmt.Sprintf(
+		"\tS_SEND_OPT:   %s\n"+
+			"\tS_SEND_REC:   %s\n"+
+			"\tS_ECHO_OPT:   %s\n"+
+			"\tS_ECHO_REC:   %s\n"+
+			"\tS_Q_ECHO_OPT: %s\n"+
+			"\tS_Q_ECHO_REC: %s\n",
+		topNBits(c.S_SEND_OPT, N), topNBits(c.S_SEND_REC, N),
+		topNBits(c.S_ECHO_OPT, N), topNBits(c.S_ECHO_REC, N),
+		topNBits(c.S_Q_ECHO_OPT, N), topNBits(c.S_Q_ECHO_REC, N),
+	)
+}
+
+func main() {
 	configFlag := flag.String("config", "", "path to experiment JSON (required)")
 	flag.Parse()
 	if *configFlag == "" {
@@ -186,33 +220,57 @@ func main() {
 		fatalf("creating learning dir: %v", err)
 	}
 
-	committee := make([]int, N)
-	if len(fixedCommittee) > 0 {
-		if len(fixedCommittee) != N {
-			fatalf("fixed_committee length %d does not match n=%d", len(fixedCommittee), N)
+	// Build the first committee:
+	// S_SEND_OPT = first Q processes
+	// S_SEND_REC = first Q processes + Q...Q+f next processes
+	// S_ECHO_OPT = first f+1 processes
+	// S_ECHO_REC = first f+1 processes + Q...Q+f next processes
+	// S_Q_ECHO_OPT = first 2f+1 processes
+	// S_Q_ECHO_REC = first 2f+1 processes + Q...Q+f next processes
+	var S_SEND_OPT, S_SEND_REC, S_ECHO_OPT, S_ECHO_REC, S_Q_ECHO_OPT, S_Q_ECHO_REC uint64
+	Q := int(math.Ceil(float64(N+F+1) / 2))
+	for i := 0; i < N; i++ {
+		// S_SEND
+		if i < Q {
+			S_SEND_OPT |= 1 << (63 - i)
+			S_SEND_REC |= 1 << (63 - i)
 		}
-		copy(committee, fixedCommittee)
-	} else {
-		Q := int(math.Ceil(float64(N+F+1) / 2))
-		for i := 0; i < N; i++ {
-			if i < Q {
-				committee[i] = 1
-			} else {
-				committee[i] = 0
-			}
+
+		// S_ECHO
+		if i < F+1 {
+			S_ECHO_OPT |= 1 << (63 - i)
+			S_ECHO_REC |= 1 << (63 - i)
 		}
+
+		// S_Q_ECHO
+		if i < 2*F+1 {
+			S_Q_ECHO_OPT |= 1 << (63 - i)
+			S_Q_ECHO_REC |= 1 << (63 - i)
+		}
+
+		if i >= Q && i < Q+F {
+			S_SEND_REC |= 1 << (63 - i)
+			S_ECHO_REC |= 1 << (63 - i)
+			S_Q_ECHO_REC |= 1 << (63 - i)
+		}
+	}
+	committee := Committee{
+		S_SEND_OPT:   S_SEND_OPT,
+		S_SEND_REC:   S_SEND_REC,
+		S_ECHO_OPT:   S_ECHO_OPT,
+		S_ECHO_REC:   S_ECHO_REC,
+		S_Q_ECHO_OPT: S_Q_ECHO_OPT,
+		S_Q_ECHO_REC: S_Q_ECHO_REC,
 	}
 
 	if len(throughputSweep) > 0 {
 		runThroughputSweep(committee, baseData)
-		RenderLatencyThroughputPlot(baseData)
 	} else {
 		runLearningLoop(committee, baseData)
-		RenderSummaryPlot(baseData)
 	}
 }
 
-func runThroughputSweep(committee []int, baseData BaseData) {
+func runThroughputSweep(committee Committee, baseData BaseData) {
 	fmt.Printf("Throughput sweep: %d points, n=%d, f=%d\n", len(throughputSweep), N, F)
 	fmt.Printf("Committee     : %v\n", committee)
 	fmt.Printf("Learning dir  : %s\n", baseData.learningDir)
@@ -224,7 +282,7 @@ func runThroughputSweep(committee []int, baseData BaseData) {
 		fmt.Printf("\n╔══════════════════════════════════════╗\n")
 		fmt.Printf("║  SWEEP POINT %-3d  (target %6d msg/s) ║\n", epoch, tp)
 		fmt.Printf("╚══════════════════════════════════════╝\n")
-		fmt.Printf("Committee: %v\n\n", committee)
+		fmt.Printf("Committee:\n %v\n\n", committee)
 
 		buildConfigFile(committee, baseData.configPath)
 
@@ -235,7 +293,7 @@ func runThroughputSweep(committee []int, baseData BaseData) {
 	}
 }
 
-func runLearningLoop(committee []int, baseData BaseData) {
+func runLearningLoop(committee Committee, baseData BaseData) {
 	learner, ok := learners[learnerName]
 	if !ok {
 		fatalf("unknown -learner=%q (valid: iforest, adaptive)", learnerName)
@@ -301,11 +359,12 @@ func runLearningLoop(committee []int, baseData BaseData) {
 
 		output, err := RunLearningAlgorithm(learner, baseData)
 		if err != nil {
+			fmt.Printf("  ⚠ error running learning algorithm: %v\n", err)
 			continue
 		}
 
 		committee = output.Committee
-		fmt.Printf("\n[Step 6] New committee: %v\n", committee)
+		fmt.Printf("\n[Step 6] New committee:\n %v\n", committee)
 	}
 }
 
@@ -332,11 +391,11 @@ func updateByzantineNodes(epoch int) {
 	}
 }
 
-func printEpochStartLog(epoch int, committee []int) {
+func printEpochStartLog(epoch int, committee Committee) {
 	fmt.Printf("\n╔══════════════════════════════════════╗\n")
 	fmt.Printf("║            EPOCH %-3d                 ║\n", epoch)
 	fmt.Printf("╚══════════════════════════════════════╝\n")
-	fmt.Printf("Committee: %v\n", committee)
+	fmt.Printf("Committee:\n %v\n", committee)
 	fmt.Printf("Byzantine:")
 	if len(byzantineNodes) == 0 {
 		fmt.Printf(" none")
@@ -347,7 +406,7 @@ func printEpochStartLog(epoch int, committee []int) {
 	fmt.Printf("\n\n")
 }
 
-func buildConfigFile(committee []int, configPath string) {
+func buildConfigFile(committee Committee, configPath string) {
 	// Copy network config and merge slow:NNN delays into it.
 	mergedNetwork := make([]*NetworkConfig, len(network))
 	copy(mergedNetwork, network)
@@ -359,13 +418,22 @@ func buildConfigFile(committee []int, configPath string) {
 		}
 	}
 
+	committeeList := []uint64{
+		committee.S_SEND_OPT,
+		committee.S_SEND_REC,
+		committee.S_ECHO_OPT,
+		committee.S_ECHO_REC,
+		committee.S_Q_ECHO_OPT,
+		committee.S_Q_ECHO_REC,
+	}
+
 	cfg := Config{
 		NumberOfNodes:    N,
 		F:                F,
 		Mode:             mode,
 		ByzantineNodes:   byzantineNodes,
 		NumberOfMessages: numMessages,
-		Committee:        committee,
+		Committee:        committeeList,
 		Network:          mergedNetwork,
 		RunConsensus:     runConsensus,
 		TargetThroughput: targetThroughput,
@@ -403,7 +471,7 @@ func RunProtocol(startTime time.Time, testDir string) {
 	}
 }
 
-func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData BaseData, startTime time.Time) {
+func MoveObservationsAndConfigToExpectedDir(epoch int, committee Committee, baseData BaseData, startTime time.Time) {
 	runsRoot := filepath.Join(baseData.testDir, "runs")
 	latestDir, err := findLatestRunDir(runsRoot, startTime)
 	if err != nil {
@@ -490,7 +558,7 @@ func MoveObservationsAndConfigToExpectedDir(epoch int, committee []int, baseData
 
 	// ── Step 4: write config CSV ──────────────────────────────────────────
 	configCSV := filepath.Join(baseData.learningDir, fmt.Sprintf("config_%d.csv", epoch))
-	if err := writeConfigCSV(configCSV, committee, N); err != nil {
+	if err := writeConfigCSV(configCSV, committee); err != nil {
 		fatalf("writing config CSV: %v", err)
 	}
 	fmt.Printf("[Step 4] Config CSV    → %s\n", configCSV)
@@ -529,61 +597,27 @@ func RunLearningAlgorithm(learner learnerInfo, baseData BaseData) (LearningOutpu
 }
 
 func ParseOutput(pyBuf string) (LearningOutput, error) {
-	re := regexp.MustCompile(`Suggested committee:\s*\[([^\]]+)\]`)
+	// The output should contain something like: `Suggested committee: int64, int64,...`
+	re := regexp.MustCompile(`Suggested committee:\s*([0-1,\s]+)`)
 	m := re.FindStringSubmatch(pyBuf)
 	if m == nil {
-		return LearningOutput{}, fmt.Errorf("no 'Suggested committee: [...]' line found in output")
+		return LearningOutput{}, fmt.Errorf("no 'Suggested committee: int64, int64,...' line found in output")
 	}
-
-	committee := make([]int, N)
-	nodeRe := regexp.MustCompile(`node-(\d+)`)
-	for _, hit := range nodeRe.FindAllStringSubmatch(m[1], -1) {
-		idx, err := strconv.Atoi(hit[1])
+	fields := strings.Split(m[1], ",")
+	if len(fields) != 6 {
+		return LearningOutput{}, fmt.Errorf("expected 6 int64 values for Committee, got %d", len(fields))
+	}
+	var c Committee
+	vals := [6]*uint64{&c.S_SEND_OPT, &c.S_SEND_REC, &c.S_ECHO_OPT, &c.S_ECHO_REC, &c.S_Q_ECHO_OPT, &c.S_Q_ECHO_REC}
+	for i, f := range fields {
+		f = strings.TrimSpace(f)
+		v, err := strconv.ParseUint(f, 2, 64)
 		if err != nil {
-			return LearningOutput{}, fmt.Errorf("bad node index %q: %w", hit[1], err)
+			return LearningOutput{}, fmt.Errorf("parse error for committee value %q: %w", f, err)
 		}
-		if idx < 0 || idx >= N {
-			return LearningOutput{}, fmt.Errorf("node-%d out of range [0, %d)", idx, N)
-		}
-		committee[idx] = 1
+		*vals[i] = v
 	}
-
-	return LearningOutput{Committee: committee}, nil
-}
-
-// RenderSummaryPlot invokes learning/plot_summary.py to render a
-// latency-per-epoch chart from the consolidated summary.csv. Best-effort:
-// any failure is logged but does not abort the run.
-func RenderSummaryPlot(baseData BaseData) {
-	summaryCSV := filepath.Join(baseData.learningDir, "summary.csv")
-	if _, err := os.Stat(summaryCSV); err != nil {
-		fmt.Printf("  ⚠ summary.csv not found at %s, skipping plot\n", summaryCSV)
-		return
-	}
-	plotScript := filepath.Join(baseData.learningRoot, "plot_summary.py")
-	fmt.Printf("\n[Plot] Rendering summary plot from %s\n", summaryCSV)
-	cmd := exec.Command(baseData.pythonBin, plotScript, summaryCSV)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		fmt.Printf("  ⚠ plot script failed: %v\n", err)
-	}
-}
-
-func RenderLatencyThroughputPlot(baseData BaseData) {
-	summaryCSV := filepath.Join(baseData.learningDir, "summary.csv")
-	if _, err := os.Stat(summaryCSV); err != nil {
-		fmt.Printf("  ⚠ summary.csv not found at %s, skipping plot\n", summaryCSV)
-		return
-	}
-	plotScript := filepath.Join(baseData.learningRoot, "plot_latency_throughput.py")
-	fmt.Printf("\n[Plot] Rendering latency-throughput plot from %s\n", summaryCSV)
-	cmd := exec.Command(baseData.pythonBin, plotScript, summaryCSV)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		fmt.Printf("  ⚠ plot script failed: %v\n", err)
-	}
+	return LearningOutput{Committee: c}, nil
 }
 
 func findLatestRunDir(runsRoot string, startTime time.Time) (string, error) {
@@ -729,17 +763,18 @@ func appendNetStatsRows(netSrc, netDst string, epoch int) error {
 //	node-0,True
 //	node-1,False
 //	...
-func writeConfigCSV(path string, committee []int, n int) error {
+func writeConfigCSV(path string, committee Committee) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 
-	fmt.Fprintln(f, "node,in_committee")
-	for i := 0; i < n; i++ {
-		inCommittee := committee[i] == 1
-		fmt.Fprintf(f, "node-%d,%v\n", i, inCommittee)
-	}
+	fmt.Fprintf(f, "S_SEND_OPT,%b\n", committee.S_SEND_OPT)
+	fmt.Fprintf(f, "S_SEND_REC,%b\n", committee.S_SEND_REC)
+	fmt.Fprintf(f, "S_ECHO_OPT,%b\n", committee.S_ECHO_OPT)
+	fmt.Fprintf(f, "S_ECHO_REC,%b\n", committee.S_ECHO_REC)
+	fmt.Fprintf(f, "S_Q_ECHO_OPT,%b\n", committee.S_Q_ECHO_OPT)
+	fmt.Fprintf(f, "S_Q_ECHO_REC,%b\n", committee.S_Q_ECHO_REC)
 	return nil
 }

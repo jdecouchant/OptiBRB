@@ -94,7 +94,7 @@ func generateDockerCompose(nodes []Node, clients []Node, mode int, fileName, sub
 	if config.Committee != nil {
 		parts := make([]string, len(config.Committee))
 		for i, v := range config.Committee {
-			parts[i] = fmt.Sprintf("%d", v)
+			parts[i] = fmt.Sprintf("%b", v)
 		}
 		committeeStr = strings.Join(parts, ",")
 	}

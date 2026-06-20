@@ -41,15 +41,6 @@ class Client {
 
         bool is_throughput_test;
 
-        std::vector<std::string> send_peers_names_optimistic;
-        std::vector<std::string> send_peers_names_recovery;
-        std::vector<std::string> echo_peers_names_optimistic;
-        std::vector<std::string> echo_peers_names_recovery;
-        std::vector<std::string> q_echo_peers_names_optimistic;
-        std::vector<std::string> q_echo_peers_names_recovery;
-        std::vector<std::string> pi_minus_send_peers_optimistic;
-        CommitteeInfo committee_info;
-
         // Broadcast related variables.
         ClientConstructor params;
         std::unique_ptr<salticidae::TimerEvent> broadcast_timer;
@@ -57,7 +48,6 @@ class Client {
     
     public:
         Client(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, int f, ClientConstructor params);
-        void startBroacast();
-        void broadcastMessage();
-        void build_committees(const std::vector<int>& committee);
+        void startBroacast(const CommitteeInfo& committee_info);
+        void broadcastMessage(const CommitteeInfo& committee_info);
 };

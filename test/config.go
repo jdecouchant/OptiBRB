@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -20,7 +19,7 @@ type Config struct {
 	ByzantineNodes   map[int]string   `json:"-"`
 	F                int              `json:"f"`
 	NumberOfMessages int              `json:"number_of_messages"`
-	Committee        []int            `json:"committee"`
+	Committee        []uint64         `json:"committee"`
 	Network          []*NetworkConfig `json:"network"`
 	RunConsensus     bool             `json:"run_consensus"`
 	TargetThroughput int              `json:"target_throughput"`
@@ -78,19 +77,8 @@ func loadConfig(path string) (*Config, error) {
 	}
 
 	if cfg.Committee != nil {
-		if len(cfg.Committee) != cfg.NumberOfNodes {
-			return nil, fmt.Errorf("committee length (%d) must equal number_of_nodes (%d)", len(cfg.Committee), cfg.NumberOfNodes)
-		}
-		sum := 0
-		for i, v := range cfg.Committee {
-			if v != 0 && v != 1 {
-				return nil, fmt.Errorf("committee[%d] must be 0 or 1, got %d", i, v)
-			}
-			sum += v
-		}
-		minCommittee := int(math.Ceil(float64(cfg.NumberOfNodes+cfg.F+1) / 2.0))
-		if sum < minCommittee {
-			return nil, fmt.Errorf("committee has %d members, need at least ceil((n+f+1)/2) = %d", sum, minCommittee)
+		if len(cfg.Committee) != 6 {
+			return nil, fmt.Errorf("committee length (%d) must equal 6 (S_SEND_OPT, S_SEND_REC, etc)", len(cfg.Committee))
 		}
 	}
 

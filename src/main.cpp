@@ -42,13 +42,25 @@ int main(int argc, char *argv[]) {
     int f = atoi(argv[6]);
     int num_messages = std::atoi(argv[7]);
     std::string committee_str = argv[8];
-    std::vector<int> committee;
+    CommitteeInfo committee_info;
     if (committee_str != "none") {
+        std::vector<uint64_t> sets;
         std::stringstream ss(committee_str);
         std::string token;
         while (std::getline(ss, token, ',')) {
-            committee.push_back(std::stoi(token));
+            sets.push_back(std::stoull(token, nullptr, 2));
         }
+        if (sets.size() != 6) {
+            LOG_ERROR(logger, "Committee must contain exactly 6 uint64_t sets, got {}: {}",
+                      sets.size(), committee_str);
+            std::exit(1);
+        }
+        committee_info.s_send_opt   = sets[0];
+        committee_info.s_send_rec   = sets[1];
+        committee_info.s_echo_opt   = sets[2];
+        committee_info.s_echo_rec   = sets[3];
+        committee_info.s_q_echo_opt = sets[4];
+        committee_info.s_q_echo_rec = sets[5];
     }
     bool run_consensus = atoi(argv[9]) != 0;
     int broadcast_interval_ms = std::atoi(argv[10]);
@@ -100,7 +112,7 @@ int main(int argc, char *argv[]) {
         }
         case mode::Client: {
             ClientConstructor params;
-            params.committee = committee;
+            params.committee_info = committee_info;
             params.normal_test = NormalTest{num_messages};
             Client client(my_name, addr, port, pconfig, peers, f, params);
             break;
