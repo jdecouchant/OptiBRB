@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <set>
 #include <math.h>
+#include "utils.h"
 
 #include "quill/Frontend.h"
 #include "constants.h"
@@ -98,7 +99,7 @@ void Client::startBroacast() {
 void Client::broadcastMessage() {
     const int msg_num = broadcast_counter++;
     std::string broadcast_id = id + ":" + std::to_string(msg_num);
-    Payload payload(id, constants::PAYLOAD_4BYTES, broadcast_id);
+    Payload payload(id, constants::PAYLOAD_4BYTES, broadcast_id, committee_info);
 
     MsgSendWithTag send_optimistic(id, payload, SendTag::OPTIMISTIC);
     MsgSendWithTag send_recovery(id, payload, SendTag::RECOVERY);
@@ -148,5 +149,35 @@ void Client::build_committees(const std::vector<int>& committee) {
         std::exit(EXIT_FAILURE);
     }
 
-    build_sets(Q,       send_peers_names_optimistic,   send_peers_names_recovery, committee_pool, f, non_pool);
+    build_sets(Q,       send_peers_names_optimistic,   send_peers_names_recovery,   committee_pool, f, non_pool);
+    build_sets(f + 1,   echo_peers_names_optimistic,   echo_peers_names_recovery,   committee_pool, f, non_pool);
+    build_sets(2*f + 1, q_echo_peers_names_optimistic, q_echo_peers_names_recovery, committee_pool, f, non_pool);
+
+    auto to_mask = [&](const std::vector<std::string>& names) {
+        uint64_t mask = 0;
+        for (const auto& name : names) {
+            auto it = std::find(nodes_names.begin(), nodes_names.end(), name);
+            if (it != nodes_names.end())
+                mask |= 1ULL << (63 - std::distance(nodes_names.begin(), it));
+        }
+        return mask;
+    };
+    committee_info.s_send_opt   = to_mask(send_peers_names_optimistic);
+    committee_info.s_send_rec   = to_mask(send_peers_names_recovery);
+    committee_info.s_echo_opt   = to_mask(echo_peers_names_optimistic);
+    committee_info.s_echo_rec   = to_mask(echo_peers_names_recovery);
+    committee_info.s_q_echo_opt = to_mask(q_echo_peers_names_optimistic);
+    committee_info.s_q_echo_rec = to_mask(q_echo_peers_names_recovery);
+
+    // Log the committee_info masks as both hex and decimal for visibility.
+    LOG_DEBUG(logger, "Committee Masks: "
+        "s_send_opt: {}, s_send_rec: {}, "
+        "s_echo_opt: {}, s_echo_rec: {}, "
+        "s_q_echo_opt: {}, s_q_echo_rec: {}",
+        to_bin(this->n, committee_info.s_send_opt),
+        to_bin(this->n, committee_info.s_send_rec),
+        to_bin(this->n, committee_info.s_echo_opt),
+        to_bin(this->n, committee_info.s_echo_rec),
+        to_bin(this->n, committee_info.s_q_echo_opt),
+        to_bin(this->n, committee_info.s_q_echo_rec));
 }

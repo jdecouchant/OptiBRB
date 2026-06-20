@@ -4,6 +4,7 @@
 #include "salticidae/stream.h"
 #include "salticidae/type.h"
 #include <cstdint>
+#include <functional>
 
 using salticidae::DataStream;
 using salticidae::htole;
@@ -37,10 +38,64 @@ enum class RecoverTag : uint8_t {
   OTHERS = 1
 };
 
+// Bitmask representation of the 6 per-broadcast committee sets.
+// Bit i is set when node i (by index in nodes_names) belongs to that set.
+// Supports up to 64 nodes; 48 bytes on the wire per Payload.
+struct CommitteeInfo {
+  uint64_t s_send_opt   = 0;
+  uint64_t s_send_rec   = 0;
+  uint64_t s_echo_opt   = 0;
+  uint64_t s_echo_rec   = 0;
+  uint64_t s_q_echo_opt = 0;
+  uint64_t s_q_echo_rec = 0;
+
+  void serialize(DataStream &s) const {
+    s << htole(s_send_opt) << htole(s_send_rec)
+      << htole(s_echo_opt) << htole(s_echo_rec)
+      << htole(s_q_echo_opt) << htole(s_q_echo_rec);
+  }
+
+  void deserialize(DataStream &s) {
+    s >> s_send_opt;   s_send_opt   = letoh(s_send_opt);
+    s >> s_send_rec;   s_send_rec   = letoh(s_send_rec);
+    s >> s_echo_opt;   s_echo_opt   = letoh(s_echo_opt);
+    s >> s_echo_rec;   s_echo_rec   = letoh(s_echo_rec);
+    s >> s_q_echo_opt; s_q_echo_opt = letoh(s_q_echo_opt);
+    s >> s_q_echo_rec; s_q_echo_rec = letoh(s_q_echo_rec);
+  }
+
+  bool operator==(const CommitteeInfo& o) const {
+    return s_send_opt == o.s_send_opt && s_send_rec == o.s_send_rec &&
+           s_echo_opt == o.s_echo_opt && s_echo_rec == o.s_echo_rec &&
+           s_q_echo_opt == o.s_q_echo_opt && s_q_echo_rec == o.s_q_echo_rec;
+  }
+
+  bool operator<(const CommitteeInfo& o) const {
+    if (s_send_opt   != o.s_send_opt)   return s_send_opt   < o.s_send_opt;
+    if (s_send_rec   != o.s_send_rec)   return s_send_rec   < o.s_send_rec;
+    if (s_echo_opt   != o.s_echo_opt)   return s_echo_opt   < o.s_echo_opt;
+    if (s_echo_rec   != o.s_echo_rec)   return s_echo_rec   < o.s_echo_rec;
+    if (s_q_echo_opt != o.s_q_echo_opt) return s_q_echo_opt < o.s_q_echo_opt;
+    return s_q_echo_rec < o.s_q_echo_rec;
+  }
+};
+
+template<> struct std::hash<CommitteeInfo> {
+    size_t operator()(const CommitteeInfo& ci) const noexcept {
+        size_t h = 0;
+        for (uint64_t v : {ci.s_send_opt, ci.s_send_rec, ci.s_echo_opt,
+                           ci.s_echo_rec, ci.s_q_echo_opt, ci.s_q_echo_rec}) {
+            h ^= std::hash<uint64_t>{}(v) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        }
+        return h;
+    }
+};
+
 struct Payload {
   std::string sender;
   std::string message;
   std::string broadcast_id;
+  CommitteeInfo committees;
 
   Payload() {};
 
@@ -50,6 +105,9 @@ struct Payload {
   Payload(const std::string &sender, const std::string &message, const std::string &broadcast_id)
     : sender(sender), message(message), broadcast_id(broadcast_id) {}
 
+  Payload(const std::string &sender, const std::string &message, const std::string &broadcast_id, const CommitteeInfo &committees)
+    : sender(sender), message(message), broadcast_id(broadcast_id), committees(committees) {}
+
   void serialize(DataStream &s) const {
     s << htole((uint32_t)sender.length());
     s << sender;
@@ -57,6 +115,7 @@ struct Payload {
     s << message;
     s << htole((uint32_t)broadcast_id.length());
     s << broadcast_id;
+    committees.serialize(s);
   }
 
   void deserialize(DataStream &s) {
@@ -72,6 +131,8 @@ struct Payload {
     s >> len;
     len = letoh(len);
     broadcast_id = std::string((const char *)s.get_data_inplace(len), len);
+
+    committees.deserialize(s);
   }
 
   bool operator<(const Payload &other) const {

@@ -95,7 +95,7 @@ int main(int argc, char *argv[]) {
             break;
         }
         case mode::OptiBRB: {
-            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, committee, run_consensus, clients);
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, run_consensus, clients);
             break;
         }
         case mode::Client: {

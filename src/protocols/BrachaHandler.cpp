@@ -4,7 +4,6 @@
 #include "quill/LogMacros.h"
 
 #include <cmath>
-#include <iterator>
 #include <utility>
 
 BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, std::vector<optibrb::Peer> clients) : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients) {
@@ -45,8 +44,7 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
         return;
     }
 
-    const MsgKey key = std::make_tuple(
-        broadcast_id, msg.payload.sender, msg.payload.message);
+    const BrachaMsgKey key = std::make_tuple(broadcast_id, msg.payload.sender, msg.payload.message);
 
     // Other SEND messages with an already seen broadcast id should be ignored.
     // They are likely coming from a byzantine process.
@@ -65,7 +63,8 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
     this->send_receive_time[broadcast_id] = std::chrono::steady_clock::now();
 
     MsgEcho echo_message(id, msg.payload);
-    broadcast_to(nodes_names, true, echo_message, [this](MsgEcho m) {
+    uint64_t all_processes = ((uint64_t{1} << this->n) - 1) << (64 - this->n);
+    broadcast_to(all_processes, true, echo_message, [this](MsgEcho m) {
         log_send_self(constants::msg_type::ECHO_TYPE,
             m.payload,
             this->id);
@@ -82,7 +81,7 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
         return;
     }
 
-    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    BrachaMsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     received_echos[key].insert(msg.sender);
 
     const bool echo_quorum_was_met_for_bid = received_echos[key].size() >= this->Q;
@@ -90,7 +89,8 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     if (echo_quorum_was_met_for_bid && NOT_sent_ready_for_bid) {
         sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
-        broadcast_to(this->nodes_names, true, ready_message, [this](MsgReady m) {
+        uint64_t all_processes = ((uint64_t{1} << this->n) - 1) << (64 - this->n);
+        broadcast_to(all_processes, true, ready_message, [this](MsgReady m) {
             log_send_self(constants::msg_type::READY_TYPE,
                 m.payload,
                 this->id);
@@ -102,7 +102,7 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
 
-    MsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
+    BrachaMsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     received_readys[key].insert(msg.sender);
 
     const bool ready_amplification_quorum_was_met_for_bid = received_readys[key].size() >= f + 1;
@@ -110,7 +110,8 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     if (ready_amplification_quorum_was_met_for_bid && NOT_sent_ready_for_bid) {
         sent_ready[msg.payload.broadcast_id] = true;
         MsgReady ready_message(id, msg.payload);
-        broadcast_to(this->nodes_names, true, ready_message, [this](MsgReady m) {
+        uint64_t all_processes = ((uint64_t{1} << this->n) - 1) << (64 - this->n);
+        broadcast_to(all_processes, true, ready_message, [this](MsgReady m) {
             log_send_self(constants::msg_type::READY_TYPE,
                 m.payload,
                 this->id);
@@ -142,7 +143,7 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             for (const auto& bid : epoch_to_bids[epoch]) {
                 auto fs_it = first_received_send_per_bid.find(bid);
                 if (fs_it != first_received_send_per_bid.end()) {
-                    const MsgKey& k = fs_it->second;
+                    const BrachaMsgKey& k = fs_it->second;
                     received_echos.erase(k);
                     received_readys.erase(k);
                     first_received_send_per_bid.erase(fs_it);

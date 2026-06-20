@@ -21,7 +21,8 @@ using PeerNet = salticidae::PeerNetwork<uint8_t>;
 using std::placeholders::_1;
 using std::placeholders::_2;
 
-using MsgKey = std::tuple<std::string, std::string, std::string>;
+using MsgKey = std::tuple<std::string, std::string, std::string, CommitteeInfo>;
+using BrachaMsgKey = std::tuple<std::string, std::string, std::string>;
 
 class Handler {
   private:
@@ -90,6 +91,9 @@ class Handler {
     std::string id;
 	std::string address;
 	int port;
+
+	int id_int;
+    std::unordered_map<std::string, int> nodes_names_to_int;
 	
 	// This map does not contain this node, contains only its peers.
     std::unordered_map<std::string, salticidae::PeerId> name_to_peer;
@@ -119,22 +123,31 @@ class Handler {
             std::vector<optibrb::Peer> clients = {});
 
 	template<typename Msg, typename SelfHandler>
-	void broadcast_to(const std::vector<std::string>& peers, const Msg& msg, SelfHandler on_self) {
-		broadcast_to(peers, is_element_in_vector(this->id, peers), msg, on_self);
+	void broadcast_to(const uint64_t committee, const Msg& msg, SelfHandler on_self) {
+		broadcast_to(committee, isProcessInCommittee(committee, this->id_int), msg, on_self);
 	}
 
 	// Fast overload: caller passes a precomputed self_in_set flag, avoiding the
 	// O(n) is_element_in_vector scan and the O(log n) std::map lookup that the
 	// old signature paid on every broadcast.
 	template<typename Msg, typename SelfHandler>
-	void broadcast_to(const std::vector<std::string>& peers, bool self_in_set, const Msg& msg, SelfHandler on_self) {
-		for (const auto& peer : peers) {
-			if (peer == this->id) {
+	void broadcast_to(const uint64_t committee, bool self_in_set, const Msg& msg, SelfHandler on_self) {
+		// We assume that the processes ids have an integrer identifier (e.g., node-0) and nodes_names
+		// is sorted numerically (i.e., node-2 < node-10), such that the string to int conversion holds.
+		for (int i = 0; i < nodes_names.size(); ++i) {
+			const auto& target = nodes_names[i];
+			if (target == this->id) {
 				continue;
 			}
-			auto it = name_to_peer.find(peer);
+
+			// Target is not in the committee.
+			if (!isProcessInCommittee(committee, i)) {
+				continue;
+			}
+			
+			auto it = name_to_peer.find(target);
 			if (it == name_to_peer.end()) continue;
-			this->SendMessage(msg, it->second, peer);
+			this->SendMessage(msg, it->second, target);
 		}
 		if (self_in_set) {
 			on_self(Msg(msg));

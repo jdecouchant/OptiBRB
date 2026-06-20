@@ -43,8 +43,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '2.0'
-          memory: 2G
+          cpus: '0.5'
+          memory: 512M
     cap_add:
       - NET_ADMIN
     networks:
@@ -61,8 +61,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.0'
-          memory: 512M
+          cpus: '0.5'
+          memory: 256M
     networks:
       salt_net_t{{ $.TestID }}:
         ipv4_address: {{ $client.IP }}

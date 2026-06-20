@@ -63,6 +63,12 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
         return idx(a) < idx(b);
     });
 
+    const auto it_self = std::find(this->nodes_names.begin(), this->nodes_names.end(), id);
+    this->id_int = std::distance(this->nodes_names.begin(), it_self);
+    for (int i = 0; i < this->nodes_names.size(); ++i) {
+        this->nodes_names_to_int[this->nodes_names[i]] = i;
+    }
+
     // Register extra peers (e.g. client nodes) in the salticidae peer table so
     // their inbound connections are accepted, but do NOT add them to nodes_names
     // — they are not protocol participants.

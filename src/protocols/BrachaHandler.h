@@ -7,19 +7,19 @@
 
 class BrachaHandler: public Handler {
 private:
-    std::set<MsgKey> delivered_messages;
+    std::set<BrachaMsgKey> delivered_messages;
     // Per-bid dedup retained across gc_epoch. Used both as the cascade-reignition
     // guard at the top of handle_send/handle_echo and (indirectly) to keep delivery
     // single-shot per bid even when first_received_send_per_bid has been GC'd.
     std::unordered_set<std::string> delivered_bids;
-    std::map<MsgKey, std::set<std::string>> received_echos; // (payload, [sender_ids])
-    std::map<MsgKey, std::set<std::string>> received_readys;
+    std::map<BrachaMsgKey, std::set<std::string>> received_echos; // (payload, [sender_ids])
+    std::map<BrachaMsgKey, std::set<std::string>> received_readys;
 
     std::map<std::string, bool> sent_ready;
 
     std::mutex state_mtx;
 
-    std::map<std::string, MsgKey> first_received_send_per_bid;
+    std::map<std::string, BrachaMsgKey> first_received_send_per_bid;
     std::map<std::string, std::chrono::steady_clock::time_point> send_receive_time;
 
     std::map<int, std::vector<std::string>> epoch_to_bids; // store the bids that happened during the epoch.

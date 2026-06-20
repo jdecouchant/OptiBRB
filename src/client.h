@@ -1,5 +1,5 @@
 #include "entity.h"
-
+#include "message.h"
 #include "utils.h"
 
 #include "salticidae/network.h"
@@ -43,7 +43,12 @@ class Client {
 
         std::vector<std::string> send_peers_names_optimistic;
         std::vector<std::string> send_peers_names_recovery;
+        std::vector<std::string> echo_peers_names_optimistic;
+        std::vector<std::string> echo_peers_names_recovery;
+        std::vector<std::string> q_echo_peers_names_optimistic;
+        std::vector<std::string> q_echo_peers_names_recovery;
         std::vector<std::string> pi_minus_send_peers_optimistic;
+        CommitteeInfo committee_info;
 
         // Broadcast related variables.
         ClientConstructor params;

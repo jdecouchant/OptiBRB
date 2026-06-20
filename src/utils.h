@@ -5,6 +5,7 @@
 #include "constants.h"
 #include "quill/Logger.h"
 #include "quill/LogMacros.h"
+#include <cstdint>
 
 inline void build_sets(int opt_size, std::vector<std::string>& opt, std::vector<std::string>& rec, std::vector<std::string>& committee_pool, int f, std::vector<std::string>& non_pool) {
     for (int i = 0; i < opt_size && i < (int)committee_pool.size(); ++i)
@@ -50,3 +51,24 @@ namespace optibrb {
 	    int port;
     };
 }
+
+inline bool isProcessInCommittee(uint64_t committee, int p) {
+    if (p < 0 || p > 63) {
+        return false;
+    }
+    return (committee & (1ULL << (63 - p))) != 0;
+}
+
+inline uint64_t committeeDifference(uint64_t a, uint64_t b) {
+    return a - b;
+}
+
+inline auto to_bin = [](int n, uint64_t val) {
+    std::string s(n, '0');
+    for (int i = 0; i < n; ++i) {
+        if (val & (1ULL << (63 - i))) {
+            s[i] = '1';
+        }
+    }
+    return s;
+};
