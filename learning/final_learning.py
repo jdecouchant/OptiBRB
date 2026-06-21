@@ -33,9 +33,12 @@ BOOTSTRAPPING_THRESHOLD = 5
 EPSILON_FLOOR = 0.05
 NUMBER_OF_COMMITTEES = 50
 ALL_METRICS = (
-    "echo_participation_rate",
-    "q_echo_participation_rate",
-    "ready_participation_rate",
+    "echo_expected",
+    "echo_actual",
+    "q_echo_expected",
+    "q_echo_actual",
+    "ready_expected",
+    "ready_actual",
     "equiv",
     "observed",
     "recovery_rate",
@@ -360,34 +363,6 @@ def parse_observations(observations: list[tuple[int, str, str, str]],
     return raw
 
 
-def aggregate_observations(observations):
-    """
-    For each epoch and each target:
-      For each metric:
-        - Collect all observers' observations on this target and metric.
-        - If len(values) >= 2*F+1:
-            - Sort values, remove top F and bottom F.
-            - Take median of remaining.
-        - Store the result under aggregated_observations[epoch][target][metric].
-    Returns: defaultdict(epoch -> target -> metric -> value)
-    """
-    aggregated_observations = defaultdict(lambda: defaultdict(dict))
-    for epoch in observations:
-        for target in range(N):
-            for metric in ALL_METRICS:
-                values = []
-                for observer in range(N):
-                    if observer == target:
-                        continue
-                    values.extend(observations[epoch][observer][target][metric])
-                if len(values) >= 2 * F + 1:
-                    trimmed = sorted(values)
-                    trimmed = trimmed[F:len(trimmed)-F]
-                    median = np.median(trimmed)
-                    aggregated_observations[epoch][target][metric] = median
-    return aggregated_observations
-
-
 def sigmoid(z):
     return 1.0 / (1.0 + math.exp(-z))
 
@@ -418,7 +393,7 @@ def shape_neg(x, x0, tau, missing_score=0.05, one_sided=False):
 
 # === New tuning constants ============================================
 LAMBDA_DECAY = 0.9                  # Beta decay per epoch (~10-epoch horizon)
-LAMBDA_IDLE = 0.95                  # Idle aging when a node was not observed this epoch.
+LAMBDA_IDLE = 0.98                  # Idle aging when a node was not observed this epoch.
 ALPHA_BETA_CAP = 200.0              # cap on alpha + beta (avoid saturation)
 ALPHA_BETA_MIN = 1.0                # floor: keeps Beta(1,1) prior alive
 BETA_HARD_PENALTY = 50.0            # added to beta on confirmed equivocation
@@ -463,10 +438,6 @@ PERF_METRICS = {
     "avg_q_echo_latency",
     "avg_ready_latency",
 }
-# Floor on the performance factor: perf_factor = PERF_FLOOR + (1-PERF_FLOOR)*p.
-# 0.0 => pure multiply (a fully-slow node's evidence is safety * perf). Raise
-# it (e.g. 0.3) to stop a single noisy latency epoch from nuking a node.
-PERF_FLOOR = 0.0
 
 # === Helpers =========================================================
  
@@ -545,84 +516,47 @@ def compute_per_target_relative_scores(
     return dict(result)
 
 
-def evidence_from_obs(
-    obs: dict,
-    target_relative_scores: dict[str, float],
-) -> tuple[float | None, float, bool]:
-    """
-    Turn one observer's view of one target in one epoch into a score in
-    [0, 1], an evidence weight, and an equivocation flag.
+def evidence_from_obs(obs: dict, target_relative_scores: dict[str, float], target: str, observer: str, is_latest_epoch: bool):
+    score = None
+    weight = 1.0
+    equiv_flag = False
 
-    obs: {metric_name: scalar_value}  (already collapsed across broadcasts)
-    target_relative_scores: {metric: score} for "neg_relative" metrics
-        already aggregated across observers and normalized against the
-        epoch's population baseline (see compute_per_target_relative_scores).
-        An absent entry means the metric had insufficient observer coverage
-        on this target this epoch and is skipped.
+    echo_expected = obs.get("echo_expected") if obs.get("echo_expected") is not None else 0
+    echo_actual = obs.get("echo_actual") if obs.get("echo_actual") is not None else 0
 
-    The score is safety_score * performance_factor:
-      - safety_score: weighted mean of the SAFETY_METRICS scores (participation,
-        recovery, wrong_content). Saturates at 1.0 for an honest node.
-      - performance_factor: weighted mean of the PERF_METRICS scores (relative
-        latency), floored by PERF_FLOOR; 1.0 (neutral) when no latency metric
-        survived this epoch, so trust falls back to the safety score.
-    Combining multiplicatively (rather than one flat weighted average) lets
-    latency pull an honest-but-slow node down without diluting the safety
-    signal that catches Byzantine faults.
+    q_echo_expected = obs.get("q_echo_expected") if obs.get("q_echo_expected") is not None else 0
+    q_echo_actual = obs.get("q_echo_actual") if obs.get("q_echo_actual") is not None else 0
 
-    Returns (score, weight, equiv_flag). score is None when there is
-    no usable safety evidence.
-    """
-    safety_num = 0.0
-    safety_den = 0.0
-    perf_num = 0.0
-    perf_den = 0.0
-    for metric, (kind, x0, tau, w) in METRIC_WEIGHTS.items():
-        v = obs.get(metric)
-        if kind == "neg_relative":
-            s = target_relative_scores.get(metric)
-            if s is None:
-                continue
-        elif kind == "pos":
-            s = shape_pos(v, x0, tau)
-        else:  # "neg"
-            s = shape_neg(v, x0, tau)
-        if s is None:
-            continue
-        if metric in PERF_METRICS:
-            perf_num += w * s
-            perf_den += w
-        else:
-            safety_num += w * s
-            safety_den += w
+    ready_expected = obs.get("ready_expected") if obs.get("ready_expected") is not None else 0
+    ready_actual = obs.get("ready_actual") if obs.get("ready_actual") is not None else 0
 
-    if safety_den == 0:
-        # No usable safety evidence -> nothing to anchor trust on this epoch.
+    wrong_content = obs.get("wrong_content") if obs.get("wrong_content") is not None else 0
+
+    actual_content = echo_actual + q_echo_actual + ready_actual
+    expected_content = echo_expected + q_echo_expected + ready_expected
+
+    if expected_content == 0:
         return None, 0.0, False
 
-    safety_score = safety_num / safety_den
-    # Neutral (1.0) when no latency metric survived, so trust = safety score.
-    perf_score = perf_num / perf_den if perf_den > 0 else 1.0
-    perf_factor = PERF_FLOOR + (1.0 - PERF_FLOOR) * perf_score
+    expected_content *= 1.0 # to make it a float
 
-    score = safety_score * perf_factor
+    echo_latency = target_relative_scores.get("avg_echo_latency") if target_relative_scores.get("avg_echo_latency") is not None else 1.0
+    q_echo_latency = target_relative_scores.get("avg_q_echo_latency") if target_relative_scores.get("avg_q_echo_latency") is not None else 1.0
+    ready_latency = target_relative_scores.get("avg_ready_latency") if target_relative_scores.get("avg_ready_latency") is not None else 1.0
 
-    equiv_flag = (obs.get("equiv") or 0) >= 1
+    participation_score = max(0, actual_content / expected_content)
+    performance_score = echo_latency * q_echo_latency * ready_latency
+    wrong_content_score = 0 if wrong_content > 0 else 1.0
 
-    # Evidence weight unchanged in spirit: sum of the metric weights that
-    # actually contributed (both groups). Only affects the Beta update
-    # magnitude (confidence), not the score direction.
-    weight = safety_den + perf_den
+    safety_metrics_weight = 0.85
+    performance_metric_weight = 0.15
+    score = (wrong_content_score * participation_score) * safety_metrics_weight + performance_score * performance_metric_weight
 
-    if equiv_flag:
-        # This observer is reporting target equivocated -> strong "bad"
-        # signal from this observer. Aggregation across observers will
-        # decide whether to believe it.
-        score = 0.0
-        weight = max(weight, 10.0)
+    if is_latest_epoch:
+        print(f"Target: {target}, Observer: {observer}, Wrong Content: {wrong_content_score:.2f}, Participation: {participation_score:.2f}, Performance: {performance_score:.2f}, Score: {score:.2f}")
 
-    return score, weight, equiv_flag
- 
+    return score, weight, equiv_flag    
+
  
 def collapse_observer_metric_lists(epoch_data: dict) -> dict:
     """
@@ -697,10 +631,6 @@ def aggregate_target_for_epoch(per_observer: list[tuple[int, float, float, bool]
         if wden == 0:
             return None, 0.0, hard_equiv
         return wnum / wden, wden, hard_equiv
- 
-    if n >= F + 1:
-        # For debugging: print the epoch and processes (observer IDs) in this regime.
-        print(f"[aggregate_target_for_epoch] Weighted-median regime in epoch: {epoch}, observers: {[o for o, _, _, _ in per_observer]}")
  
     return None, 0.0, hard_equiv
 
@@ -812,8 +742,8 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
         if not epoch_data:
             # No data this epoch: pure decay (mean is preserved, confidence
             # shrinks). Still apply caps/floors below.
-            alpha = np.maximum(alpha, ALPHA_BETA_MIN)
-            beta  = np.maximum(beta,  ALPHA_BETA_MIN)
+            # alpha = np.maximum(alpha, ALPHA_BETA_MIN)
+            # beta  = np.maximum(beta,  ALPHA_BETA_MIN)
             trust_epoch = alpha / (alpha + beta)
             for node in range(N):
                 reputation_state_rows.append(
@@ -823,8 +753,10 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
                     ))
             continue
  
+        # Sort the keys of epoch_data numerically (keys are stringified integers)
+        sorted_epoch_data = {k: epoch_data[k] for k in sorted(epoch_data.keys(), key=lambda x: int(x))}
         # NO-OP in this context.
-        collapsed = collapse_observer_metric_lists(epoch_data)
+        collapsed = collapse_observer_metric_lists(sorted_epoch_data)
 
         # Aggregate latency metrics across observers (trim-median, 2f+1 floor)
         # and normalize against the epoch's population baseline once per
@@ -839,10 +771,11 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
                 obs = collapsed[observer].get(target)
                 if not obs:
                     continue
-                s, w, eq = evidence_from_obs(
-                    obs, target_relative_scores.get(target, {}))
+                
+                s, w, eq = evidence_from_obs(obs, target_relative_scores.get(target, {}), target, observer, epoch == latest_epoch)
                 if s is None or w == 0:
                     continue
+                
                 per_observer.append((observer, s, w, eq))
 
             n_observers = len(per_observer)
@@ -893,8 +826,10 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
             epoch_info[target]["w_target"] = w_target
             epoch_info[target]["updated"] = True
  
-            alpha[target] = LAMBDA_DECAY * alpha[target] + w_target * s_target
-            beta[target] = LAMBDA_DECAY * beta[target] + w_target * (1.0 - s_target)
+            contradiction = max(0, prev_rep[target] - s_target)
+            effective_lambda = max(0.3, LAMBDA_DECAY * (1 - contradiction))
+            alpha[target] = effective_lambda * alpha[target] + w_target * s_target
+            beta[target] = effective_lambda * beta[target] + w_target * (1.0 - s_target)
  
             if hard_equiv:
                 beta[target] += BETA_HARD_PENALTY
@@ -911,8 +846,8 @@ def compute_reputation(parsed_observations: dict) -> np.ndarray:
             cap_scaled[over_cap] = True
             alpha[over_cap] *= scale
             beta[over_cap]  *= scale
-        alpha = np.maximum(alpha, ALPHA_BETA_MIN)
-        beta  = np.maximum(beta,  ALPHA_BETA_MIN)
+        # alpha = np.maximum(alpha, ALPHA_BETA_MIN)
+        # beta  = np.maximum(beta,  ALPHA_BETA_MIN)
         trust_epoch = alpha / (alpha + beta)
         for node in range(N):
             reputation_state_rows.append(

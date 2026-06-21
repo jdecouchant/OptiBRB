@@ -55,8 +55,8 @@ struct BroadcastIdObservation {
 
 struct ObservationCsvSchema
 {
-  static constexpr char const* header = "id,epoch,target,echo_participation_rate,q_echo_participation_rate,ready_participation_rate,equiv,observed,recovery_rate,avg_echo_latency,avg_q_echo_latency,avg_ready_latency,echo_jitter,q_echo_jitter,ready_jitter,wrong_content";
-  static constexpr char const* format = "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}";
+  static constexpr char const* header = "id,epoch,target,echo_expected,echo_actual,q_echo_expected,q_echo_actual,ready_expected,ready_actual,equiv,observed,recovery_rate,avg_echo_latency,avg_q_echo_latency,avg_ready_latency,echo_jitter,q_echo_jitter,ready_jitter,wrong_content";
+  static constexpr char const* format = "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}";
 };
 
 class OptiBRB: public Handler {
