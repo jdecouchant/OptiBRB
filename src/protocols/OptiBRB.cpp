@@ -366,6 +366,15 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
             std::get<3>(q_echos_it->first)));
 
         uint64_t all_processes = ((uint64_t{1} << this->n) - 1) << (64 - this->n);
+
+        // Do not send READY to processes that sent RECOVER and this process
+        // replied with a READY message.
+        // To achieve that, we "exclude" those processes from the `all_processes` committee.
+        for (const auto& p : sent_delivered[std::get<0>(q_echos_it->first)]) {
+            const int p_as_int = nodes_names_to_int[p];
+            all_processes &= ~(uint64_t{1} << (63 - p_as_int));
+        }
+
         broadcast_to(all_processes, true, ready_message, [this](MsgReady m) {
             log_send_self(constants::msg_type::READY_TYPE,
                 m.payload,
@@ -441,8 +450,8 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     // Ready amplification
     const bool recovery_enabled_for_bid = this->recovery_enabled.count(broadcast_id);
     const bool quorum_for_ready_amplification_was_met = readies_it->second.size() >= f + 1;
-    const bool not_sent_ready_for_bid = !sent_ready.count(broadcast_id);
-    if (recovery_enabled_for_bid && quorum_for_ready_amplification_was_met && not_sent_ready_for_bid) {
+    const bool did_send_ready_for_bid = sent_ready.count(broadcast_id);
+    if (recovery_enabled_for_bid && quorum_for_ready_amplification_was_met && !did_send_ready_for_bid) {
         sent_ready.insert(broadcast_id);
         // Reconstruct Payload from the canonical stored key (msg.payload moved-out).
         MsgReady ready_message(id, Payload(
@@ -451,6 +460,15 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             std::get<0>(readies_it->first),
             std::get<3>(readies_it->first)));
         uint64_t all_processes = ((uint64_t{1} << this->n) - 1) << (64 - this->n);
+
+        // Do not send READY to processes that sent RECOVER and this process
+        // replied with a READY message.
+        // To achieve that, we "exclude" those processes from the `all_processes` committee.
+        for (const auto& p : sent_delivered[std::get<0>(readies_it->first)]) {
+            const int p_as_int = nodes_names_to_int[p];
+            all_processes &= ~(uint64_t{1} << (63 - p_as_int));
+        }
+
         broadcast_to(all_processes, true, ready_message, [this](MsgReady m) {
             log_send_self(constants::msg_type::READY_TYPE,
                 m.payload,
@@ -1174,6 +1192,15 @@ void OptiBRB::try_amplify_ready(const std::string& target_broadcast_id) {
     Payload payload(std::get<1>(key), std::get<2>(key), target_broadcast_id, std::get<3>(key));
     MsgReady ready_message(this->id, payload);
     uint64_t all_processes = ((uint64_t{1} << this->n) - 1) << (64 - this->n);
+
+    // Do not send READY to processes that sent RECOVER and this process
+    // replied with a READY message.
+    // To achieve that, we "exclude" those processes from the `all_processes` committee.
+    for (const auto& p : sent_delivered[std::get<0>(readies_it->first)]) {
+        const int p_as_int = nodes_names_to_int[p];
+        all_processes &= ~(uint64_t{1} << (63 - p_as_int));
+    }
+
     broadcast_to(all_processes, true, ready_message, [this](MsgReady m) {
         log_send_self(constants::msg_type::READY_TYPE, m.payload, this->id);
         handle_ready(std::move(m), PeerNet::conn_t{});
