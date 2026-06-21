@@ -10,6 +10,10 @@ type Node struct {
 	Port          int
 	FullAddr      string
 	ByzantineType string
+	// DelayMs/JitterMs are the netem egress shaping for this node, applied by
+	// the container entrypoint at startup (0 => unshaped). Clients are always 0.
+	DelayMs  int
+	JitterMs int
 }
 
 func createNodes(config Config, testID int) []Node {
@@ -27,12 +31,22 @@ func createNodes(config Config, testID int) []Node {
 			byzantineType = bt
 		}
 
+		// Per-node netem shaping (incl. slow:NNN, which is merged into
+		// config.Network upstream). Entries may be nil for unshaped nodes.
+		delayMs, jitterMs := 0, 0
+		if i < len(config.Network) && config.Network[i] != nil {
+			delayMs = config.Network[i].DelayMs
+			jitterMs = config.Network[i].JitterMs
+		}
+
 		nodes[i] = Node{
 			Name:          fmt.Sprintf("t%d-node-%d", testID, i),
 			IP:            ip,
 			Port:          port,
 			FullAddr:      fmt.Sprintf("%s:%d", ip, port),
 			ByzantineType: byzantineType,
+			DelayMs:       delayMs,
+			JitterMs:      jitterMs,
 		}
 	}
 	return nodes

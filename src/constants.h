@@ -20,7 +20,7 @@ namespace constants {
     constexpr const char* BROADCASTER_NODE_ID = "node-0";
 
     // --- Timing (in seconds/microseconds) ---
-    constexpr int STARTUP_DELAY_US = 5000000;
+    constexpr int STARTUP_DELAY_US = 2000000;
     constexpr int RECOVERY_TIMEOUT_S = 5;
     constexpr double RECOVERY_TIMEOUT_SWEEP_S = 0.01;
 

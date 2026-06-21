@@ -179,13 +179,8 @@ func initTest(t *testInstance) {
 		return
 	}
 
-	if t.config.Network != nil {
-		if err := applyNetworkConditions(t.nodes, t.config.Network); err != nil {
-			t.initErr = err
-			t.result = fmt.Sprintf("[Test %d] ❌ Network conditioning failed: %v", t.testID, err)
-			return
-		}
-	}
+	// Network shaping is now applied by each container's entrypoint before the
+	// binary starts (see docker/entrypoint.sh), so there is no post-up tc step.
 }
 
 // runTestPhase waits for messages and records the result.

@@ -61,4 +61,10 @@ COPY --from=builder /app/libhotstuff/hotstuff-tls-keygen /usr/local/bin/
 # Ensure the system knows where to find shared libraries if any
 RUN ldconfig
 
+# Apply per-node netem inside the container before the binary opens any socket
+# (see docker/entrypoint.sh). The compose `command: ./main ...` arrives as "$@".
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+ENTRYPOINT ["/entrypoint.sh"]
+
 CMD ["./main"]

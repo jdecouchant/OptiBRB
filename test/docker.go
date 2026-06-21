@@ -47,6 +47,9 @@ services:
           memory: 512M
     cap_add:
       - NET_ADMIN
+    environment:
+      - NETEM_DELAY_MS={{ $node.DelayMs }}
+      - NETEM_JITTER_MS={{ $node.JitterMs }}
     networks:
       salt_net_t{{ $.TestID }}:
         ipv4_address: {{ $node.IP }}
