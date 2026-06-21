@@ -21,8 +21,6 @@ void OptiBRB::register_handlers() {
         salticidae::generic_bind(&OptiBRB::handle_ready, this, _1, _2));
     this->pnet.reg_handler(
         salticidae::generic_bind(&OptiBRB::handle_recover, this, _1, _2));
-    this->pnet.reg_handler(
-        salticidae::generic_bind(&OptiBRB::handle_delivered, this, _1, _2));
 
     // Setup for consensus.
     this->pnet.reg_handler(
@@ -651,60 +649,6 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
                     this->id);
                 handle_echo(std::move(m), PeerNet::conn_t{});
             });
-        }
-    }
-}
-
-void OptiBRB::handle_delivered(MsgDelivered &&msg,
-                               const PeerNet::conn_t &conn) {
-    log_recv(constants::msg_type::DELIVERED_TYPE, msg.payload, msg.sender);
-
-    // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
-    // DELIVERED. After this point, use std::get<...>(deliveries_it->first)
-    // instead of msg.payload.{broadcast_id,sender,message}.
-    auto [deliveries_it, _deliveries_new] = received_deliveries.try_emplace(
-        std::make_tuple(
-            std::move(msg.payload.broadcast_id),
-            std::move(msg.payload.sender),
-            std::move(msg.payload.message),
-            std::move(msg.payload.committees)));
-    const std::string& broadcast_id = std::get<0>(deliveries_it->first);
-
-    insert_if_absent(deliveries_it->second, msg.sender);
-
-    const bool delivered_message_for_current_broadcast_id =
-        (delivered_payload_by_bid.find(broadcast_id) !=
-         delivered_payload_by_bid.end());
-    const bool quorum_for_delivery_via_DELIVERED_messages_was_met = deliveries_it->second.size() >= f + 1;
-    if (quorum_for_delivery_via_DELIVERED_messages_was_met && !delivered_message_for_current_broadcast_id) {
-        // Reconstruct Payload from the canonical stored key (msg.payload moved-out).
-        Payload delivered_payload(
-            std::get<1>(deliveries_it->first),
-            std::get<2>(deliveries_it->first),
-            std::get<0>(deliveries_it->first),
-            std::get<3>(deliveries_it->first));
-        log_deliver(delivered_payload);
-        delivered_messages.insert(deliveries_it->first);
-        delivered_payload_by_bid[broadcast_id] = std::move(delivered_payload);
-
-        const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
-        epoch_to_bids[epoch].push_back(broadcast_id);
-
-        // Set the committee used to BRB-deliver the message.
-        auto obs_iterator = bid_to_observation.find(broadcast_id);
-        if (obs_iterator != bid_to_observation.end()) {
-            obs_iterator->second.commitee_info = msg.payload.committees;
-        }
-
-        // Compute and store the latency for this payload.
-        this->print_latency_for_bid(broadcast_id, epoch);
-
-        if (delivered_messages.size() % constants::TRIGGER_CONSENSUS_THRESHOLD == 0) {
-            print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency);
-            if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
-                print_epoch_observations(epoch);
-            }
-            try_trigger_consensus();
         }
     }
 }

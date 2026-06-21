@@ -119,7 +119,6 @@ private:
     void handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn);
     void handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn);
     void handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn);
-    void handle_delivered(MsgDelivered &&msg, const PeerNet::conn_t &conn);
     
     void init_broadcast();
     void handle_timeout(const std::string& broadcast_id);

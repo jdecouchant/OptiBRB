@@ -38,8 +38,6 @@ class Handler {
 			return constants::msg_type::Q_ECHO_TYPE;
 		} else if constexpr (std::is_same_v<T, MsgSendWithTag>) {
 			return constants::msg_type::SEND_TYPE;  // Will be handled specially with tag info (see below)
-		} else if constexpr (std::is_same_v<T, MsgDelivered>) {
-			return constants::msg_type::DELIVERED_TYPE;
 		} else if constexpr (std::is_same_v<T, MsgRecover_DEPRECATED>) {
 			return constants::msg_type::RECOVER_TYPE;
 		} else if constexpr (std::is_same_v<T, MsgRecover>) {
@@ -218,10 +216,6 @@ class Handler {
                         Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
                         MsgReady ready_message(this->id, current_payload);
                         success = this->pnet.send_msg(ready_message, pid);
-                    } else if constexpr (std::is_same<T, MsgDelivered>::value) {
-                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-                        MsgDelivered delivered_message(this->id, current_payload);
-                        success = this->pnet.send_msg(delivered_message, pid);
                     } else if constexpr (std::is_same<T, MsgRecover>::value) {
                         Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
                         MsgRecover recover_message(this->id, current_payload, message.tag);

@@ -16,7 +16,6 @@ const uint8_t MsgEcho::opcode;
 const uint8_t MsgReady::opcode;
 const uint8_t MsgQEcho::opcode;
 const uint8_t MsgSendWithTag::opcode;
-const uint8_t MsgDelivered::opcode;
 const uint8_t MsgRecover_DEPRECATED::opcode;
 const uint8_t MsgRecover::opcode;
 const uint8_t MsgReport::opcode;

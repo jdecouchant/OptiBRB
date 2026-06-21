@@ -16,7 +16,6 @@ static const uint8_t msg_echo_opcode = 0x05;
 static const uint8_t msg_ready_opcode = 0x06;
 static const uint8_t msg_qecho_opcode = 0x07;
 static const uint8_t msg_send_with_tag_opcode = 0x08;
-static const uint8_t msg_delivered_opcode = 0x09;
 static const uint8_t msg_recover_opcode_DEPRECATED = 0x0A;
 static const uint8_t msg_recover_opcode = 0x0B;
 static const uint8_t msg_report_opcode = 0x0C;
@@ -253,27 +252,6 @@ struct MsgSendWithTag {
     uint8_t tag_val;
     s >> tag_val;
     tag = static_cast<SendTag>(tag_val);
-  }
-};
-
-struct MsgDelivered {
-  static const uint8_t opcode = msg_delivered_opcode;
-  DataStream serialized;
-  std::string sender;
-  Payload payload;
-
-  MsgDelivered(const std::string &sender, const Payload &payload) : sender(sender), payload(payload) {
-    serialized << htole((uint32_t)sender.length());
-    serialized << sender;
-    payload.serialize(serialized);
-  }
-
-  MsgDelivered(DataStream &&s) {
-    uint32_t len;
-    s >> len;
-    len = letoh(len);
-    sender = std::string((const char *)s.get_data_inplace(len), len);
-    payload.deserialize(s);
   }
 };
 
