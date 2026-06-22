@@ -45,9 +45,19 @@ class Client {
         ClientConstructor params;
         std::unique_ptr<salticidae::TimerEvent> broadcast_timer;
         std::unique_ptr<salticidae::TimerEvent> startup_timer;
-    
+
+        // DAS5 epoch-polling mode (active when params.committee_dir is non-empty).
+        int current_epoch = 0;
+        int messages_sent_this_epoch = 0;
+        CommitteeInfo current_committee;
+        std::unique_ptr<salticidae::TimerEvent> poll_timer;
+        std::unique_ptr<salticidae::TimerEvent> send_timer;
+
     public:
         Client(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, int f, ClientConstructor params);
         void startBroacast(const CommitteeInfo& committee_info);
         void broadcastMessage(const CommitteeInfo& committee_info);
+        void startEpochLoop();
+        void scheduleSendPhase();
+        bool tryLoadCommittee(const std::string& path, CommitteeInfo& out);
 };

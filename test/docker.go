@@ -39,7 +39,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     container_name: {{ $node.Name }}-1
-    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.ByzantineType }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} {{ $.RunConsensus }} {{ $.BroadcastIntervalMs }} {{ numExclSelf $.Nodes }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}{{ with peersAll $.Clients }} {{ . }}{{ end }}
+    command: ./main {{ $node.Name }} {{ $.Mode }} {{ $node.ByzantineType }} {{ $node.IP }} {{ $node.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} {{ $.RunConsensus }} {{ $.BroadcastIntervalMs }} {{ $.TriggerThreshold }} {{ numExclSelf $.Nodes }}{{ with peers $.Nodes $i }} {{ . }}{{ end }}{{ with peersAll $.Clients }} {{ . }}{{ end }}
     deploy:
       resources:
         limits:
@@ -60,7 +60,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     container_name: {{ $client.Name }}-1
-    command: ./main {{ $client.Name }} 4 none {{ $client.IP }} {{ $client.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} 0 {{ $.BroadcastIntervalMs }} {{ len $.Nodes }}{{ with peersAll $.Nodes }} {{ . }}{{ end }}
+    command: ./main {{ $client.Name }} 4 none {{ $client.IP }} {{ $client.Port }} {{ $.F }} {{ $.NumMessages }} {{ $.Committee }} 0 {{ $.BroadcastIntervalMs }} {{ $.TriggerThreshold }} {{ len $.Nodes }}{{ with peersAll $.Nodes }} {{ . }}{{ end }}
     deploy:
       resources:
         limits:
@@ -90,6 +90,7 @@ type composeData struct {
 	TestID              int
 	Subnet              string
 	BroadcastIntervalMs int
+	TriggerThreshold    int
 }
 
 func generateDockerCompose(nodes []Node, clients []Node, mode int, fileName, subnet string, testID int, config *Config) error {
@@ -115,6 +116,14 @@ func generateDockerCompose(nodes []Node, clients []Node, mode int, fileName, sub
 		intervalMs = 1
 	}
 
+	// K = messages_per_client * number_of_nodes so each learning epoch fires
+	// exactly once per run. Fall back to the compile-time default (10) if
+	// NumberOfMessages is zero (shouldn't happen in practice).
+	triggerThreshold := config.NumberOfMessages * config.NumberOfNodes
+	if triggerThreshold <= 0 {
+		triggerThreshold = 10
+	}
+
 	data := composeData{
 		Nodes:               nodes,
 		Clients:             clients,
@@ -126,6 +135,7 @@ func generateDockerCompose(nodes []Node, clients []Node, mode int, fileName, sub
 		TestID:              testID,
 		Subnet:              subnet,
 		BroadcastIntervalMs: intervalMs,
+		TriggerThreshold:    triggerThreshold,
 	}
 
 	var buf bytes.Buffer

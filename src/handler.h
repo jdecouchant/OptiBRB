@@ -105,6 +105,7 @@ class Handler {
     
 	ByzantineType byzantine_type;
 	int f, n;
+	int trigger_threshold;
 	uint64_t broadcast_counter = 0;
 
 	salticidae::EventContext pec;
@@ -118,7 +119,7 @@ class Handler {
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
             std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f,
-            std::vector<optibrb::Peer> clients = {});
+            std::vector<optibrb::Peer> clients = {}, int trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD);
 
 	template<typename Msg, typename SelfHandler>
 	void broadcast_to(const uint64_t committee, const Msg& msg, SelfHandler on_self) {

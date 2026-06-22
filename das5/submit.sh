@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Submit das5/launch.sh to SLURM with runtime-configurable parameters.
+#
+# Usage:
+#   bash das5/submit.sh [options]
+#
+# All parameters have sensible defaults and are forwarded to launch.sh via
+# environment variables (sbatch --export=ALL).
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [options]
+
+  --n               N          Number of replicas (default: 13)
+  --f               F          Max Byzantine faults (default: 3; need n >= 3f+1)
+  --byz-nodes       i,j,...    Comma-separated faulty replica indices (default: 1,2,3)
+  --byz-type        TYPE       Byzantine behavior: none|silent|equivocate (default: silent)
+  --max-epochs      E          Epochs to run; 0 = unlimited (default: 30)
+  --switch-epoch    E          Epoch at which to switch fault behavior; -1 = never (default: -1)
+  --switched-byz-type TYPE     Fault behavior after the switch (default: none)
+  --seed            S          Learner RNG seed (default: 0)
+  --window-size     W          Learner sliding-window size in epochs (default: 20)
+  --drift-detection true|false Enable drift detection in the learner (default: true)
+  --time            HH:MM:SS   SLURM wall-clock limit (default: 00:30:00)
+  -h, --help                   Show this help and exit
+
+Examples:
+  # Static silent adversary, n=13 f=3
+  bash das5/submit.sh --n 13 --f 3 --byz-nodes 1,2,3 --byz-type silent
+
+  # Adaptive: start honest, turn silent at epoch 15
+  bash das5/submit.sh --n 13 --f 3 --byz-nodes 1,2,3 --byz-type none \\
+      --switch-epoch 15 --switched-byz-type silent --max-epochs 40 --time 00:45:00
+EOF
+}
+
+# ── Defaults ──────────────────────────────────────────────────────────────────
+N=13
+F=3
+BYZ_NODES="1,2,3"
+BYZ_TYPE="silent"
+MAX_EPOCHS=30
+SWITCH_EPOCH=-1
+SWITCHED_BYZ_TYPE="none"
+SEED=0
+WINDOW_SIZE=20
+DRIFT_DETECTION=true
+TIME_LIMIT="00:30:00"
+
+# ── Parse args ────────────────────────────────────────────────────────────────
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --n)                  N=$2;                   shift 2 ;;
+        --f)                  F=$2;                   shift 2 ;;
+        --byz-nodes)          BYZ_NODES=$2;           shift 2 ;;
+        --byz-type)           BYZ_TYPE=$2;            shift 2 ;;
+        --max-epochs)         MAX_EPOCHS=$2;          shift 2 ;;
+        --switch-epoch)       SWITCH_EPOCH=$2;        shift 2 ;;
+        --switched-byz-type)  SWITCHED_BYZ_TYPE=$2;  shift 2 ;;
+        --seed)               SEED=$2;                shift 2 ;;
+        --window-size)        WINDOW_SIZE=$2;         shift 2 ;;
+        --drift-detection)    DRIFT_DETECTION=$2;     shift 2 ;;
+        --time)               TIME_LIMIT=$2;          shift 2 ;;
+        -h|--help)            usage; exit 0 ;;
+        *) echo "ERROR: unknown option: $1"; echo ""; usage; exit 1 ;;
+    esac
+done
+
+# ── Validate ──────────────────────────────────────────────────────────────────
+if (( N < 3 * F + 1 )); then
+    echo "ERROR: n=$N must be >= 3*f+1=$((3*F+1))"
+    exit 1
+fi
+
+valid_byz_type() { case $1 in none|silent|equivocate) return 0 ;; *) return 1 ;; esac; }
+
+if ! valid_byz_type "$BYZ_TYPE"; then
+    echo "ERROR: invalid --byz-type '$BYZ_TYPE' (valid: none, silent, equivocate)"
+    exit 1
+fi
+if ! valid_byz_type "$SWITCHED_BYZ_TYPE"; then
+    echo "ERROR: invalid --switched-byz-type '$SWITCHED_BYZ_TYPE' (valid: none, silent, equivocate)"
+    exit 1
+fi
+if (( SWITCH_EPOCH >= 0 )) && (( SWITCH_EPOCH >= MAX_EPOCHS )) && (( MAX_EPOCHS > 0 )); then
+    echo "ERROR: --switch-epoch=$SWITCH_EPOCH >= --max-epochs=$MAX_EPOCHS (would never trigger)"
+    exit 1
+fi
+
+NODES_NEEDED=$(( N * 2 ))
+
+# ── Export to the batch script ────────────────────────────────────────────────
+export OPTIBRB_N=$N
+export OPTIBRB_F=$F
+export OPTIBRB_BYZ_NODES="$BYZ_NODES"
+export OPTIBRB_BYZ_TYPE="$BYZ_TYPE"
+export OPTIBRB_MAX_EPOCHS=$MAX_EPOCHS
+export OPTIBRB_SWITCH_EPOCH=$SWITCH_EPOCH
+export OPTIBRB_SWITCHED_BYZ_TYPE="$SWITCHED_BYZ_TYPE"
+export OPTIBRB_SEED=$SEED
+export OPTIBRB_WINDOW_SIZE=$WINDOW_SIZE
+export OPTIBRB_DRIFT_DETECTION=$DRIFT_DETECTION
+
+# ── Print summary and submit ──────────────────────────────────────────────────
+echo "=== OptiBRB DAS5 submit ==="
+echo "  N=$N  F=$F  byz_nodes=[$BYZ_NODES]  byz_type=$BYZ_TYPE"
+if (( SWITCH_EPOCH >= 0 )); then
+    echo "  Adaptive fault: switch at epoch $SWITCH_EPOCH → $SWITCHED_BYZ_TYPE"
+fi
+echo "  max_epochs=$MAX_EPOCHS  seed=$SEED  window=$WINDOW_SIZE  drift=$DRIFT_DETECTION"
+echo "  SLURM: nodes=$NODES_NEEDED  time=$TIME_LIMIT"
+echo ""
+
+sbatch \
+    --nodes="$NODES_NEEDED" \
+    --time="$TIME_LIMIT" \
+    --export=ALL \
+    "$SCRIPT_DIR/launch.sh"

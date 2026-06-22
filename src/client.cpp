@@ -4,6 +4,8 @@
 
 #include <unistd.h>
 #include <math.h>
+#include <fstream>
+#include <sstream>
 #include "utils.h"
 
 #include "quill/Frontend.h"
@@ -46,7 +48,11 @@ Client::Client(std::string &id, std::string addr, int port, PeerNet::Config pcon
     }
 
     // Start broadcasting messages.
-    startBroacast(params.committee_info);
+    if (!this->params.committee_dir.empty()) {
+        startEpochLoop();
+    } else {
+        startBroacast(params.committee_info);
+    }
 
     auto shutdown = [&](int) { pec.stop(); };
     salticidae::SigEvent ev_sigint(pec, shutdown);
@@ -88,6 +94,68 @@ void Client::startBroacast(const CommitteeInfo& committee_info) {
         this->broadcast_timer->add(wait_time);
     });
     this->startup_timer->add(0);
+}
+
+bool Client::tryLoadCommittee(const std::string& path, CommitteeInfo& out) {
+    std::ifstream file(path);
+    if (!file.is_open()) return false;
+    std::string line;
+    if (!std::getline(file, line)) return false;
+
+    std::vector<uint64_t> sets;
+    std::stringstream ss(line);
+    std::string token;
+    while (std::getline(ss, token, ',')) {
+        try {
+            sets.push_back(std::stoull(token, nullptr, 2));
+        } catch (...) {
+            return false;
+        }
+    }
+    if (sets.size() != 6) return false;
+
+    out.s_send_opt   = sets[0];
+    out.s_send_rec   = sets[1];
+    out.s_echo_opt   = sets[2];
+    out.s_echo_rec   = sets[3];
+    out.s_q_echo_opt = sets[4];
+    out.s_q_echo_rec = sets[5];
+    return true;
+}
+
+void Client::startEpochLoop() {
+    poll_timer = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent&) {
+        std::string path = this->params.committee_dir + "/committee_"
+                           + std::to_string(this->current_epoch) + ".txt";
+        if (!tryLoadCommittee(path, this->current_committee)) {
+            this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
+            return;
+        }
+        LOG_INFO(this->logger, "[EPOCH] Loaded committee for epoch {}", this->current_epoch);
+        this->messages_sent_this_epoch = 0;
+        this->scheduleSendPhase();
+    });
+    // 10s startup grace period so replica connections are established before
+    // the first SEND (mirrors the wait used in Docker mode).
+    poll_timer->add(10.0);
+}
+
+void Client::scheduleSendPhase() {
+    const int num_messages = this->params.normal_test->num_messages;
+    const double interval_s = this->params.broadcast_interval_ms / 1000.0;
+    send_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, num_messages, interval_s](salticidae::TimerEvent&) {
+        if (this->messages_sent_this_epoch < num_messages) {
+            this->broadcastMessage(this->current_committee);
+            this->messages_sent_this_epoch++;
+            this->send_timer->add(interval_s);
+        } else {
+            LOG_INFO(this->logger, "[EPOCH] Finished epoch {}, polling for next committee",
+                     this->current_epoch);
+            this->current_epoch++;
+            this->poll_timer->add(0.0);
+        }
+    });
+    send_timer->add(interval_s);
 }
 
 void Client::broadcastMessage(const CommitteeInfo& committee_info) {

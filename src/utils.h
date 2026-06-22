@@ -34,14 +34,14 @@ inline bool insert_if_absent(std::vector<T>& v, const T& item) {
 }
 
 template <typename EpochMap, typename LatencyMap>
-inline void print_epoch_latency(quill::Logger* logger, std::string id, int epoch, EpochMap& epoch_to_bids, LatencyMap& bid_to_latency) {
+inline void print_epoch_latency(quill::Logger* logger, std::string id, int epoch, EpochMap& epoch_to_bids, LatencyMap& bid_to_latency, int threshold) {
     double sum = 0.0;
     for (const std::string& bid : epoch_to_bids[epoch]) {
         sum += bid_to_latency[bid];
     }
-    const double avg = sum / constants::TRIGGER_CONSENSUS_THRESHOLD;
+    const double avg = sum / threshold;
     LOG_INFO(logger, "[LATENCY] {} epoch {}: avg delivery latency = {:.2f} ms ({} messages)",
-            id, epoch, avg, constants::TRIGGER_CONSENSUS_THRESHOLD);
+            id, epoch, avg, threshold);
 }
 
 namespace optibrb {

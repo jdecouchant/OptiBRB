@@ -42,8 +42,11 @@ int main(int argc, char *argv[]) {
     int f = atoi(argv[6]);
     int num_messages = std::atoi(argv[7]);
     std::string committee_str = argv[8];
+    // A path has no commas; a binary committee always has exactly 5 commas (6 fields).
+    const bool committee_is_path =
+        (committee_str != "none" && committee_str.find(',') == std::string::npos);
     CommitteeInfo committee_info;
-    if (committee_str != "none") {
+    if (!committee_is_path && committee_str != "none") {
         std::vector<uint64_t> sets;
         std::stringstream ss(committee_str);
         std::string token;
@@ -65,7 +68,9 @@ int main(int argc, char *argv[]) {
     bool run_consensus = atoi(argv[9]) != 0;
     int broadcast_interval_ms = std::atoi(argv[10]);
     if (broadcast_interval_ms <= 0) broadcast_interval_ms = 1000;
-    int num_replica_peers = std::atoi(argv[11]);
+    int trigger_threshold = std::atoi(argv[11]);
+    if (trigger_threshold <= 0) trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD;
+    int num_replica_peers = std::atoi(argv[12]);
     const int total_peer_args = argc - constants::ARGUMENT_THRESHOLD;
 
     auto parse_peer = [&](int arg_idx) -> optibrb::Peer {
@@ -103,17 +108,22 @@ int main(int argc, char *argv[]) {
     switch (mode) {
         case mode::Bracha: {
             BrachaHandler bracha(my_name, addr, port, pconfig, peers,
-                                byzantine_type, f, clients);
+                                byzantine_type, f, clients, trigger_threshold);
             break;
         }
         case mode::OptiBRB: {
-            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, run_consensus, clients);
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, run_consensus, clients, trigger_threshold);
             break;
         }
         case mode::Client: {
             ClientConstructor params;
-            params.committee_info = committee_info;
             params.normal_test = NormalTest{num_messages};
+            params.broadcast_interval_ms = broadcast_interval_ms;
+            if (committee_is_path) {
+                params.committee_dir = committee_str;
+            } else {
+                params.committee_info = committee_info;
+            }
             Client client(my_name, addr, port, pconfig, peers, f, params);
             break;
         }

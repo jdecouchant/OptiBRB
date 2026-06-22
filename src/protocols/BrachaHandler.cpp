@@ -6,7 +6,7 @@
 #include <cmath>
 #include <utility>
 
-BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, std::vector<optibrb::Peer> clients) : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients) {
+BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, std::vector<optibrb::Peer> clients, int trigger_threshold) : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients, trigger_threshold) {
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_send, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_send_with_tag, this, _1, _2));
     this->pnet.reg_handler(salticidae::generic_bind(&BrachaHandler::handle_echo, this, _1, _2));
@@ -128,15 +128,15 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         delivered_messages.insert(key);
         delivered_bids.insert(msg.payload.broadcast_id);
 
-        const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
+        const int epoch = static_cast<int>(delivered_messages.size() - 1) / this->trigger_threshold;
         const std::string& broadcast_id = msg.payload.broadcast_id;
         epoch_to_bids[epoch].push_back(broadcast_id);
 
         // Compute and store the latency for this payload.
         this->print_latency_for_bid(broadcast_id, epoch);
 
-        if (delivered_messages.size() % constants::TRIGGER_CONSENSUS_THRESHOLD == 0) {
-            print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency);
+        if (delivered_messages.size() % this->trigger_threshold == 0) {
+            print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency, this->trigger_threshold);
 
             // Per-epoch GC: drop per-bid state to keep maps from growing
             // unboundedly under sustained load. Mirrors OptiBRB::gc_epoch.

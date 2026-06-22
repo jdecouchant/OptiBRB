@@ -343,10 +343,6 @@ def parse_observations(observations: list[tuple[int, str, str, str]],
                 with open(path, newline="") as fh:
                     reader = csv.DictReader(fh)
                     for row in reader:
-                        # Filter: Only process rows with epoch == "0"
-                        row_epoch = row.get("epoch", None)
-                        if row_epoch is None or str(row_epoch).strip() != "0":
-                            continue
                         observer = parse_node_idx(row.get("id", ""))
                         target = parse_node_idx(row.get("target", ""))
                         if observer is None or target is None or observer == target:

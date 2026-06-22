@@ -41,13 +41,14 @@ namespace constants {
     }
 
     // --- CLI and Usage ---
-    constexpr int ARGUMENT_THRESHOLD = 12;
+    constexpr int ARGUMENT_THRESHOLD = 13;
     constexpr const char* USAGE_STRING = "Usage: ./main <name> <mode> <byzantine_type> <listen_addr> <listen_port> <f> <num_messages> <committee> <run_consensus> <broadcast_interval_ms> "
+                                        "<trigger_threshold> "
                                         "<num_replica_peers> "
                                         "<peer1_addr> "
                                         "<peer2_addr> ...\n";
 
-    constexpr int TRIGGER_CONSENSUS_THRESHOLD = 10;
+    constexpr int TRIGGER_CONSENSUS_THRESHOLD = 10; // default; overridden at runtime via argv[11]
     constexpr bool ENABLE_EPOCH_OBSERVATIONS = true;
 
     constexpr const char* NaN = "nan";
@@ -56,6 +57,8 @@ namespace constants {
     constexpr const char* PAYLOAD_16BYTES = "AAAAAAAAAAAAAAAA";
 
     constexpr bool BYZANTINE_OBSERVATION_LIES = false;
+
+    constexpr double COMMITTEE_POLL_INTERVAL_S = 0.5;
 }
 
 #endif // CONSTANTS_H

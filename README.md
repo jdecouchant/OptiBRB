@@ -24,6 +24,11 @@ The C++ code is compiled inside Docker; no local C++ toolchain is required.
 
 ---
 
+## Other data
+`bash das5/submit.sh --n 13 --f 3 --byz-nodes 1,2,3 --byz-type silent`
+
+`bash das5/submit.sh --n 13 --f 3 --byz-nodes 1,2,3 --byz-type none --switch-epoch 10 --switched-byz-type equivocate --max-epochs 40 --time 00:05:00`
+
 ## Build
 
 Initialize submodules:

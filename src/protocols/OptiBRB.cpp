@@ -4,11 +4,14 @@
 #include "quill/LogMacros.h"
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include <numeric>
 #include <string>
 #include <tuple>
 #include <charconv>
-#include <cstdlib>
+#include <unistd.h>
 
 void OptiBRB::register_handlers() {
     this->pnet.reg_handler(
@@ -39,8 +42,9 @@ OptiBRB::OptiBRB(std::string &id,
                  ByzantineType byzantine_type,
                  int f,
                  bool run_consensus,
-                 std::vector<optibrb::Peer> clients)
-    : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients),
+                 std::vector<optibrb::Peer> clients,
+                 int trigger_threshold)
+    : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients, trigger_threshold),
       csv_writer(id + "_obs.csv") {
 
     Q_ = static_cast<int>(std::ceil((n + f + 1) / 2.0));
@@ -100,6 +104,44 @@ OptiBRB::OptiBRB(std::string &id,
     salticidae::SigEvent ev_sigterm(pec, shutdown);
     ev_sigint.add(SIGINT);
     ev_sigterm.add(SIGTERM);
+
+    // Write PID file (<id>.pid in CWD = $LOG_DIR) so the epoch controller
+    // can find this process for SIGUSR1 delivery.
+    {
+        std::ofstream pid_f(this->id + ".pid");
+        pid_f << getpid() << "\n";
+    }
+
+    // SIGUSR1: runtime byzantine-type switch for adaptive-fault experiments.
+    // The epoch controller writes <id>.byz_switch containing the new type
+    // string, then sends SIGUSR1 (via the srun PID).  The handler runs on
+    // the salticidae event loop thread so it is safe to touch protocol state.
+    salticidae::SigEvent ev_sigusr1(pec, [this](int) {
+        const std::string switch_file = this->id + ".byz_switch";
+        std::ifstream f(switch_file);
+        if (!f.is_open()) {
+            LOG_WARNING(this->logger, "[SIGUSR1] switch file not found: {}", switch_file);
+            return;
+        }
+        std::string new_type_str;
+        std::getline(f, new_type_str);
+        f.close();
+        // Trim trailing whitespace / newlines.
+        while (!new_type_str.empty() &&
+               (new_type_str.back() == '\n' || new_type_str.back() == '\r' ||
+                new_type_str.back() == ' '))
+            new_type_str.pop_back();
+        try {
+            ByzantineType new_type = parse_byzantine_type(new_type_str);
+            LOG_INFO(this->logger, "[SIGUSR1] byzantine_type: {} → {}",
+                     byzantine_type_to_string(this->byzantine_type), new_type_str);
+            this->byzantine_type = new_type;
+            ::remove(switch_file.c_str());
+        } catch (const std::invalid_argument& e) {
+            LOG_WARNING(this->logger, "[SIGUSR1] invalid type in {}: {}", switch_file, e.what());
+        }
+    });
+    ev_sigusr1.add(SIGUSR1);
 
     pec.dispatch();
 }
@@ -495,7 +537,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         delivered_messages.insert(readies_it->first);
         delivered_payload_by_bid[broadcast_id] = std::move(delivered_payload);
 
-        const int epoch = static_cast<int>(delivered_messages.size() - 1) / constants::TRIGGER_CONSENSUS_THRESHOLD;
+        const int epoch = static_cast<int>(delivered_messages.size() - 1) / this->trigger_threshold;
         epoch_to_bids[epoch].push_back(broadcast_id);
 
         // Compute and store the latency for this payload.
@@ -506,8 +548,8 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             prepareObservations(readies_it->first);
         }
 
-        if (delivered_messages.size() % constants::TRIGGER_CONSENSUS_THRESHOLD == 0) {
-            print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency);
+        if (delivered_messages.size() % this->trigger_threshold == 0) {
+            print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency, this->trigger_threshold);
             if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
                 print_epoch_observations(epoch);
             }
@@ -864,11 +906,11 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         int ready_wrong_content = 0;
 
         std::vector<double> echo_latencies;
-        echo_latencies.reserve(constants::TRIGGER_CONSENSUS_THRESHOLD);
+        echo_latencies.reserve(this->trigger_threshold);
         std::vector<double> q_echo_latencies;
-        q_echo_latencies.reserve(constants::TRIGGER_CONSENSUS_THRESHOLD);
+        q_echo_latencies.reserve(this->trigger_threshold);
         std::vector<double> ready_latencies;
-        ready_latencies.reserve(constants::TRIGGER_CONSENSUS_THRESHOLD);
+        ready_latencies.reserve(this->trigger_threshold);
 
         for (const auto& bid : epoch_to_bids[epoch]) {
             auto obs_it = bid_to_observation.find(bid);
@@ -1083,7 +1125,7 @@ void OptiBRB::try_trigger_consensus() {
     if (!run_consensus) {
         return;
     }
-    std::string hello = "Epoch: " + std::to_string(delivered_messages.size() / constants::TRIGGER_CONSENSUS_THRESHOLD) + ", message: " + "Hello:" + this->id;
+    std::string hello = "Epoch: " + std::to_string(delivered_messages.size() / this->trigger_threshold) + ", message: " + "Hello:" + this->id;
     LOG_DEBUG(this->logger, "[REPORT] broadcasting \"{}\"", hello);
     MsgReport msg(this->id, hello);
     for (const auto &name : this->nodes_names) {
