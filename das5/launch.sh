@@ -50,6 +50,10 @@ BYZANTINE_TYPE="${OPTIBRB_BYZ_TYPE:-silent}"
 SWITCH_EPOCH="${OPTIBRB_SWITCH_EPOCH:--1}"
 SWITCHED_BYZ_TYPE="${OPTIBRB_SWITCHED_BYZ_TYPE:-none}"
 
+# Baseline outgoing-message delay for all nodes (ms). 0 = no artificial delay.
+# Byzantine slow:NNN nodes use NNN from their type string instead.
+DELAY_MS="${OPTIBRB_DELAY_MS:-0}"
+
 # $SLURM_SUBMIT_DIR is the directory where sbatch was called from.
 # Fall back to dirname-of-script for interactive (srun --pty bash) use.
 if [ -n "${SLURM_SUBMIT_DIR:-}" ]; then
@@ -201,7 +205,7 @@ for i in $(seq 0 $((N-1))); do
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
         "$BINARY" "$NAME" "$MODE" "$NODE_BYZ_TYPE" "$HOST" "$PORT" \
         "$F" "$NUM_MESSAGES" none "$RUN_CONSENSUS" \
-        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" "$((N-1))" $REPLICA_PEERS $CLIENT_PEERS \
+        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" "$DELAY_MS" "$((N-1))" $REPLICA_PEERS $CLIENT_PEERS \
         > "$LOG_DIR/$NAME.log" 2>&1 &
 
     REPLICA_SRUN_PIDS[$i]=$!
@@ -232,7 +236,7 @@ for i in $(seq 0 $((N-1))); do
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
         "$BINARY" "$NAME" 4 none "$HOST" "$CLIENT_PORT" \
         "$F" "$NUM_MESSAGES" "$COMMITTEE_DIR" 0 \
-        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" "$N" $REPLICA_PEERS \
+        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" 0 "$N" $REPLICA_PEERS \
         > "$LOG_DIR/$NAME.log" 2>&1 &
 
     echo "  [client]  $NAME → $HOST"

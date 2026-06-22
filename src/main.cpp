@@ -37,6 +37,7 @@ int main(int argc, char *argv[]) {
     std::string my_name = argv[1];
     int mode = atoi(argv[2]);
     ByzantineType byzantine_type = parse_byzantine_type(argv[3]);
+    int slow_delay_ms = parse_slow_delay_ms(argv[3]);
     std::string addr = argv[4];
     int port = atoi(argv[5]);
     int f = atoi(argv[6]);
@@ -70,7 +71,9 @@ int main(int argc, char *argv[]) {
     if (broadcast_interval_ms <= 0) broadcast_interval_ms = 1000;
     int trigger_threshold = std::atoi(argv[11]);
     if (trigger_threshold <= 0) trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD;
-    int num_replica_peers = std::atoi(argv[12]);
+    int send_delay_ms = std::atoi(argv[12]);
+    if (send_delay_ms < 0) send_delay_ms = 0;
+    int num_replica_peers = std::atoi(argv[13]);
     const int total_peer_args = argc - constants::ARGUMENT_THRESHOLD;
 
     auto parse_peer = [&](int arg_idx) -> optibrb::Peer {
@@ -108,11 +111,12 @@ int main(int argc, char *argv[]) {
     switch (mode) {
         case mode::Bracha: {
             BrachaHandler bracha(my_name, addr, port, pconfig, peers,
-                                byzantine_type, f, clients, trigger_threshold);
+                                byzantine_type, f, clients, trigger_threshold,
+                                send_delay_ms, slow_delay_ms);
             break;
         }
         case mode::OptiBRB: {
-            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, run_consensus, clients, trigger_threshold);
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, run_consensus, clients, trigger_threshold, send_delay_ms, slow_delay_ms);
             break;
         }
         case mode::Client: {

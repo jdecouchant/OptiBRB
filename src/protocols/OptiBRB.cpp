@@ -43,8 +43,10 @@ OptiBRB::OptiBRB(std::string &id,
                  int f,
                  bool run_consensus,
                  std::vector<optibrb::Peer> clients,
-                 int trigger_threshold)
-    : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients, trigger_threshold),
+                 int trigger_threshold,
+                 int send_delay_ms,
+                 int slow_delay_ms)
+    : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients, trigger_threshold, send_delay_ms, slow_delay_ms),
       csv_writer(id + "_obs.csv") {
 
     Q_ = static_cast<int>(std::ceil((n + f + 1) / 2.0));

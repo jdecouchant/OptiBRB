@@ -1,14 +1,18 @@
 #ifndef HANDLER_H
 #define HANDLER_H
 
+#include <algorithm>
 #include <map>
+#include <memory>
 #include <random>
 #include <tuple>
 #include <unordered_map>
+#include <vector>
 
 #include "byzantine_type.h"
 #include "constants.h"
 #include "message.h"
+#include "salticidae/event.h"
 #include "salticidae/network.h"
 #include "utils.h"
 
@@ -85,6 +89,51 @@ class Handler {
 			return std::string(get_message_type_name<T>());
 		}
     }
+
+	// Send `message` to `pid` after `delay_ms` milliseconds without blocking the
+	// event loop. When delay_ms == 0 the send is immediate (fast path).
+	// The timer keeps itself alive via pending_send_timers and erases itself after
+	// firing, so callers need not manage its lifetime.
+	template <typename T>
+	void schedule_delayed_send(const T& message, const salticidae::PeerId& pid,
+	                           const std::string& msg_type,
+	                           const std::string& payload_message,
+	                           const std::string& payload_broadcast_id,
+	                           const std::string& peer_name,
+	                           int delay_ms) {
+		if (delay_ms <= 0) {
+			bool success = this->pnet.send_msg(message, pid);
+			if (success)
+				LOG_DEBUG(this->logger, "{} <{}, \"{}\", bid={}> to {}",
+				          constants::log::SEND_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
+			else
+				LOG_DEBUG(this->logger, "{} <{}, \"{}\", bid={}> to {}",
+				          constants::log::FAIL_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
+			return;
+		}
+
+		T msg_copy = message;
+		auto timer = std::make_unique<salticidae::TimerEvent>(
+		    pec, [](salticidae::TimerEvent&) {});
+		auto* raw = timer.get();
+		pending_send_timers.push_back(std::move(timer));
+
+		raw->set_callback([this, msg_copy, pid, msg_type, payload_message,
+		                   payload_broadcast_id, peer_name, raw](salticidae::TimerEvent&) {
+			bool success = this->pnet.send_msg(msg_copy, pid);
+			if (success)
+				LOG_DEBUG(this->logger, "{} <{}, \"{}\", bid={}> to {}",
+				          constants::log::SEND_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
+			else
+				LOG_DEBUG(this->logger, "{} <{}, \"{}\", bid={}> to {}",
+				          constants::log::FAIL_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
+			auto& v = this->pending_send_timers;
+			v.erase(std::remove_if(v.begin(), v.end(),
+			    [raw](const auto& p) { return p.get() == raw; }), v.end());
+		});
+		raw->add(delay_ms / 1000.0);
+	}
+
   protected:
     std::string id;
 	std::string address;
@@ -108,6 +157,13 @@ class Handler {
 	int trigger_threshold;
 	uint64_t broadcast_counter = 0;
 
+	// Outgoing-message delay (milliseconds).
+	// send_delay_ms applies to all honest sends; slow_delay_ms overrides it for
+	// ByzantineType::SLOW nodes (derived from the "slow:NNN" CLI argument).
+	int send_delay_ms = 0;
+	int slow_delay_ms = 0;
+	std::vector<std::unique_ptr<salticidae::TimerEvent>> pending_send_timers;
+
 	salticidae::EventContext pec;
 	PeerNet pnet;
 
@@ -119,7 +175,8 @@ class Handler {
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
             std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f,
-            std::vector<optibrb::Peer> clients = {}, int trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD);
+            std::vector<optibrb::Peer> clients = {}, int trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD,
+            int send_delay_ms = 0, int slow_delay_ms = 0);
 
 	template<typename Msg, typename SelfHandler>
 	void broadcast_to(const uint64_t committee, const Msg& msg, SelfHandler on_self) {
@@ -155,80 +212,60 @@ class Handler {
 
     template <typename T>
     void SendMessage(const T &message, const salticidae::PeerId &pid, const std::string &peer_name, bool is_recovery = false) {
-        // TODO: Improve byzantine behavior, which should contain the following:
-        // 1. Send message only to a subset of nodes (0 to N nodes).
-        // 2. Send a different message to a subset of nodes (0 to N nodes).
-        // Mostly applicable when the byzantine node is not the sender.
-		// Still have to decide when to choose which.
 		std::string msg_type = format_message_tag(message);
-		bool success = false;
+
+		// Legacy path: no delay, no Byzantine logic.
 		if constexpr (std::is_same<T, MsgRecover_DEPRECATED>::value) {
-			success = this->pnet.send_msg(message, pid);
-			if (success) {
+			bool success = this->pnet.send_msg(message, pid);
+			if (success)
 				LOG_DEBUG(this->logger, "{} <{}, bid={}> to {}", constants::log::SEND_LOG, msg_type, message.broadcast_id, peer_name);
-			} else {
+			else
 				LOG_DEBUG(this->logger, "{} <{}, bid={}> to {}", constants::log::FAIL_LOG, msg_type, message.broadcast_id, peer_name);
-			}
 			return;
 		}
 
-		std::string payload_message;
-		std::string payload_broadcast_id;
-		if constexpr (!std::is_same<T, MsgRecover_DEPRECATED>::value) {
-			payload_message = message.payload.message;
-			payload_broadcast_id = message.payload.broadcast_id;
-		}
+		const std::string payload_message = message.payload.message;
+		const std::string payload_broadcast_id = message.payload.broadcast_id;
 
         switch (byzantine_type) {
             case ByzantineType::NONE:
-                success = this->pnet.send_msg(message, pid);
+                schedule_delayed_send(message, pid, msg_type, payload_message, payload_broadcast_id, peer_name, send_delay_ms);
                 break;
 
             case ByzantineType::SILENT:
                 LOG_DEBUG(this->logger, "[SILENT] Dropped <{}, bid={}> to {}", msg_type, payload_broadcast_id, peer_name);
-                return;
+                break;
 
             case ByzantineType::SLOW:
-                success = this->pnet.send_msg(message, pid);
+                schedule_delayed_send(message, pid, msg_type, payload_message, payload_broadcast_id, peer_name, slow_delay_ms);
                 break;
 
             case ByzantineType::EQUIVOCATE:
                 if (dist(gen)) {
-                    success = this->pnet.send_msg(message, pid);
+                    schedule_delayed_send(message, pid, msg_type, payload_message, payload_broadcast_id, peer_name, send_delay_ms);
                 } else {
-                    payload_message = malicious_message;
+                    Payload mp(message.payload.sender, malicious_message, payload_broadcast_id);
                     if constexpr (std::is_same<T, MsgSend>::value) {
-                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-                        MsgSend send_message(this->id, current_payload);
-                        success = this->pnet.send_msg(send_message, pid);
+                        MsgSend m(this->id, mp);
+                        schedule_delayed_send(m, pid, msg_type, malicious_message, payload_broadcast_id, peer_name, send_delay_ms);
                     } else if constexpr (std::is_same<T, MsgSendWithTag>::value) {
-                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-                        MsgSendWithTag send_message_with_tag(this->id, current_payload, message.tag);
-                        success = this->pnet.send_msg(send_message_with_tag, pid);
+                        MsgSendWithTag m(this->id, mp, message.tag);
+                        schedule_delayed_send(m, pid, msg_type, malicious_message, payload_broadcast_id, peer_name, send_delay_ms);
                     } else if constexpr (std::is_same<T, MsgEcho>::value) {
-                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-                        MsgEcho echo_message(this->id, current_payload);
-                        success = this->pnet.send_msg(echo_message, pid);
+                        MsgEcho m(this->id, mp);
+                        schedule_delayed_send(m, pid, msg_type, malicious_message, payload_broadcast_id, peer_name, send_delay_ms);
                     } else if constexpr (std::is_same<T, MsgQEcho>::value) {
-                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-                        MsgQEcho q_echo_message(this->id, current_payload);
-                        success = this->pnet.send_msg(q_echo_message, pid);
+                        MsgQEcho m(this->id, mp);
+                        schedule_delayed_send(m, pid, msg_type, malicious_message, payload_broadcast_id, peer_name, send_delay_ms);
                     } else if constexpr (std::is_same<T, MsgReady>::value) {
-                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-                        MsgReady ready_message(this->id, current_payload);
-                        success = this->pnet.send_msg(ready_message, pid);
+                        MsgReady m(this->id, mp);
+                        schedule_delayed_send(m, pid, msg_type, malicious_message, payload_broadcast_id, peer_name, send_delay_ms);
                     } else if constexpr (std::is_same<T, MsgRecover>::value) {
-                        Payload current_payload(message.payload.sender, malicious_message, message.payload.broadcast_id);
-                        MsgRecover recover_message(this->id, current_payload, message.tag);
-                        success = this->pnet.send_msg(recover_message, pid);
+                        MsgRecover m(this->id, mp, message.tag);
+                        schedule_delayed_send(m, pid, msg_type, malicious_message, payload_broadcast_id, peer_name, send_delay_ms);
                     }
                 }
                 break;
-        }
-		if (success) {
-            LOG_DEBUG(this->logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::SEND_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
-        } else {
-            LOG_DEBUG(this->logger, "{} <{}, \"{}\", bid={}> to {}", constants::log::FAIL_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
         }
     }
 

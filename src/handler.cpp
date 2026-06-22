@@ -20,7 +20,7 @@ const uint8_t MsgRecover_DEPRECATED::opcode;
 const uint8_t MsgRecover::opcode;
 const uint8_t MsgReport::opcode;
 
-Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, std::vector<optibrb::Peer> clients, int trigger_threshold) : pnet(pec, pconf) {
+Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, std::vector<optibrb::Peer> clients, int trigger_threshold, int send_delay_ms, int slow_delay_ms) : pnet(pec, pconf) {
     this->id = id;
     this->address = addr;
     this->port = port;
@@ -28,6 +28,8 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
     this->f = f;
     this->n = peers.size() + 1;
     this->trigger_threshold = trigger_threshold;
+    this->send_delay_ms = send_delay_ms;
+    this->slow_delay_ms = slow_delay_ms;
 
     this->pnet.start();
     const std::string full_address = this->address + ":" + std::to_string(this->port);

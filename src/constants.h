@@ -41,9 +41,10 @@ namespace constants {
     }
 
     // --- CLI and Usage ---
-    constexpr int ARGUMENT_THRESHOLD = 13;
+    constexpr int ARGUMENT_THRESHOLD = 14;
     constexpr const char* USAGE_STRING = "Usage: ./main <name> <mode> <byzantine_type> <listen_addr> <listen_port> <f> <num_messages> <committee> <run_consensus> <broadcast_interval_ms> "
                                         "<trigger_threshold> "
+                                        "<send_delay_ms> "
                                         "<num_replica_peers> "
                                         "<peer1_addr> "
                                         "<peer2_addr> ...\n";

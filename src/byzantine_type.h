@@ -14,6 +14,12 @@ inline ByzantineType parse_byzantine_type(const std::string& s) {
     throw std::invalid_argument("unknown byzantine type: " + s);
 }
 
+inline int parse_slow_delay_ms(const std::string& s) {
+    if (s.rfind("slow:", 0) != 0) return 0;
+    try { return std::stoi(s.substr(5)); }
+    catch (...) { return 0; }
+}
+
 inline const char* byzantine_type_to_string(ByzantineType t) {
     switch (t) {
         case ByzantineType::NONE: return "none";

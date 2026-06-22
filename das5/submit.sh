@@ -25,6 +25,7 @@ Usage: $(basename "$0") [options]
   --seed            S          Learner RNG seed (default: 0)
   --window-size     W          Learner sliding-window size in epochs (default: 20)
   --drift-detection true|false Enable drift detection in the learner (default: true)
+  --delay-ms        MS         Baseline outgoing-message delay for all nodes, ms (default: 0)
   --time            HH:MM:SS   SLURM wall-clock limit (default: 00:30:00)
   -h, --help                   Show this help and exit
 
@@ -49,6 +50,7 @@ SWITCHED_BYZ_TYPE="none"
 SEED=0
 WINDOW_SIZE=20
 DRIFT_DETECTION=true
+DELAY_MS=0
 TIME_LIMIT="00:30:00"
 
 # ── Parse args ────────────────────────────────────────────────────────────────
@@ -64,6 +66,7 @@ while [[ $# -gt 0 ]]; do
         --seed)               SEED=$2;                shift 2 ;;
         --window-size)        WINDOW_SIZE=$2;         shift 2 ;;
         --drift-detection)    DRIFT_DETECTION=$2;     shift 2 ;;
+        --delay-ms)           DELAY_MS=$2;            shift 2 ;;
         --time)               TIME_LIMIT=$2;          shift 2 ;;
         -h|--help)            usage; exit 0 ;;
         *) echo "ERROR: unknown option: $1"; echo ""; usage; exit 1 ;;
@@ -104,6 +107,7 @@ export OPTIBRB_SWITCHED_BYZ_TYPE="$SWITCHED_BYZ_TYPE"
 export OPTIBRB_SEED=$SEED
 export OPTIBRB_WINDOW_SIZE=$WINDOW_SIZE
 export OPTIBRB_DRIFT_DETECTION=$DRIFT_DETECTION
+export OPTIBRB_DELAY_MS=$DELAY_MS
 
 # ── Print summary and submit ──────────────────────────────────────────────────
 echo "=== OptiBRB DAS5 submit ==="
@@ -111,7 +115,7 @@ echo "  N=$N  F=$F  byz_nodes=[$BYZ_NODES]  byz_type=$BYZ_TYPE"
 if (( SWITCH_EPOCH >= 0 )); then
     echo "  Adaptive fault: switch at epoch $SWITCH_EPOCH → $SWITCHED_BYZ_TYPE"
 fi
-echo "  max_epochs=$MAX_EPOCHS  seed=$SEED  window=$WINDOW_SIZE  drift=$DRIFT_DETECTION"
+echo "  max_epochs=$MAX_EPOCHS  seed=$SEED  window=$WINDOW_SIZE  drift=$DRIFT_DETECTION  delay_ms=$DELAY_MS"
 echo "  SLURM: nodes=$NODES_NEEDED  time=$TIME_LIMIT"
 echo ""
 
