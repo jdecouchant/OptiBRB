@@ -134,28 +134,22 @@ void Client::startEpochLoop() {
             return;
         }
         LOG_INFO(this->logger, "[EPOCH] Loaded committee for epoch {}", this->current_epoch);
-        this->messages_sent_this_epoch = 0;
-        this->scheduleSendPhase();
+        if (!this->send_timer) {
+            this->startContinuousSend();
+        }
+        this->current_epoch++;
+        this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
     });
     // 10s startup grace period so replica connections are established before
     // the first SEND (mirrors the wait used in Docker mode).
     poll_timer->add(10.0);
 }
 
-void Client::scheduleSendPhase() {
-    const int num_messages = this->params.normal_test->num_messages;
+void Client::startContinuousSend() {
     const double interval_s = this->params.broadcast_interval_ms / 1000.0;
-    send_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, num_messages, interval_s](salticidae::TimerEvent&) {
-        if (this->messages_sent_this_epoch < num_messages) {
-            this->broadcastMessage(this->current_committee);
-            this->messages_sent_this_epoch++;
-            this->send_timer->add(interval_s);
-        } else {
-            LOG_INFO(this->logger, "[EPOCH] Finished epoch {}, polling for next committee",
-                     this->current_epoch);
-            this->current_epoch++;
-            this->poll_timer->add(0.0);
-        }
+    send_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, interval_s](salticidae::TimerEvent&) {
+        this->broadcastMessage(this->current_committee);
+        this->send_timer->add(interval_s);
     });
     send_timer->add(interval_s);
 }
