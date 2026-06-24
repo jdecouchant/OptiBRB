@@ -3,6 +3,7 @@
 #include "hotstuff/liveness.h"
 #include "quill/LogMacros.h"
 #include <algorithm>
+#include <bitset>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -543,7 +544,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         epoch_to_bids[epoch].push_back(broadcast_id);
 
         // Compute and store the latency for this payload.
-        this->print_latency_for_bid(broadcast_id, epoch);
+        this->print_latency_for_bid(broadcast_id, epoch, std::get<3>(readies_it->first));
 
         // Prepare observations for this broadcast id.
         if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
@@ -1194,13 +1195,21 @@ void OptiBRB::build_phase_observation_for_recovery(const MsgKey& key) {
     }
 }
 
-void OptiBRB::print_latency_for_bid(const std::string& broadcast_id, const int epoch) {
+void OptiBRB::print_latency_for_bid(const std::string& broadcast_id, const int epoch, const CommitteeInfo& committees) {
     auto it = send_receive_time.find(broadcast_id);
     if (it != send_receive_time.end()) {
         auto elapsed = std::chrono::steady_clock::now() - it->second;
         const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
         bid_to_latency[broadcast_id] = latency_ms;
-        LOG_INFO(this->logger, "[LATENCY] {} epoch {} bid={} latency={:.2f} ms", id, epoch, broadcast_id, latency_ms);
+        LOG_INFO(this->logger,
+            "[LATENCY] {} epoch {} bid={} latency={:.2f} ms committees={},{},{},{},{},{}",
+            id, epoch, broadcast_id, latency_ms,
+            std::bitset<64>(committees.s_send_opt).to_string(),
+            std::bitset<64>(committees.s_send_rec).to_string(),
+            std::bitset<64>(committees.s_echo_opt).to_string(),
+            std::bitset<64>(committees.s_echo_rec).to_string(),
+            std::bitset<64>(committees.s_q_echo_opt).to_string(),
+            std::bitset<64>(committees.s_q_echo_rec).to_string());
     }
 }
 

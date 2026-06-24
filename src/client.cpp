@@ -125,8 +125,10 @@ bool Client::tryLoadCommittee(const std::string& path, CommitteeInfo& out) {
 
 void Client::startEpochLoop() {
     poll_timer = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent&) {
-        std::string path = this->params.committee_dir + "/committee_"
-                           + std::to_string(this->current_epoch) + ".txt";
+        size_t dash = this->id.rfind('-');
+        std::string idx_str = (dash != std::string::npos) ? this->id.substr(dash + 1) : "0";
+        std::string path = this->params.committee_dir + "/committees_p_" + idx_str
+                           + "_e_" + std::to_string(this->current_epoch) + ".txt";
         if (!tryLoadCommittee(path, this->current_committee)) {
             this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
             return;

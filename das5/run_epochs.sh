@@ -94,20 +94,15 @@ extract_observations() {
     done
 }
 
-# ---------------------------------------------------------------------------
-# extract_latency <epoch> <latency_csv>
-# Parses [LATENCY] lines from replica log files and writes latency_E.csv.
-# Log line format: ... [LATENCY] node-X epoch E bid=B latency=L ms
-# ---------------------------------------------------------------------------
 extract_latency() {
     local epoch=$1
     local dest=$2
-    echo "process,broadcast_id,latency_ms" > "$dest"
+    echo "process,broadcast_id,latency_ms,s_send_opt,s_send_rec,s_echo_opt,s_echo_rec,s_q_echo_opt,s_q_echo_rec" > "$dest"
     for i in $(seq 0 $((N-1))); do
         local log="$LOG_DIR/node-${i}.log"
         if [ ! -f "$log" ]; then continue; fi
         grep "\[LATENCY\]" "$log" | grep " epoch $epoch " | \
-            sed -n "s/.*\[LATENCY\] \([^ ]*\) epoch [0-9]* bid=\([^ ]*\) latency=\([0-9.]*\) ms.*/\1,\2,\3/p" \
+            sed -n "s/.*\[LATENCY\] \([^ ]*\) epoch [0-9]* bid=\([^ ]*\) latency=\([0-9.]*\) ms committees=\([01]*\),\([01]*\),\([01]*\),\([01]*\),\([01]*\),\([01]*\).*/\1,\2,\3,\4,\5,\6,\7,\8,\9/p" \
             >> "$dest"
     done
 }
@@ -200,8 +195,8 @@ while [ "$MAX_EPOCHS" -eq 0 ] || [ "$epoch" -lt "$MAX_EPOCHS" ]; do
     extract_latency "$epoch" "$latency_csv"
     echo "[controller] Latency CSV written to $latency_csv"
 
-    # 4. Write config CSV from the committee used this epoch.
-    committee_file="$COMMITTEE_DIR/committee_$epoch.txt"
+    # 4. Write config CSV from the committee used this epoch (use process 0 as representative).
+    committee_file="$COMMITTEE_DIR/committees_p_0_e_$epoch.txt"
     config_csv="$LEARNING_DIR/config_$epoch.csv"
     write_config_csv "$committee_file" "$config_csv"
     echo "[controller] Config CSV written to $config_csv"
@@ -214,7 +209,7 @@ while [ "$MAX_EPOCHS" -eq 0 ] || [ "$epoch" -lt "$MAX_EPOCHS" ]; do
 
     # 6. Run the learner.
     echo "[controller] Running final_learning.py..."
-    py_output=$("$PYTHON" "$SCRIPT" \
+    py_output=$(PYTHONPATH="$ROOT" "$PYTHON" "$SCRIPT" \
         --learning_dir "$LEARNING_DIR" \
         --n "$N" \
         --f "$F" \
@@ -224,15 +219,16 @@ while [ "$MAX_EPOCHS" -eq 0 ] || [ "$epoch" -lt "$MAX_EPOCHS" ]; do
         2>&1) || { echo "$py_output"; echo "[controller] ERROR: final_learning.py failed (exit $?)." >&2; exit 1; }
     echo "$py_output"
 
-    # 7. Parse the suggested committee and write committee_{epoch+1}.txt.
+    # 7. Parse per-process suggested committees and write committees_p_{p}_e_{epoch+1}.txt.
     next_epoch=$((epoch + 1))
-    next_committee=$(echo "$py_output" | grep -oP '(?<=Suggested committee: ).*' | tail -1)
-    if [ -z "$next_committee" ]; then
-        echo "[controller] ERROR: no 'Suggested committee:' line in learner output." >&2
-        exit 1
-    fi
-    echo "$next_committee" > "$COMMITTEE_DIR/committee_$next_epoch.txt"
-    echo "[controller] committee_$next_epoch.txt written: $next_committee"
+    for p in $(seq 0 $((N-1))); do
+        next_committee=$(echo "$py_output" | grep -oP "(?<=\[$p\] Suggested committee: ).*")
+        if [ -z "$next_committee" ]; then
+            echo "[controller] ERROR: no '[${p}] Suggested committee:' line in learner output." >&2
+            exit 1
+        fi
+        echo "$next_committee" > "$COMMITTEE_DIR/committees_p_${p}_e_${next_epoch}.txt"
+    done
 
     epoch=$((epoch + 1))
 done

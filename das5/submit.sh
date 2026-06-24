@@ -18,7 +18,7 @@ Usage: $(basename "$0") [options]
   --n               N          Number of replicas (default: 13)
   --f               F          Max Byzantine faults (default: 3; need n >= 3f+1)
   --byz-nodes       i,j,...    Comma-separated faulty replica indices (default: 1,2,3)
-  --byz-type        TYPE       Byzantine behavior: none|silent|equivocate (default: silent)
+  --byz-type        TYPE       Byzantine behavior: none|silent|equivocate|slow:NNN (default: silent)
   --max-epochs      E          Epochs to run; 0 = unlimited (default: 30)
   --switch-epoch    E          Epoch at which to switch fault behavior; -1 = never (default: -1)
   --switched-byz-type TYPE     Fault behavior after the switch (default: none)
@@ -79,14 +79,14 @@ if (( N < 3 * F + 1 )); then
     exit 1
 fi
 
-valid_byz_type() { case $1 in none|silent|equivocate) return 0 ;; *) return 1 ;; esac; }
+valid_byz_type() { case $1 in none|silent|equivocate|slow:*) return 0 ;; *) return 1 ;; esac; }
 
 if ! valid_byz_type "$BYZ_TYPE"; then
-    echo "ERROR: invalid --byz-type '$BYZ_TYPE' (valid: none, silent, equivocate)"
+    echo "ERROR: invalid --byz-type '$BYZ_TYPE' (valid: none, silent, equivocate, slow:NNN)"
     exit 1
 fi
 if ! valid_byz_type "$SWITCHED_BYZ_TYPE"; then
-    echo "ERROR: invalid --switched-byz-type '$SWITCHED_BYZ_TYPE' (valid: none, silent, equivocate)"
+    echo "ERROR: invalid --switched-byz-type '$SWITCHED_BYZ_TYPE' (valid: none, silent, equivocate, slow:NNN)"
     exit 1
 fi
 if (( SWITCH_EPOCH >= 0 )) && (( SWITCH_EPOCH >= MAX_EPOCHS )) && (( MAX_EPOCHS > 0 )); then

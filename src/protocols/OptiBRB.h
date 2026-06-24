@@ -125,7 +125,7 @@ private:
     void process_messages_received_prior_recovery(const std::string& broadcast_id);
     void print_epoch_observations(const int epoch);
     void print_epoch_observations_byzantine_lies(const int epoch);
-    void print_latency_for_bid(const std::string& broadcast_id, const int epoch);
+    void print_latency_for_bid(const std::string& broadcast_id, const int epoch, const CommitteeInfo& committees);
 
     HotStuffApp *consensus = nullptr;
     bool run_consensus = false;

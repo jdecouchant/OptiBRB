@@ -155,8 +155,10 @@ for i in range(N):
 print(f'{opt:064b}, {rec:064b}, {echo_opt:064b}, {echo_rec:064b}, {qecho_opt:064b}, {qecho_rec:064b}')
 PYEOF
 )
-echo "$COMMITTEE_0" > "$COMMITTEE_DIR/committee_0.txt"
-echo "Initial committee_0.txt written."
+for i in $(seq 0 $((N-1))); do
+    echo "$COMMITTEE_0" > "$COMMITTEE_DIR/committees_p_${i}_e_0.txt"
+done
+echo "Initial per-process committee files written (committees_p_*_e_0.txt)."
 echo ""
 
 # ---------------------------------------------------------------------------

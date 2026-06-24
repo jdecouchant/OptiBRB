@@ -585,6 +585,7 @@ func RunLearningAlgorithm(learner learnerInfo, baseData BaseData) (LearningOutpu
 			"--exploration-epochs", strconv.Itoa(explorationEpochs))
 	}
 
+	pyCmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Dir(baseData.learningRoot))
 	var pyBuf bytes.Buffer
 	pyCmd.Stdout = io.MultiWriter(os.Stdout, &pyBuf)
 	pyCmd.Stderr = os.Stderr

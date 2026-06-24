@@ -2,521 +2,72 @@ import argparse
 import sys
 import os
 import csv
-import xgboost as xgb
-import math
 import hashlib
 
+import numpy as np
+import xgboost as xgb
+
+from learning.utils import _parse_bool, getObservations, aggregateScoresForTarget, updateDriftDetector, buildTrainingData, setup, committeeGenerator, load_committee_counts, save_committee_counts, update_committee_counts, record_actual_latencies, upsert_predicted_latency_ms
+from learning.constants import *
+from learning.entity import LearningArguments, Committee, PerformanceObservation
 from collections import defaultdict
 
-import numpy as np
-import pandas as pd
 
-import pickle
-from dataclasses import dataclass, field, fields
+def computeEpochLatencyReferences(epoch_data: dict[int, dict[int, dict[str, float]]], n: int, f: int) -> dict[str, float | None]:
+    keys = ["avg_echo_latency", "avg_q_echo_latency", "avg_ready_latency"]
+    buckets: dict[str, list[float]] = {k: [] for k in keys}
 
-# Set in main(); used for trust_scores.csv output.
-LEARNING_DIR = None
-
-
-def _parse_bool(value: str) -> bool:
-    if isinstance(value, bool):
-        return value
-    normalized = value.strip().lower()
-    if normalized in {"1", "true", "yes", "on", "t", "y"}:
-        return True
-    if normalized in {"0", "false", "no", "off", "f", "n"}:
-        return False
-    raise argparse.ArgumentTypeError(f"invalid boolean: {value!r}")
-
-# CONSTANTS
-BOOTSTRAPPING_THRESHOLD = 5
-EPSILON_FLOOR = 0.05
-NUMBER_OF_COMMITTEES = 50
-ALL_METRICS = (
-    "echo_expected",
-    "echo_actual",
-    "q_echo_expected",
-    "q_echo_actual",
-    "ready_expected",
-    "ready_actual",
-    "equiv",
-    "observed",
-    "recovery_rate",
-    "avg_echo_latency",
-    "avg_q_echo_latency",
-    "avg_ready_latency",
-    "echo_jitter",
-    "q_echo_jitter",
-    "ready_jitter",
-    "wrong_content"
-)
-
-# === Drift detection ============================================
-# After each epoch e, train XGBoost on [e-W, .., e-1], predict latency
-# for the committee used in e, compare to registered median latency.
-# Relative error > threshold => drift; reactive window + πBO reset follow.
-#
-# State persisted to <learning_dir>/drift_state.pkl. Legacy pht_state.pkl
-# is migrated on load.
-DRIFT_STATE_FILE = "drift_state.pkl"
-DRIFT_LEGACY_STATE_FILE = "pht_state.pkl"
-DRIFT_REL_ERROR_THRESHOLD = 0.05
-DRIFT_COOLDOWN_EPOCHS    = 5      # suppress re-triggering within K epochs of last drift
-LATENCY_LOG_FILE = "committee_latency_log.csv"  # epoch,predicted_ms,actual_ms
-
-@dataclass
-class Committee:
-    S_SEND_OPT: np.uint64
-    S_SEND_REC: np.uint64
-    S_ECHO_OPT: np.uint64
-    S_ECHO_REC: np.uint64
-    S_Q_ECHO_OPT: np.uint64
-    S_Q_ECHO_REC: np.uint64
-
-    def __str__(self):
-        return (
-            f"{self.S_SEND_OPT:064b}, "
-            f"{self.S_SEND_REC:064b}, "
-            f"{self.S_ECHO_OPT:064b}, "
-            f"{self.S_ECHO_REC:064b}, "
-            f"{self.S_Q_ECHO_OPT:064b}, "
-            f"{self.S_Q_ECHO_REC:064b}"
-        )
-
-
-def _latency_log_path(learning_dir: str) -> str:
-    return os.path.join(learning_dir, LATENCY_LOG_FILE)
-
-
-def _read_latency_log(path: str) -> dict[int, dict[str, float | None]]:
-    if not os.path.exists(path):
-        return {}
-    rows: dict[int, dict[str, float | None]] = {}
-    with open(path, "r", newline="") as fh:
-        reader = csv.DictReader(fh)
-        for row in reader:
-            if not row:
-                continue
-            epoch_raw = row.get("epoch", "")
-            try:
-                epoch = int(epoch_raw)
-            except Exception:
-                continue
-            rows[epoch] = {
-                "predicted_ms": parse_float_or_none(row.get("predicted_ms")),
-                "actual_ms": parse_float_or_none(row.get("actual_ms")),
-            }
-    return rows
-
-
-def _write_latency_log(path: str, rows: dict[int, dict[str, float | None]]) -> None:
-    tmp = path + ".tmp"
-    with open(tmp, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=["epoch", "predicted_ms", "actual_ms"])
-        writer.writeheader()
-        for epoch in sorted(rows.keys()):
-            pred = rows[epoch].get("predicted_ms")
-            act = rows[epoch].get("actual_ms")
-            writer.writerow({
-                "epoch": epoch,
-                "predicted_ms": "" if pred is None else f"{pred:.6f}",
-                "actual_ms": "" if act is None else f"{act:.6f}",
-            })
-    os.replace(tmp, path)  # atomic on POSIX
-
-
-def upsert_predicted_latency_ms(learning_dir: str, epoch: int, predicted_ms: float) -> None:
-    path = _latency_log_path(learning_dir)
-    rows = _read_latency_log(path)
-    rows.setdefault(epoch, {"predicted_ms": None, "actual_ms": None})
-    rows[epoch]["predicted_ms"] = float(predicted_ms)
-    _write_latency_log(path, rows)
-
-
-def upsert_actual_latency_ms(learning_dir: str, epoch: int, actual_ms: float) -> None:
-    path = _latency_log_path(learning_dir)
-    rows = _read_latency_log(path)
-    rows.setdefault(epoch, {"predicted_ms": None, "actual_ms": None})
-    rows[epoch]["actual_ms"] = float(actual_ms)
-    _write_latency_log(path, rows)
-
-
-def try_record_actual_latency_for_epoch(learning_dir: str,
-                                        all_observations: list,
-                                        epoch_num: int) -> None:
-    """At the end of epoch_num (i.e., once latency/config files exist), persist actual."""
-    try:
-        epoch_row = next(o for o in all_observations if o[0] == epoch_num)
-    except StopIteration:
-        return
-
-    _, latency_csv, _, _ = epoch_row
-    latencies = parse_latencies(latency_csv)
-    if len(latencies) < 2 * F + 1:
-        return
-    actual = aggregate_latencies_per_epoch(latencies)
-    upsert_actual_latency_ms(learning_dir, epoch_num, actual)
-
-
-def format_committee(committee: list[int]) -> list[str]:
-    assert(len(committee) == N)
-    ans = []
-    for i, elem in enumerate(committee):
-        if elem == 1:
-            ans.append(f'node-{i}')
-    return ans
-
-
-def generate_bootstrap_committee(n_epochs: int, rng: np.random.Generator) -> Committee:
-    latest_committee = []
-    appearances = np.zeros(N, dtype=int)
-    for _ in range(n_epochs):
-        weights = 1.0 / (1.0 + appearances)
-        probabilities = weights / weights.sum()
-
-        selected = rng.choice(N, size=Q, replace=False, p=probabilities)
-
-        committee = np.zeros(N, dtype=int)
-        committee[selected] = 1
-
-        appearances[selected] += 1    
-        latest_committee = committee.tolist()
-    
-    return create_committee(latest_committee)
-
-
-def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str, str]]:
-    """Return sorted (epoch_num, latency_csv, config_csv, observation path) triples."""
-    out: list[tuple[int, str, str, str]] = []
-    for name in os.listdir(learning_dir):
-        if not name.startswith("latency_") or not name.endswith(".csv"):
+    for observer in range(n):
+        if not epoch_data.get(observer):
             continue
-        try:
-            n = int(name[len("latency_"):-len(".csv")])
-        except ValueError:
-            continue
-        latency_csv = os.path.join(learning_dir, f"latency_{n}.csv")
-        config_csv = os.path.join(learning_dir, f"config_{n}.csv")
-        observations_path = os.path.join(learning_dir, f"observations_{n}")
-        if not os.path.exists(config_csv):
-            raise FileNotFoundError(f"missing config sidecar for {latency_csv}")
-        if not os.path.isdir(observations_path):
-            raise FileNotFoundError(f"missing observations directory for {observations_path}")
-        out.append((n, latency_csv, config_csv, observations_path))
-    out.sort(key=lambda t: t[0])
-    return out
-
-
-def parse_committee(config_csv: str) -> list[int]:
-    values = {}
-    with open(config_csv, newline="") as f:
-        reader = csv.reader(f)
-        for row in reader:
-            if not row:
+        for target in range(n):
+            if observer == target:
                 continue
-            name, bits = row[0].strip(), row[1].strip()
-            values[name] = np.uint64(int(bits, 2))
- 
-    valid_names = {f.name for f in fields(Committee)}
-    missing = valid_names - values.keys()
-    extra = values.keys() - valid_names
-    if missing:
-        raise ValueError(f"CSV is missing fields: {missing}")
-    if extra:
-        raise ValueError(f"CSV has unexpected fields: {extra}")
- 
-    return Committee(**values)
+            obs = epoch_data[observer].get(target, {})
+            for k in keys:
+                v = obs.get(k)
+                if v is not None:
+                    buckets[k].append(float(v))
 
-
-def parse_latencies(csv_path: str) -> dict[int, list[float]]:
-    """Parse latency CSV into {process_idx: [latencies]}."""
-    process_latencies: dict[int, list[float]] = defaultdict(list)
-    with open(csv_path) as fh:
-        reader = csv.DictReader(fh)
-        for row in reader:
-            proc_idx = int(row["process"].split("-")[1])
-            latency = float(row["latency_ms"])
-            process_latencies[proc_idx].append(latency)
-    return dict(process_latencies)
-
-
-def aggregate_latencies_per_epoch(latencies: dict[int, list[float]]) -> float:
-    """
-    For an epoch, take each process median of the reported latencies and then take the coordinate-wise trimmed median of the medians.
-    Returns a single scalar latency for the epoch.
-    """
-    assert(len(latencies.keys()) >= 2 * F + 1)
-    median_latency_per_process = []
-    for proc in latencies.keys():
-        latencies_for_proc = sorted(latencies[proc])
-        median_latency_per_process.append(float(np.median(latencies_for_proc)))
-    sorted_median_latency_per_process = sorted(median_latency_per_process)
-    trimmed_latencies = sorted_median_latency_per_process[F : len(sorted_median_latency_per_process) - F]
-    return float(np.median(trimmed_latencies))
-
-
-def build_training_data(committee: list[bool], latencies: dict[int, list[float]]) -> tuple[list[list[int]], list[float]]:
-    X = []
-    y = []
-    X.append(committee)
-    y.append(aggregate_latencies_per_epoch(latencies))
-    return X, y
-
-
-def prepare_data_and_train_xgboost(observations: list[tuple[int, str, str, str]],
-                                   selected_map: dict[int, list[int]]) -> xgb.XGBRegressor:
-    X_rows = []
-    y_values = []
-    for epoch, latency_csv, config_csv, _ in observations:
-        committee = parse_committee(config_csv)
-        latencies = parse_latencies(latency_csv)
-        # Keep only the processes that "reported" this epoch (by node index).
-        selected = set(selected_map.get(epoch, range(N)))
-        latencies = {p: v for p, v in latencies.items() if p in selected}
-        X_curr, y_curr = build_training_data(committee, latencies)
-        X_rows.extend(X_curr)
-        y_values.extend(y_curr)
-
-    X = np.array(X_rows, dtype=float)
-    y = np.array(y_values)
-
-    # During experiments, we saw that XGBoost started predicted negative latencies (even though training data was positive)
-    # Solution - https://datascience.stackexchange.com/questions/82851/negative-values-in-xgboost-regression#:~:text=Would%20mapping%20positive,rather%20than%20numerically
-    y = np.log(y + 1)
-
-    model = xgb.XGBRegressor(n_estimators=500, max_depth=3, learning_rate=0.03)
-    model.fit(X, y)
-    return model
-
-
-def predict_latency_ms(model: xgb.XGBRegressor, committee: list[int]) -> float:
-    log_y = model.predict(np.array([committee], dtype=float))[0]
-    return float(np.exp(log_y) - 1)
-
-
-def parse_node_idx(s: str):
-    """Parse 'node-5' or 't0-node-5' into 5; return None on failure."""
-    if not s:
-        return None
-    parts = s.rsplit("-", 1)
-    if len(parts) < 2:
-        return None
-    try:
-        return int(parts[1])
-    except ValueError:
-        return None
-
-
-def parse_float_or_none(s: str):
-    """Parse a CSV cell. Returns None for empty / 'nan' / unparseable."""
-    if s is None:
-        return None
-    t = s.strip()
-    if not t or t.lower() in ("nan", "n/a", "none"):
-        return None
-    try:
-        v = float(t)
-    except ValueError:
-        return None
-    if math.isnan(v):
-        return None
-    return v
-
-
-def parse_observations(observations: list[tuple[int, str, str, str]],
-                       selected_map: dict[int, list[int]]):
-    """
-    Output: epoch -> observer -> target -> metric -> value
-    """
-    raw = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(list))))
-    for epoch, _, _, obs_dir in observations:
-        selected = set(selected_map.get(epoch, range(N)))
-        for fname in sorted(os.listdir(obs_dir)):
-            if not fname.endswith(".csv"):
-                continue
-            # Keep only the "reporting" processes' files (node-<id>.csv).
-            file_node = parse_node_idx(fname[:-len(".csv")])
-            if file_node is None or file_node not in selected:
-                continue
-            path = os.path.join(obs_dir, fname)
-            try:
-                with open(path, newline="") as fh:
-                    reader = csv.DictReader(fh)
-                    for row in reader:
-                        observer = parse_node_idx(row.get("id", ""))
-                        target = parse_node_idx(row.get("target", ""))
-                        if observer is None or target is None or observer == target:
-                            continue
-                        for col in ALL_METRICS:
-                            # TODO: Think how to handle these None.
-                            v = parse_float_or_none(row.get(col, ""))
-                            if v is None:
-                                continue
-                            raw[epoch][observer][target][col].append(v)
-            except (OSError, csv.Error) as e:
-                print(f"[final] warning: failed to parse {path}: {e}", file=sys.stderr)
-                continue
-    return raw
-
-
-def sigmoid(z):
-    return 1.0 / (1.0 + math.exp(-z))
-
-def shape_pos(x, x0, tau):
-    """Higher x → higher score. For participation rates."""
-    if x is None or math.isnan(x):
-        return None  # signal "no data"
-    return math.exp(-np.abs((x - x0) / tau))
-
-
-def shape_neg(x, x0, tau, missing_score=0.05, one_sided=False):
-    """Lower x → higher score. For latency, jitter, recovery_rate.
-
-    one_sided: when True, values at or below the baseline x0 score a full 1.0
-    (being faster than the population baseline is not penalized); only values
-    above x0 decay. Used for relative latency scoring so fast nodes saturate
-    at 1.0 and the multiplicative performance factor only bites slow nodes.
-    The default (symmetric) behavior is unchanged for all other callers.
-    """
-    if x is None or math.isnan(x):
-        return None
-    if x >= 9999999:                 # explicit "tried, failed" sentinel
-        return missing_score
-    if one_sided and x <= x0:
-        return 1.0
-    return math.exp(-np.abs((x - x0) / tau))
-
-
-# === New tuning constants ============================================
-LAMBDA_DECAY = 0.9                  # Beta decay per epoch (~10-epoch horizon)
-LAMBDA_IDLE = 0.98                  # Idle aging when a node was not observed this epoch.
-ALPHA_BETA_CAP = 200.0              # cap on alpha + beta (avoid saturation)
-ALPHA_BETA_MIN = 1.0                # floor: keeps Beta(1,1) prior alive
-BETA_HARD_PENALTY = 50.0            # added to beta on confirmed equivocation
- 
-# Per-metric shaping: (kind, x0, tau, weight)
-# kind = "pos" -> higher value is better (use shape_pos)
-# kind = "neg" -> lower value is better  (use shape_neg)
-
-# "recovery_rate":             ("neg", 0.0, 0.33, 0.75),
-METRIC_WEIGHTS = {
-    "echo_participation_rate":   ("neg", 1.0, 0.3, 1.0),
-    "q_echo_participation_rate": ("neg", 1.0, 0.3, 1.0),
-    "ready_participation_rate":  ("neg", 1.0, 0.3, 1.0),
-    "wrong_content":             ("neg", 0.0, 0.3, 1.0),
-    "avg_echo_latency":          ("neg_relative", None, None, 0.25),
-    "avg_q_echo_latency":        ("neg_relative", None, None, 0.25),
-    "avg_ready_latency":         ("neg_relative", None, None, 0.25),
-}
-
-# === Safety / performance partition ==================================
-# Trust evidence is computed as safety_score * performance_factor rather than
-# one flat weighted average. The safety metrics (participation, recovery,
-# wrong_content; equivocation handled separately) catch Byzantine faults and
-# saturate at 1.0 for any honest node — so on their own they impose a floor
-# that latency can never break through. Splitting them out and combining
-# multiplicatively lets the latency-based performance factor pull an
-# honest-but-slow node's trust down without weakening Byzantine detection.
-#
-# PERFORMANCE metrics are the "neg_relative" latency metrics. When none of
-# them survive this epoch (e.g. silent nodes produce no latency, or coverage
-# dropped them) the performance factor is neutral (1.0) and trust reduces to
-# the safety score — i.e. the previous safety-only behavior.
-SAFETY_METRICS = {
-    "echo_participation_rate",
-    "q_echo_participation_rate",
-    "ready_participation_rate",
-    "recovery_rate",
-    "wrong_content",
-}
-PERF_METRICS = {
-    "avg_echo_latency",
-    "avg_q_echo_latency",
-    "avg_ready_latency",
-}
-
-# === Helpers =========================================================
- 
-def compute_per_target_relative_scores(
-    epoch_data: dict,
-) -> dict[int, dict[str, float]]:
-    """
-    For each "neg_relative" latency metric in METRIC_WEIGHTS:
-
-      1. Per target: trim-median across observers (drop top f and bottom f),
-         requires >= 2f+1 observers with a non-NaN value. Targets below the
-         threshold are omitted for the metric.
-
-      2. Population baseline x0 = median across surviving per-target values.
-         The 9999999 "expected but never received" sentinel is excluded from
-         the baseline pool so a few unreachable nodes don't inflate it; the
-         sentinel still scores ~0.05 via shape_neg.
-
-      3. Per-target score = shape_neg(target_value, x0, 0.5 * x0,
-         one_sided=True): targets at or below the baseline score 1.0, only
-         slower-than-baseline targets are penalized.
-
-    Returns {target: {metric: score}}. Absent entries indicate the metric
-    had insufficient observer coverage on that target this epoch.
-
-    epoch_data: {observer: {target: {metric: [values]}}}, as produced by
-    parse_observations()[epoch].
-    """
-    result: dict[int, dict[str, float]] = defaultdict(dict)
-
-    for metric, (kind, _, _, _) in METRIC_WEIGHTS.items():
-        if kind != "neg_relative":
+    refs: dict[str, float | None] = {}
+    for k, vals in buckets.items():
+        if not vals:
+            refs[k] = None
             continue
 
-        # Step 1: trim-median across observers for each target.
-        per_target_value: dict[int, float] = {}
-        for target in range(N):
-            obs_values: list[float] = []
-            for observer in range(N):
-                if observer == target:
-                    continue
-                vals = epoch_data.get(observer, {}).get(target, {}).get(metric, [])
-                if not vals:
-                    continue
-                v = float(np.median(vals))
-                if math.isnan(v):
-                    continue
-                obs_values.append(v)
-            if len(obs_values) < 2 * F + 1:
-                continue
-            obs_values.sort()
-            trimmed = obs_values[F:len(obs_values) - F]
-            per_target_value[target] = float(np.median(trimmed))
-
-        if not per_target_value:
+        if len(vals) < 2 * f + 1:
+            refs[k] = None
             continue
+        
+        arr = np.array(sorted(vals))
+        trimmed = arr[f:(len(arr) - f)]
+        refs[k] = float(np.median(trimmed))
 
-        # Step 2: population baseline. Exclude the missing sentinel.
-        baseline_pool = [v for v in per_target_value.values() if v < 9999999]
-        if not baseline_pool:
+    return refs
+
+
+def computeLatencyScore(obs: dict, latency_refs: dict[str, float | None]) -> float:
+    pairs = [
+        ("avg_echo_latency",   latency_refs.get("avg_echo_latency")),
+        ("avg_q_echo_latency", latency_refs.get("avg_q_echo_latency")),
+        ("avg_ready_latency",  latency_refs.get("avg_ready_latency")),
+    ]
+    sub_scores: list[float] = []
+    for key, ref in pairs:
+        v = obs.get(key)
+        if v is None or ref is None or ref <= 0:
             continue
-        x0 = float(np.median(baseline_pool))
-        if x0 <= 0:
-            continue
-        tau = 0.5 * x0
+        if v <= ref:
+            sub_scores.append(1.0)
+        else:
+            tau = ref * LATENCY_TAU_FACTOR
+            sub_scores.append(float(np.exp(-(v - ref) / tau)))
 
-        # Step 3: score each surviving target against the baseline. One-sided:
-        # being faster than the population baseline is not penalized, so fast
-        # nodes saturate at 1.0 and only slow nodes lose performance score.
-        for target, value in per_target_value.items():
-            score = shape_neg(value, x0, tau, one_sided=True)
-            if score is None:
-                continue
-            result[target][metric] = float(score)
-
-    return dict(result)
+    return float(np.mean(sub_scores)) if sub_scores else 1.0
 
 
-def evidence_from_obs(obs: dict, target_relative_scores: dict[str, float], target: str, observer: str, is_latest_epoch: bool):
-    score = None
-    weight = 1.0
-    equiv_flag = False
-
+def computeScoreFromObservation(epoch_data: dict[int, dict[int, dict[str, list]]], target: int, observer: int, is_latest_epoch: bool) -> float | None:
+    obs = epoch_data[observer][target]
     echo_expected = obs.get("echo_expected") if obs.get("echo_expected") is not None else 0
     echo_actual = obs.get("echo_actual") if obs.get("echo_actual") is not None else 0
 
@@ -532,908 +83,307 @@ def evidence_from_obs(obs: dict, target_relative_scores: dict[str, float], targe
     expected_content = echo_expected + q_echo_expected + ready_expected
 
     if expected_content == 0:
-        return None, 0.0, False
-
-    expected_content *= 1.0 # to make it a float
-
-    echo_latency = target_relative_scores.get("avg_echo_latency") if target_relative_scores.get("avg_echo_latency") is not None else 1.0
-    q_echo_latency = target_relative_scores.get("avg_q_echo_latency") if target_relative_scores.get("avg_q_echo_latency") is not None else 1.0
-    ready_latency = target_relative_scores.get("avg_ready_latency") if target_relative_scores.get("avg_ready_latency") is not None else 1.0
+        return None
 
     participation_score = max(0, actual_content / expected_content)
-    performance_score = echo_latency * q_echo_latency * ready_latency
     wrong_content_score = 0 if wrong_content > 0 else 1.0
+    score = wrong_content_score * participation_score
 
-    safety_metrics_weight = 0.85
-    performance_metric_weight = 0.15
-    score = (wrong_content_score * participation_score) * safety_metrics_weight + performance_score * performance_metric_weight
+    # if is_latest_epoch:
+    #     print(f"Target: {target}, Observer: {observer}, Wrong Content: {wrong_content_score:.2f}, Participation: {participation_score:.2f}, Latency: {latency_score:.2f}, Score: {score:.2f}")
 
-    if is_latest_epoch:
-        print(f"Target: {target}, Observer: {observer}, Wrong Content: {wrong_content_score:.2f}, Participation: {participation_score:.2f}, Performance: {performance_score:.2f}, Score: {score:.2f}")
-
-    return score, weight, equiv_flag    
-
- 
-def collapse_observer_metric_lists(epoch_data: dict) -> dict:
-    """
-    parse_observations gives a list of values per (observer, target, metric)
-    (one entry per broadcast in the epoch). Collapse each list to a single
-    scalar via median, so each observer expresses one opinion per
-    (target, metric) per epoch.
-
-    The "list" contains only ONE element, so this median does nothing.
-    """
-    result = defaultdict(lambda: defaultdict(dict))
-    for observer, by_target in epoch_data.items():
-        for target, by_metric in by_target.items():
-            for metric, values in by_metric.items():
-                if values:
-                    # There should be only one element, so the median is not useful.
-                    result[observer][target][metric] = float(np.median(values))
-    return result
- 
- 
-def trust_weighted_median(values: list[float], weights: list[float]) -> float | None:
-    """Smallest x such that the cumulative weight is at least half the total."""
-    if not values:
-        return None
-    total = sum(weights)
-    if total <= 0:
-        return None
-    pairs = sorted(zip(values, weights))
-    acc = 0.0
-    for v, w in pairs:
-        acc += w
-        if acc >= total / 2.0:
-            return v
-    return pairs[-1][0]
- 
- 
-def aggregate_target_for_epoch(per_observer: list[tuple[int, float, float, bool]],
-                               prev_rep: np.ndarray,
-                               epoch: int
-                               ) -> tuple[float | None, float, bool]:
-    """
-    per_observer: list of (observer_id, score, weight, equiv_flag) for one
-    target in one epoch.
-    Returns (target_score, target_evidence_weight, hard_equiv_flag).
- 
-    Three regimes by observer count:
-      n >= 2f+1: trim f from each end, then trust-weighted mean.
-      n >= f+1:  trust-weighted median, halved evidence weight.
-      else:      drop (no usable signal).
-    """
-    if not per_observer:
-        return None, 0.0, False
- 
-    # Equivocation: trip the hard flag only if a trust-weighted majority of
-    # observers report it -- a single Byzantine accuser cannot frame an honest
-    # target.
-    equiv_yes_w = sum(max(EPSILON_FLOOR, prev_rep[o])
-                      for o, _, _, eq in per_observer if eq)
-    equiv_total_w = sum(max(EPSILON_FLOOR, prev_rep[o])
-                        for o, _, _, _ in per_observer)
-    hard_equiv = equiv_total_w > 0 and (equiv_yes_w / equiv_total_w) > 0.5
- 
-    n = len(per_observer)
- 
-    if n >= 2 * F + 1:
-        sorted_obs = sorted(per_observer, key=lambda t: t[1])
-        kept = sorted_obs[F:n - F]
-        wnum = sum(max(EPSILON_FLOOR, prev_rep[o]) * s * w
-                   for o, s, w, _ in kept)
-        wden = sum(max(EPSILON_FLOOR, prev_rep[o]) * w
-                   for o, _, w, _ in kept)
-        if wden == 0:
-            return None, 0.0, hard_equiv
-        return wnum / wden, wden, hard_equiv
- 
-    return None, 0.0, hard_equiv
+    return score
 
 
-def _aggregation_regime(n_observers: int) -> str:
-    if n_observers >= 2 * F + 1:
-        return "trim_mean"
-    if n_observers >= F + 1:
-        return "weighted_median"
-    return "none"
+def updateLatencyScore(learning_args: LearningArguments, behavior_observations: dict[int, dict[int, dict[int, dict[str, float]]]]) -> np.ndarray:
+    scores = np.ones(learning_args.n, dtype=float)
 
+    sorted_behavior_observations_keys = sorted(behavior_observations.keys())
+    latest_epoch = sorted_behavior_observations_keys[-1]
 
-def _default_epoch_node_info() -> dict:
-    return {
-        "n_observers": 0,
-        "regime": "none",
-        "s_target": None,
-        "w_target": None,
-        "hard_equiv": False,
-        "updated": False,
-    }
-
-
-REPUTATION_STATE_HEADER = [
-    "epoch",
-    "node",
-    "trust",
-    "alpha",
-    "beta",
-    "confidence",
-    "prev_rep",
-    "s_target",
-    "w_target",
-    "hard_equiv",
-    "n_observers",
-    "regime",
-    "updated",
-    "cap_scaled",
-]
-
-
-def _write_reputation_state_csv(rows: list[list]) -> None:
-    path = os.path.join(LEARNING_DIR, "reputation_state.csv")
-    with open(path, "w", newline="") as fh:
-        w = csv.writer(fh)
-        w.writerow(REPUTATION_STATE_HEADER)
-        w.writerows(rows)
-
-
-def _reputation_state_row(
-    epoch: int,
-    node: int,
-    trust: float,
-    alpha: float,
-    beta: float,
-    prev_rep: float,
-    info: dict,
-    cap_scaled: bool,
-) -> list:
-    s = info["s_target"]
-    w = info["w_target"]
-    return [
-        epoch,
-        node,
-        f"{trust:.6f}",
-        f"{alpha:.6f}",
-        f"{beta:.6f}",
-        f"{alpha + beta:.6f}",
-        f"{prev_rep:.6f}",
-        "" if s is None else f"{s:.6f}",
-        "" if w is None else f"{w:.6f}",
-        int(info["hard_equiv"]),
-        info["n_observers"],
-        info["regime"],
-        int(info["updated"]),
-        int(cap_scaled),
-    ]
-
-
-def compute_reputation(parsed_observations: dict) -> np.ndarray:
-    """
-    Input: defaultdict(epoch -> target -> metric -> value)
-    """
-    """
-    Iterate epochs in order, doing trust-weighted aggregation and a
-    discounted-Beta update.
- 
-    parsed_observations: epoch -> observer -> target -> metric -> value
- 
-    Returns a length-N numpy array of reputations in [0, 1].
-
-    https://claude.ai/chat/9e265543-4498-40a2-bbdc-9b13d32e475f
-    """
-    alpha = np.ones(N, dtype=float)
-    beta  = np.ones(N, dtype=float)
-    reputation_state_rows: list[list] = []
-
-    latest_epoch = sorted(parsed_observations.keys())[-1]
-
-    for epoch in sorted(parsed_observations.keys()):
-        epoch_data = parsed_observations[epoch]
- 
-        # Reputation snapshot used for this epoch's aggregation must be
-        # taken BEFORE we decay alpha/beta -- otherwise newcomers and
-        # under-observed honest nodes lose weight against Byzantines.
-        prev_rep = alpha / (alpha + beta)
-        epoch_info = [_default_epoch_node_info() for _ in range(N)]
-
+    effective_epochs = sorted_behavior_observations_keys[-learning_args.window_size:]
+    for epoch in effective_epochs:
+        epoch_data = behavior_observations[epoch]
         if not epoch_data:
-            # No data this epoch: pure decay (mean is preserved, confidence
-            # shrinks). Still apply caps/floors below.
-            # alpha = np.maximum(alpha, ALPHA_BETA_MIN)
-            # beta  = np.maximum(beta,  ALPHA_BETA_MIN)
-            trust_epoch = alpha / (alpha + beta)
-            for node in range(N):
-                reputation_state_rows.append(
-                    _reputation_state_row(
-                        epoch, node, trust_epoch[node], alpha[node], beta[node],
-                        prev_rep[node], epoch_info[node], False,
-                    ))
             continue
- 
-        # Sort the keys of epoch_data numerically (keys are stringified integers)
-        sorted_epoch_data = {k: epoch_data[k] for k in sorted(epoch_data.keys(), key=lambda x: int(x))}
-        # NO-OP in this context.
-        collapsed = collapse_observer_metric_lists(sorted_epoch_data)
-
-        # Aggregate latency metrics across observers (trim-median, 2f+1 floor)
-        # and normalize against the epoch's population baseline once per
-        # target. Same score is injected into every observer's contribution.
-        target_relative_scores = compute_per_target_relative_scores(epoch_data)
-
-        for target in range(N):
-            per_observer = []
-            for observer in collapsed:
-                if observer == target:
+        
+        latency_refs_for_epoch = computeEpochLatencyReferences(epoch_data, learning_args.n, learning_args.f)
+        for target in range(learning_args.n):
+            target_latency_scores_per_observer = []
+            for observer in range(learning_args.n):
+                if target == observer:
                     continue
-                obs = collapsed[observer].get(target)
-                if not obs:
-                    continue
-                
-                s, w, eq = evidence_from_obs(obs, target_relative_scores.get(target, {}), target, observer, epoch == latest_epoch)
-                if s is None or w == 0:
-                    continue
-                
-                per_observer.append((observer, s, w, eq))
 
-            n_observers = len(per_observer)
-            epoch_info[target]["n_observers"] = n_observers
-            epoch_info[target]["regime"] = _aggregation_regime(n_observers)
- 
-            s_target, w_target, hard_equiv = aggregate_target_for_epoch(
-                per_observer, prev_rep, epoch)
-            epoch_info[target]["hard_equiv"] = hard_equiv
- 
-            if s_target is None:
-                # No usable evidence on this target this epoch (it was out of
-                # the committee, so no observer "expected" anything from it).
-                # We must still age its Beta, but plain multiplicative decay
-                # (alpha,beta *= LAMBDA_IDLE) interacts badly with the
-                # ALPHA_BETA_MIN floor: once beta is pinned at the floor only
-                # alpha keeps shrinking, so trust = alpha/(alpha+beta) slides
-                # at a rate set by leftover alpha bookkeeping -- two equally
-                # honest, equally unobserved nodes then decay at different
-                # speeds for no behavioural reason.
-                #
-                # Instead, decompose Beta into mean = alpha/(alpha+beta) and
-                # strength = alpha+beta, and treat "no observation" as:
-                #   - drift the MEAN uniformly toward 0.5 (the no-information
-                #     value) by LAMBDA_IDLE: unearned high reputation fades at
-                #     a fixed, fair rate regardless of how much alpha was
-                #     banked. The min() makes this one-directional -- it only
-                #     pulls trust DOWN toward 0.5. A node already below 0.5
-                #     (earned a bad reputation through real evidence) is pinned,
-                #     so an attacker cannot launder its reputation back to
-                #     neutral just by going silent.
-                #   - shrink the STRENGTH by LAMBDA_IDLE: widen uncertainty so
-                #     that if the node is observed again, fresh evidence can
-                #     re-assert quickly instead of being drowned by stale
-                #     banked counts.
-                # LAMBDA_IDLE ~ 0.95 => ~13-epoch half-life for the gap to 0.5.
-                if epoch == latest_epoch:
-                    print(f"[INFO] Epoch {epoch}, target {target}: No usable evidence for reputation update; drift mean toward 0.5 and widen uncertainty.")
-                mean = alpha[target] / (alpha[target] + beta[target])
-                drifted = 0.5 + LAMBDA_IDLE * (mean - 0.5)
-                mean = min(mean, drifted)
-                strength = (alpha[target] + beta[target]) * LAMBDA_IDLE
-                alpha[target] = mean * strength
-                beta[target]  = (1.0 - mean) * strength
+                if not epoch_data.get(observer) or not epoch_data[observer].get(target):
+                    continue
+
+                latency_score = computeLatencyScore(epoch_data[observer][target], latency_refs_for_epoch)
+                target_latency_scores_per_observer.append(latency_score)
+
+            if len(target_latency_scores_per_observer) < 2 * learning_args.f + 1:
+                scores[target] *= LAMBDA_IDLE
                 continue
 
-            epoch_info[target]["s_target"] = s_target
-            epoch_info[target]["w_target"] = w_target
-            epoch_info[target]["updated"] = True
- 
-            contradiction = max(0, prev_rep[target] - s_target)
-            effective_lambda = max(0.3, LAMBDA_DECAY * (1 - contradiction))
-            alpha[target] = effective_lambda * alpha[target] + w_target * s_target
-            beta[target] = effective_lambda * beta[target] + w_target * (1.0 - s_target)
- 
-            if hard_equiv:
-                beta[target] += BETA_HARD_PENALTY
- 
-        # Caps + floors
-        total = alpha + beta
-        over_cap = total > ALPHA_BETA_CAP
-        cap_scaled = np.zeros(N, dtype=bool)
-        if np.any(over_cap):
-            indices = np.where(over_cap)[0]
-            if epoch == latest_epoch:
-                print(f"[WARN] Alpha + Beta for processes {indices.tolist()} went over {ALPHA_BETA_CAP} - {total[over_cap]}")
-            scale = ALPHA_BETA_CAP / total[over_cap]
-            cap_scaled[over_cap] = True
-            alpha[over_cap] *= scale
-            beta[over_cap]  *= scale
-        # alpha = np.maximum(alpha, ALPHA_BETA_MIN)
-        # beta  = np.maximum(beta,  ALPHA_BETA_MIN)
-        trust_epoch = alpha / (alpha + beta)
-        for node in range(N):
-            reputation_state_rows.append(
-                _reputation_state_row(
-                    epoch, node, trust_epoch[node], alpha[node], beta[node],
-                    prev_rep[node], epoch_info[node], bool(cap_scaled[node]),
-                ))
- 
-    # After computing the alpha/beta for the past epochs within the sliding window,
-    # compute the trust.
+            trimmed_target_latency_scores_per_observer = sorted(target_latency_scores_per_observer)[learning_args.f:len(target_latency_scores_per_observer) - learning_args.f]
+            median = float(np.median(trimmed_target_latency_scores_per_observer))
+            scores[target] = LAMBDA_DECAY * scores[target] + median
+
+    max_score = scores.max()
+    if max_score > 0:
+        scores = scores / max_score
+
+    print("[LatencyScore] Final normalized latency scores per process:")
+    for i, s in enumerate(scores):
+        print(f"  node-{i}: {s:.4f}")
+
+    return scores
+
+
+def updateReputation(learning_args: LearningArguments, behavior_observations: dict[int, dict[int, dict[int, dict[str, float]]]]) -> (np.ndarray, np.ndarray):
+    alpha = np.ones(learning_args.n, dtype=float)
+    beta  = np.ones(learning_args.n, dtype=float)
+
+    sorted_behavior_observations_keys = sorted(behavior_observations.keys())
+    latest_epoch = sorted_behavior_observations_keys[-1]
+
+    for epoch in sorted_behavior_observations_keys:
+        epoch_data = behavior_observations[epoch]
+        if not epoch_data:
+            continue
+
+        previous_reputation = alpha / (alpha + beta)
+
+        for target in range(learning_args.n):
+            target_scores_per_observer = []
+            for observer in range(learning_args.n):
+                if observer == target:
+                    continue
+                if not epoch_data.get(observer) or not epoch_data[observer].get(target):
+                    continue
+
+                score = computeScoreFromObservation(epoch_data, target, observer, epoch == latest_epoch)
+                if score is None:
+                    continue
+
+                target_scores_per_observer.append((observer, score))
+            
+            aggregated_score = aggregateScoresForTarget(target_scores_per_observer, previous_reputation, learning_args)
+            if aggregated_score is None:
+                if epoch == latest_epoch:
+                    print(f"[INFO] Epoch {epoch}, target {target}: No usable evidence for reputation update; drift mean toward 0.5 and widen uncertainty.")
+
+                # TODO: Fix the alpha/beta decay in case of processes where no update can be made.
+                alpha[target] *= LAMBDA_IDLE
+                beta[target] *= LAMBDA_IDLE
+                continue
+
+            alpha[target] = LAMBDA_DECAY * alpha[target] + aggregated_score
+            beta[target] = LAMBDA_DECAY * beta[target] + (1 - aggregated_score)
+
     trust = alpha / (alpha + beta)
-
-    if LEARNING_DIR and reputation_state_rows:
-        _write_reputation_state_csv(reputation_state_rows)
-
-    # Save the trust to file.
-    if LEARNING_DIR:
-        epoch = sorted(parsed_observations.keys())[-1]
-        trust_scores_path = os.path.join(LEARNING_DIR, "trust_scores.csv")
+    if learning_args.learning_dir:
+        trust_scores_path = os.path.join(learning_args.learning_dir, "trust_scores.csv")
         write_header = not os.path.exists(trust_scores_path)
         with open(trust_scores_path, "a", newline="") as fh:
             w = csv.writer(fh)
             if write_header:
-                w.writerow(["epoch"] + [f"node_{i}" for i in range(N)])
-            w.writerow([epoch] + [f"{float(x):.3f}" for x in trust.tolist()])
-    
-    # print("---------------------------\n")
-    # print(f"Epoch {epoch}: PRIMARY TRUST")
-    # for i in range(N):
-    #     print(f"    Process {i}: {trust[i]:.2f}")
-    # print("\n---------------------------\n")
+                w.writerow(["epoch"] + [f"node_{i}" for i in range(learning_args.n)])
+            w.writerow([latest_epoch] + [f"{float(x):.3f}" for x in trust.tolist()])
 
-    return trust
+    return alpha, beta
 
 
-def prepare_data_and_get_reputation(observations: list[tuple[int, str, str, str]],
-                                    selected_map: dict[int, list[int]]) -> np.ndarray:
-    parsed_observations = parse_observations(observations, selected_map)
-    return compute_reputation(parsed_observations)
+def updatePerformanceModel(learning_args: LearningArguments, performance_observations: dict[int, dict[int, list[PerformanceObservation]]]) -> dict[int, xgb.XGBRegressor]:
+    '''
+    Train one model for each process based on the data from that process.
+    '''
+    all_epochs = sorted(performance_observations.keys())
+    current_epoch = all_epochs[-1] if all_epochs else 0
 
+    if learning_args.drift_detection:
+        record_actual_latencies(learning_args.learning_dir, performance_observations, learning_args.n)
 
-def hash_seed(*parts) -> int:
-    h = hashlib.sha256("|".join(str(p) for p in parts).encode()).digest()[:4]
-    return int.from_bytes(h, "big")
+        unprocessed_epochs = [e for e in all_epochs if e not in learning_args.drift_state.processed_epochs]
+        if unprocessed_epochs:
+            updateDriftDetector(learning_args.drift_state, unprocessed_epochs, learning_args)
 
+        learning_args.drift_state.save(learning_args.drift_state_path)
 
-# === Reporting-process selection =====================================
-# Each epoch only N-F processes "report" their observations/latencies to the
-# learner; the remaining F are treated as non-reporting for that epoch. The
-# selection is seeded (deterministic per (seed, epoch)) and persisted so a
-# replay over already-collected data reproduces the same subset.
-SELECTED_PROCESSES_FILE = "selected_processes.csv"  # epoch,selected (";"-joined)
+    model_per_observer = defaultdict(xgb.XGBRegressor)
 
+    for observer in range(learning_args.n):
+        effective_window = learning_args.window_size
+        if learning_args.drift_detection:
+            last_drift = learning_args.drift_state.last_drift_epoch_per_process.get(observer, -1)
+            if last_drift >= 0:
+                elapsed = current_epoch - last_drift + 1
+                effective_window = min(elapsed, learning_args.window_size)
+            else:
+                effective_window = learning_args.window_size
 
-def _selected_processes_path(learning_dir: str) -> str:
-    return os.path.join(learning_dir, SELECTED_PROCESSES_FILE)
+        epochs_for_observer = all_epochs[-effective_window:]
 
+        X_rows = []
+        y_values = []
+        for epoch in epochs_for_observer:
+            X_curr, y_curr = buildTrainingData(performance_observations[epoch][observer], learning_args)
+            X_rows.extend(X_curr)
+            y_values.extend(y_curr)
 
-def _read_selected_processes(learning_dir: str) -> dict[int, list[int]]:
-    path = _selected_processes_path(learning_dir)
-    out: dict[int, list[int]] = {}
-    if not os.path.exists(path):
-        return out
-    with open(path, newline="") as fh:
-        reader = csv.DictReader(fh)
-        for row in reader:
-            try:
-                epoch = int(row["epoch"])
-            except (KeyError, TypeError, ValueError):
-                continue
-            sel = [int(x) for x in str(row.get("selected", "")).split(";") if x.strip() != ""]
-            out[epoch] = sorted(sel)
-    return out
-
-
-def _write_selected_processes(learning_dir: str, mapping: dict[int, list[int]]) -> None:
-    path = _selected_processes_path(learning_dir)
-    tmp = path + ".tmp"
-    with open(tmp, "w", newline="") as fh:
-        w = csv.writer(fh)
-        w.writerow(["epoch", "selected"])
-        for epoch in sorted(mapping):
-            w.writerow([epoch, ";".join(str(p) for p in sorted(mapping[epoch]))])
-    os.replace(tmp, path)  # atomic on POSIX
-
-
-def _select_processes_for_epoch(epoch: int, seed: int) -> list[int]:
-    """Deterministically pick N-F process indices in [0, N-1] for this epoch."""
-    rng = np.random.default_rng(hash_seed(seed, epoch, "selected_processes"))
-    chosen = rng.choice(N, size=N - F, replace=False)
-    return sorted(int(x) for x in chosen)
-
-
-def ensure_selected_processes(learning_dir: str,
-                              epochs: list[int],
-                              seed: int) -> dict[int, list[int]]:
-    """Return {epoch: [reporting process indices]}, backfilling/persisting any
-    epoch not already on disk so the selection is stable across re-runs."""
-    mapping = _read_selected_processes(learning_dir)
-    changed = False
-    for epoch in epochs:
-        if epoch not in mapping:
-            mapping[epoch] = _select_processes_for_epoch(epoch, seed)
-            changed = True
-    if changed:
-        _write_selected_processes(learning_dir, mapping)
-    return mapping
-
-
-NUMBER_OF_NEAR_GREEDY = 5
-
-
-def committee_sample(reputation: np.ndarray, seed: int) -> list[list[int]]:
-    """Efraimidis-Spirakis weighted random sampling without replacement.
-    Each node i gets key k_i = u_i ** (1 / w_i); top-k by k_i are selected.
-    Returns a binary mask of length n with exactly k ones.
-
-    The returned list also begins with up to NUMBER_OF_NEAR_GREEDY
-    "near-greedy" candidates that rotate among the multiple equally-optimal
-    committees. The first is the deterministic top-Q-by-trust; the rest are
-    random Q-subsets of the top-T nodes by trust, with T = Q + max(1, N // 10).
-    Picking T just above Q means borderline-trust nodes rotate in and out
-    while clearly low-trust nodes are excluded by construction.
-    """
-    Q = int(math.ceil((N + F + 1) / 2))
-    committees = []
-    weights = np.maximum(reputation, EPSILON_FLOOR)
-    rng = np.random.default_rng(seed)
-    for _ in range(NUMBER_OF_COMMITTEES):
-        # Use log-space for numerical stability with small weights.
-        # log(u) / w is monotonic with u^(1/w) for u in (0, 1); both rank the same.
-        u = rng.random(N)
-        # Avoid log(0).
-        u = np.clip(u, 1e-12, 1.0)
-        keys = np.log(u) / weights
-        # Top-k = largest keys.
-        selected = np.argsort(keys)[-Q:]
-        mask = [0] * N
-        for i in selected:
-            mask[int(i)] = 1
-        committees.append(mask)
-
-    # Near-greedy candidates. Order nodes by trust (deterministic tiebreak
-    # by index) and take the top-T as the pool to sample from.
-    T = min(N, Q + max(1, N // 10))
-    order = sorted(range(N), key=lambda i: (-float(weights[i]), i))
-    top_T = order[:T]
-
-    # First near-greedy: the deterministic top-Q. Always included.
-    greedy_mask = [0] * N
-    for i in order[:Q]:
-        greedy_mask[i] = 1
-    near_greedies = [greedy_mask]
-    seen = {tuple(greedy_mask)}
-
-    # Up to NUMBER_OF_NEAR_GREEDY - 1 more: random Q-subsets of top_T,
-    # de-duplicated. Bounded retries because when T == Q only the greedy
-    # exists and there is nothing else to draw.
-    max_attempts = 4 * NUMBER_OF_NEAR_GREEDY
-    attempts = 0
-    while len(near_greedies) < NUMBER_OF_NEAR_GREEDY and attempts < max_attempts:
-        attempts += 1
-        chosen = rng.choice(top_T, size=Q, replace=False)
-        mask = [0] * N
-        for i in chosen:
-            mask[int(i)] = 1
-        key = tuple(mask)
-        if key in seen:
+        if not X_rows:
+            print(f"For observer {observer}, no training data for XGBoost were found. Investigate.")
             continue
-        seen.add(key)
-        near_greedies.append(mask)
 
-    return near_greedies + committees
+        X = np.array(X_rows, dtype=float)
+        y = np.array(y_values)
 
+        # During experiments, we saw that XGBoost started predicted negative latencies (even though training data was positive)
+        # Solution - https://datascience.stackexchange.com/questions/82851/negative-values-in-xgboost-regression#:~:text=Would%20mapping%20positive,rather%20than%20numerically
+        y = np.log(y + 1)
 
-BETA_PRIOR_0 = 1.0
-# Stochastic top-K selection over the acquisition values. Softmax over the
-# top NUMBER_OF_TOP_CANDIDATES with a fixed temperature in acq units: when
-# the best candidate is clearly best (large gap) probability concentrates
-# on it; when several are near-tied, sampling becomes near-uniform.
-NUMBER_OF_TOP_CANDIDATES = 5
-SOFTMAX_TEMPERATURE = 0.1
+        model = xgb.XGBRegressor(n_estimators=500, max_depth=3, learning_rate=0.03)
+        model.fit(X, y)
+        model_per_observer[observer] = model
 
-
-def _proposed_committees_path(learning_dir: str, proposal_epoch: int) -> str:
-    return os.path.join(learning_dir, f"proposed_committees_epoch_{proposal_epoch}.txt")
+    return model_per_observer
 
 
-def write_proposed_committees_log(
-    learning_dir: str,
-    proposal_epoch: int,
-    completed_epoch: int,
-    seed: int,
-    candidates: list[list[int]],
-    log_pred: np.ndarray,
-    prior_cost: np.ndarray,
-    acq: np.ndarray,
-    beta_t: float,
-    t: int,
-    drift_epoch: int | None,
-    top_k_idx: list[int],
-    probs: np.ndarray,
-    chosen_idx: int,
-) -> None:
-    """Persist candidate committees and selection metrics for debugging."""
-    pred_latency_ms = np.zeros(len(candidates))
-    # pred_latency_ms = np.exp(log_pred) - 1
-    path = _proposed_committees_path(learning_dir, proposal_epoch)
-    tmp = path + ".tmp"
-    lines: list[str] = [
-        f"proposal_epoch={proposal_epoch}",
-        f"completed_epoch={completed_epoch}",
-        f"seed={seed}",
-        f"t={t}",
-        f"beta_t={beta_t:.6f}",
-        f"drift_epoch={'' if drift_epoch is None else drift_epoch}",
-        f"n_candidates={len(candidates)}",
-        f"softmax_temperature={SOFTMAX_TEMPERATURE}",
-        "",
-        "candidates:",
-    ]
-    for i, committee in enumerate(candidates):
-        lines.append(f"  [{i}]")
-        lines.append(f"    committee_mask={committee}")
-        lines.append(f"    nodes={format_committee(committee)}")
-        lines.append(f"    log_pred={float(log_pred[i]):.6f}")
-        lines.append(f"    predicted_latency_ms={float(pred_latency_ms[i]):.6f}")
-        lines.append(f"    prior_cost={float(prior_cost[i]):.6f}")
-        lines.append(f"    acq={float(acq[i]):.6f}")
-        lines.append(f"    selected={int(i == chosen_idx)}")
-        lines.append("")
-
-    lines.extend([
-        "top_k_distinct_by_acq:",
-    ])
-    for rank, cand_idx in enumerate(top_k_idx):
-        lines.append(
-            f"  rank={rank} candidate_idx={cand_idx} acq={float(acq[cand_idx]):.6f} "
-            f"softmax_prob={float(probs[rank]):.6f}"
-            f"{' SELECTED' if cand_idx == chosen_idx else ''}"
-        )
-    lines.append("")
-    lines.append(f"chosen_candidate_idx={chosen_idx}")
-    lines.append(f"chosen_committee_mask={candidates[chosen_idx]}")
-    lines.append(f"chosen_nodes={format_committee(candidates[chosen_idx])}")
-    lines.append(
-        f"chosen_predicted_latency_ms={float(pred_latency_ms[chosen_idx]):.6f}"
-    )
-
-    with open(tmp, "w") as fh:
-        fh.write("\n".join(lines))
-        fh.write("\n")
-    os.replace(tmp, path)
+def make_custom_rng(process: int, current_epoch: int, seed: int):
+    h = hashlib.sha256(f"{process}:{current_epoch}:{seed}".encode()).digest()
+    seed = int.from_bytes(h[:8], "big")
+    return np.random.default_rng(seed)
 
 
-def create_committee(committee: list[int]) -> Committee:
-    print(f"Input committee: {committee}")
-    S_SEND_OPT = np.uint64(0)
-    S_SEND_REC = np.uint64(0)
-    S_ECHO_OPT = np.uint64(0)
-    S_ECHO_REC = np.uint64(0)
-    S_Q_ECHO_OPT = np.uint64(0)
-    S_Q_ECHO_REC = np.uint64(0)
+def computeLatencyScore2(candidates: list[Committee], updated_latency_scores_per_process: np.ndarray, n: int) -> np.ndarray:
+    log_neg_latency_scores = -np.log(updated_latency_scores_per_process)
+    scores_per_candidate = []
+    for candidate in candidates:
+        score = 0.0
+        for i in range(n):
+            is_process_in_s_send_opt = (candidate.S_SEND_OPT >> (63 - i)) & np.uint64(1)
+            is_process_in_s_echo_opt = (candidate.S_ECHO_OPT >> (63 - i)) & np.uint64(1)
+            is_process_in_s_q_echo_opt = (candidate.S_Q_ECHO_OPT >> (63 - i)) & np.uint64(1)
+            
+            if is_process_in_s_send_opt == 1:
+                score += log_neg_latency_scores[i]
+            if is_process_in_s_echo_opt == 1:
+                score += log_neg_latency_scores[i]
+            if is_process_in_s_q_echo_opt == 1:
+                score += log_neg_latency_scores[i]
 
-    pool     = [idx for idx in range(N) if committee[idx] == 1]
-    non_pool = [idx for idx in range(N) if committee[idx] == 0]
+        scores_per_candidate.append(score)
 
-    for enum_idx, i in enumerate(pool):
-        if enum_idx < Q:
-            S_SEND_OPT |= (np.uint64(1) << (63 - i))
-            S_SEND_REC |= (np.uint64(1) << (63 - i))
-        if enum_idx < F + 1:
-            S_ECHO_OPT |= (np.uint64(1) << (63 - i))
-            S_ECHO_REC |= (np.uint64(1) << (63 - i))
-        if enum_idx < 2 * F + 1:
-            S_Q_ECHO_OPT |= (np.uint64(1) << (63 - i))
-            S_Q_ECHO_REC |= (np.uint64(1) << (63 - i))
-
-    for i in non_pool[:F]:
-        S_SEND_REC   |= (np.uint64(1) << (63 - i))
-        S_ECHO_REC   |= (np.uint64(1) << (63 - i))
-        S_Q_ECHO_REC |= (np.uint64(1) << (63 - i))
-
-    return Committee(S_SEND_OPT, S_SEND_REC, S_ECHO_OPT, S_ECHO_REC, S_Q_ECHO_OPT, S_Q_ECHO_REC)
+    return np.array(scores_per_candidate)
 
 
-def get_best_committee(
-    reputation,
-    model,
-    seed,
-    epoch,
-    learning_dir: str,
-    drift_epoch: int | None = None,
-) -> Committee:
-    candidates = committee_sample(reputation, hash_seed(seed, epoch))
-    X_candidates = np.array(candidates, dtype=float)
+def computePriorCost(candidates: list[Committee], log_neg_reputation: np.ndarray, n: int) -> list[float]:
+    scores_per_candidate = []
+    for candidate in candidates:
+        score = 0.0
+        for i in range(n):
+            is_process_in_s_send_opt = (candidate.S_SEND_OPT >> (63 - i)) & np.uint64(1)
+            is_process_in_s_echo_opt = (candidate.S_ECHO_OPT >> (63 - i)) & np.uint64(1)
+            is_process_in_s_q_echo_opt = (candidate.S_Q_ECHO_OPT >> (63 - i)) & np.uint64(1)
+            
+            if is_process_in_s_send_opt == 1:
+                score += log_neg_reputation[i]
+            if is_process_in_s_echo_opt == 1:
+                score += log_neg_reputation[i]
+            if is_process_in_s_q_echo_opt == 1:
+                score += log_neg_reputation[i]
 
-    # Was: predicted = np.exp(model.predict(X_candidates)) - 1
-    # Now: stay in log space so we can add the prior penalty additively.
-    # log_pred = model.predict(X_candidates)             # log(latency + 1)
+        scores_per_candidate.append(score)
 
-    # Prior cost per committee = sum of -log(trust_i) for i in committee.
-    # High-trust committees ≈ 0; one Byzantine (trust≈0.03) adds ~3.5.
-    trust = np.maximum(reputation, EPSILON_FLOOR)
-    log_neg_trust = -np.log(trust)
-    prior_cost = X_candidates @ log_neg_trust
-
-    # Tempered prior–surrogate schedule. Inspired by the πBO decay (β_t =
-    # β_0 / t) but here we additively blend point estimates rather than
-    # wrap a Bayesian acquisition function. After drift we reset t to the
-    # drift epoch so the prior dominates again — same role as during the
-    # post-bootstrap phase before the surrogate is trustworthy.
-    if drift_epoch is not None:
-        t = max(1, epoch - drift_epoch + 1)
-    else:
-        t = max(1, epoch - BOOTSTRAPPING_THRESHOLD + 1)
-    beta_t = BETA_PRIOR_0 / t
-
-    # acq = beta_t * prior_cost + (1 - beta_t) * log_pred
-    acq = prior_cost
-
-    print(epoch, drift_epoch, BOOTSTRAPPING_THRESHOLD)
-
-    # Print each candidate with its acquisition value
-    print(f"Generated {len(candidates)} committees and their acquisition values (acq). The value of t is {t}.\n")
-    # for i, (committee, acq_val, log_pred_val, prior_cost_val) in enumerate(zip(candidates, acq, log_pred, prior_cost)):
-    #     print(f"Committee {i}: {committee} -> log_pred: {log_pred_val:.2f}, beta_t: {beta_t:.2f}, prior_cost: {prior_cost_val:.2f}, acq: {acq_val:.6f}")
-    for i, (committee, prior_cost_val) in enumerate(zip(candidates, prior_cost)):
-        print(f"Committee {i}: {committee} -> prior_cost: {prior_cost_val:.2f}")
-    print("\n---------------------------\n")
-
-    # Stochastic selection over the top-K *distinct* committees by
-    # acquisition. The candidate pool can contain duplicates (the
-    # near-greedies and weighted-random sampler can land on the same mask),
-    # and we don't want a popular committee to consume multiple top-K slots
-    # — that would silently bias selection toward it.
-    sorted_idx = np.argsort(acq)
-    top_k_idx: list[int] = []
-    seen_masks: set[tuple[int, ...]] = set()
-    for idx in sorted_idx:
-        key = tuple(candidates[int(idx)])
-        if key in seen_masks:
-            continue
-        seen_masks.add(key)
-        top_k_idx.append(int(idx))
-        if len(top_k_idx) == NUMBER_OF_TOP_CANDIDATES:
-            break
-
-    K = len(top_k_idx)
-    top_k_acq = acq[top_k_idx]
-    shifted = top_k_acq - top_k_acq.min()        # best gets 0, others >= 0
-    weights_sm = np.exp(-shifted / SOFTMAX_TEMPERATURE)
-    probs = weights_sm / weights_sm.sum()
-    rng_sel = np.random.default_rng(hash_seed(seed, epoch, "select"))
-    chosen_local = int(rng_sel.choice(K, p=probs))
-    chosen_idx = top_k_idx[chosen_local]
-
-    print(f"Top-{K} distinct committees by acquisition (softmax T={SOFTMAX_TEMPERATURE}):")
-    for rank in range(K):
-        cand = top_k_idx[rank]
-        marker = " <- selected" if cand == chosen_idx else ""
-        print(f"  rank {rank}: candidate {cand}, acq={acq[cand]:.4f}, prob={probs[rank]:.3f}{marker}")
-    print("\n---------------------------\n")
-
-    proposal_epoch = epoch + 1
-    try:
-        write_proposed_committees_log(
-            learning_dir,
-            proposal_epoch,
-            epoch,
-            seed,
-            candidates,
-            None, # log_pred
-            prior_cost,
-            acq,
-            beta_t,
-            t,
-            drift_epoch,
-            top_k_idx,
-            probs,
-            chosen_idx,
-        )
-    except Exception as e:
-        print(
-            f"[proposed-committees] could not write epoch {proposal_epoch} ({e})",
-            file=sys.stderr,
-        )
-
-    chosen_candidate = candidates[chosen_idx]
-    return create_committee(chosen_candidate)
+    return np.array(scores_per_candidate)
 
 
-@dataclass
-class DriftState:
-    processed_epochs: set = field(default_factory=set)
-    last_drift_epoch: int = -1
-    last_drift_signal: str | None = None   # "latency"
+def predictLatencyGivenCommittee(candidates: list[Committee], performance_model: xgb.XGBRegressor, n: int):
+    rows = []
+    for candidate in candidates:
+        final_mask = candidate.S_SEND_OPT | candidate.S_ECHO_OPT | candidate.S_Q_ECHO_OPT
+        bits = []
+        for i in range(n):
+            bits.append((final_mask >> np.uint64(63 - i)) & np.uint64(1))
+        rows.append(bits)
 
-    @classmethod
-    def load(cls, learning_dir: str) -> "DriftState":
-        candidates = [
-            os.path.join(learning_dir, DRIFT_STATE_FILE),
-            os.path.join(learning_dir, DRIFT_LEGACY_STATE_FILE),
-        ]
-        for path in candidates:
-            if not os.path.exists(path):
-                continue
-            try:
-                with open(path, "rb") as fh:
-                    state = pickle.load(fh)
-                if isinstance(state, cls):
-                    return state
-                if hasattr(state, "processed_epochs"):
-                    return cls(
-                        processed_epochs=set(state.processed_epochs),
-                        last_drift_epoch=getattr(state, "last_drift_epoch", -1),
-                        last_drift_signal=getattr(state, "last_drift_signal", None),
-                    )
-                raise TypeError(f"unexpected drift state type: {type(state)}")
-            except Exception as e:
-                print(f"[drift] could not load {path} ({e}); trying next",
-                      file=sys.stderr)
-        return cls()
-
-    def save(self, path: str) -> None:
-        tmp = path + ".tmp"
-        with open(tmp, "wb") as fh:
-            pickle.dump(self, fh)
-        os.replace(tmp, path)   # atomic on POSIX
+    X = np.array(rows, dtype=np.float64)
+    return performance_model.predict(X)
 
 
-def detect_latency_drift_for_epoch(state: DriftState,
-                                  learning_dir: str,
-                                  all_observations: list,
-                                  epoch_num: int,
-                                  window_size: int) -> None:
-    """Detect drift using avg relative error over recent epochs.
+def getNextCommittees(alpha: np.ndarray, beta: np.ndarray, performance_model_per_process: dict[int, xgb.XGBRegressor], learning_args: LearningArguments, current_epoch: int, updated_latency_scores_per_process: np.ndarray) -> dict[int, Committee]:
+    committees_per_process = {}
+    s_send_opt_size = int(np.ceil((learning_args.n + learning_args.f + 1) / 2))
+    s_echo_opt_size = learning_args.f + 1
+    s_q_echo_opt_size = 2 * learning_args.f + 1
+    reputation = alpha / (alpha + beta)
 
-    This uses persisted predicted/actual committee latencies rather than
-    recomputing only the last-epoch error.
-    """
-    if epoch_num < BOOTSTRAPPING_THRESHOLD:
-        return
+    is_bootstrap = current_epoch < BOOTSTRAPPING_THRESHOLD
+    if is_bootstrap:
+        for process in range(learning_args.n):
+            rng = make_custom_rng(process, current_epoch, learning_args.seed)
+            counts = load_committee_counts(learning_args.learning_dir, process, learning_args.n)
+            
+            s_send_opt, s_send_rec = committeeGenerator(1.0 / (counts["s_send_opt"] + 1.0), rng, learning_args, s_send_opt_size)
+            s_echo_opt, s_echo_rec = committeeGenerator(1.0 / (counts["s_echo_opt"] + 1.0), rng, learning_args, s_echo_opt_size)
+            s_q_echo_opt, s_q_echo_rec = committeeGenerator(1.0 / (counts["s_q_echo_opt"] + 1.0), rng, learning_args, s_q_echo_opt_size)
+            committee = Committee(s_send_opt, s_send_rec, s_echo_opt, s_echo_rec, s_q_echo_opt, s_q_echo_rec)
+            
+            update_committee_counts(counts, committee, learning_args.n)
+            save_committee_counts(learning_args.learning_dir, process, learning_args.n, counts)
+            
+            committees_per_process[process] = committee  
 
-    # The training window shrinks after drift. Match that here so the
-    # drift signal is computed over the same "reactive" horizon.
-    if state.last_drift_epoch >= 0:
-        elapsed = epoch_num - state.last_drift_epoch + 1
-        effective_window = min(elapsed, window_size)
-    else:
-        effective_window = window_size
+        return committees_per_process
 
-    path = _latency_log_path(learning_dir)
-    rows = _read_latency_log(path)
+    for process in range(learning_args.n):
+        rng = make_custom_rng(process, current_epoch, learning_args.seed)
+        candidates = []
+        for _ in range(NUM_CANDIDATES):
+            theta_hat = rng.beta(alpha, beta)
+            combined_weights = theta_hat * updated_latency_scores_per_process
+            s_send_opt, s_send_rec = committeeGenerator(combined_weights, rng, learning_args, s_send_opt_size)
+            s_echo_opt, s_echo_rec = committeeGenerator(combined_weights, rng, learning_args, s_echo_opt_size)
+            s_q_echo_opt, s_q_echo_rec = committeeGenerator(combined_weights, rng, learning_args, s_q_echo_opt_size)
+            candidates.append(Committee(s_send_opt, s_send_rec, s_echo_opt, s_echo_rec, s_q_echo_opt, s_q_echo_rec))
 
-    # Predictions only exist starting from the first epoch where the
-    # pipeline uses XGBoost-based committee selection (i.e. after bootstrapping).
-    # Therefore, exclude bootstrapping epochs from the averaging window.
-    min_pred_epoch = BOOTSTRAPPING_THRESHOLD
-    start_epoch = max(epoch_num - effective_window + 1, min_pred_epoch)
-    used_epochs = []
-    rel_errors: list[float] = []
-    for e in range(start_epoch, epoch_num + 1):
-        rec = rows.get(e)
-        if not rec:
-            continue
-        pred = rec.get("predicted_ms")
-        act = rec.get("actual_ms")
-        if pred is None or act is None or act <= 0:
-            continue
-        rel_errors.append(abs(pred - act) / act)
-        used_epochs.append(e)
+        log_neg_reputation = -np.log(reputation)
+        prior_cost = computePriorCost(candidates, log_neg_reputation, learning_args.n)
+        latency_score = computeLatencyScore2(candidates, updated_latency_scores_per_process, learning_args.n)
+        log_pred = predictLatencyGivenCommittee(candidates, performance_model_per_process[process], learning_args.n)
 
-    # Require we have a complete set for the epochs we intended to average.
-    intended_window = epoch_num - start_epoch + 1
-    if intended_window <= 0 or len(rel_errors) < intended_window:
-        return
+        t = max(1, current_epoch - BOOTSTRAPPING_THRESHOLD + 1)
+        if learning_args.drift_detection and learning_args.drift_state is not None:
+            last_drift = learning_args.drift_state.last_drift_epoch_per_process.get(process, -1)
+            if last_drift >= 0:
+                t = max(1, current_epoch - last_drift + 1)
 
-    avg_rel_err = float(np.mean(rel_errors))
+        # beta_t = max(BETA_PRIOR_0 / t, 0.6)
+        beta_t = 0.5
+        acq = beta_t * prior_cost + (1 - beta_t) * latency_score
 
-    # Log which epochs were considered and their avg error.
-    print(
-        f"[drift-log] Considering epochs {used_epochs} -- avg_rel_error={avg_rel_err:.2%} (window={effective_window})"
-    )
+        top_k = max(1, int(round(len(acq) * TOP_CANDIDATE_FRACTION)))
+        top_k_indices = np.argpartition(acq, top_k - 1)[:top_k]
+        acq_top = acq[top_k_indices]
 
-    if avg_rel_err > DRIFT_REL_ERROR_THRESHOLD:
-        cooldown_ok = (
-            state.last_drift_epoch < 0
-            or epoch_num - state.last_drift_epoch >= DRIFT_COOLDOWN_EPOCHS
-        )
-        if cooldown_ok:
-            state.last_drift_epoch = epoch_num
-            state.last_drift_signal = "latency"
-            print(
-                f"\n[drift] XGB latency drift @ epoch {epoch_num} "
-                f"(avg_rel_err={avg_rel_err:.1%}, window={effective_window})\n"
-            )
+        T = max(np.std(acq), TOP_CANDIDATE_TEMP_FLOOR)
 
+        logits = -(acq_top - acq_top.min()) / T
+        w = np.exp(logits - logits.max())
+        w /= w.sum()
+        chosen = rng.choice(top_k_indices, p=w)
 
-def update_drift_detector(state: DriftState,
-                          learning_dir: str,
-                          all_observations: list,
-                          new_observations: list,
-                          window_size: int) -> None:
-    """Check every not-yet-processed epoch for XGBoost latency drift."""
-    for epoch_num, _, _, _ in sorted(new_observations, key=lambda t: t[0]):
-        if epoch_num in state.processed_epochs:
-            continue
-        detect_latency_drift_for_epoch(
-            state, learning_dir, all_observations, epoch_num, window_size)
-        state.processed_epochs.add(epoch_num)
+        committees_per_process[process] = candidates[chosen]
+
+        if learning_args.drift_detection and learning_args.learning_dir:
+            predicted_ms = float(np.exp(log_pred[chosen]) - 1)
+            upsert_predicted_latency_ms(learning_args.learning_dir, process, current_epoch + 1, predicted_ms)
+
+    return committees_per_process
 
 
-def run_pipeline(learning_dir: str, window_size: int, seed: int, drift_detection: bool) -> Committee:
-    rng = np.random.default_rng(seed=seed)
-    observations = get_epoch_files(learning_dir)
-    if not observations:
-        raise ValueError(f"no observations found in {learning_dir}")
-
-    current_epoch = observations[-1][0]
-
-    # Select the N-F processes that "report" each epoch (seeded) and persist
-    # the mapping. Done up front so current_epoch is recorded even on the
-    # bootstrap early-return below, and so historical epochs are backfilled.
-    selected_map = ensure_selected_processes(
-        learning_dir, [o[0] for o in observations], seed)
-
-    # Persist actual latency for the epoch that just completed (current_epoch).
-    # The prediction for this epoch was written when it was selected previously.
-    try_record_actual_latency_for_epoch(learning_dir, observations, current_epoch)
-
-    # 0. XGBoost latency drift detection (uses full history, not reactive window).
-    effective_window = window_size
-    if drift_detection:
-        drift_state_path = os.path.join(learning_dir, DRIFT_STATE_FILE)
-        drift_state      = DriftState.load(learning_dir)
-
-        new_obs = [o for o in observations if o[0] not in drift_state.processed_epochs]
-        if new_obs:
-            update_drift_detector(
-                drift_state, learning_dir, observations, new_obs, window_size)
-
-        drift_state.save(drift_state_path)
-
-        if drift_state.last_drift_epoch >= 0:
-            elapsed = current_epoch - drift_state.last_drift_epoch + 1
-            effective_window = min(elapsed, window_size)
-
-    # Window for training/reputation. Drift detector has already seen full history.
-    xgboost_observations = observations[-effective_window:]
-
-    # 1. Prepare training data (latency) and train XGBoost.
-    model = None
-    # model = prepare_data_and_train_xgboost(xgboost_observations, selected_map)
-
-    # 2. Prepare local observations and execute the reputation system.
-    # The obsevations contain the entire history, not only the last window.
-    reputation = prepare_data_and_get_reputation(observations, selected_map)
-
-    # 3. Compute reputation. If we are still in bootstrapping period,
-    # generate committee at ranom. Otherwise, generate based on the computed trust.
-    n_epochs = len(observations)
-    if current_epoch < BOOTSTRAPPING_THRESHOLD - 1:
-        print(f"Bootstrapping period. Current epoch {current_epoch} < {BOOTSTRAPPING_THRESHOLD} (BOOTSTRAPPING_THRESHOLD).")
-        return generate_bootstrap_committee(n_epochs, rng)
-
-    drift_epoch_for_pibo = None
-    if drift_detection and drift_state.last_drift_epoch >= 0:
-        drift_epoch_for_pibo = drift_state.last_drift_epoch
-
-    # 4. Get best committee for the next epoch
-    next_committee = get_best_committee(
-        reputation,
-        model,
-        seed,
-        current_epoch,
-        learning_dir,
-        drift_epoch=drift_epoch_for_pibo,
-    )
-
-    # Persist the prediction for the *next* epoch, so drift detection can
-    # compare it to actual latency once that epoch completes.
-    next_epoch = current_epoch + 1
-    try:
-        predicted_next = predict_latency_ms(model, next_committee)
-        upsert_predicted_latency_ms(learning_dir, next_epoch, predicted_next)
-    except Exception as e:
-        print(f"[latency-log] could not record predicted latency ({e})", file=sys.stderr)
-
-    return next_committee
+def printCommittees(committees: dict[int, Committee], n: int):
+    for i in range(n):
+        print(f"[{i}] Suggested committee: {committees[i]}")
 
 
 def main(argv: list[str]) -> int:
@@ -1445,19 +395,25 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--seed", type=int, default=42, help="seed for the numpy RNG")
     parser.add_argument("--drift_detection", type=_parse_bool, default=False)
     args = parser.parse_args(argv)
-    
-    print(f"Running with Drift Detection - {args.drift_detection}")
 
-    global N, F, Q, LEARNING_DIR
-    N = args.n
-    F = args.f
-    Q = int(np.ceil((N + F + 1) / 2))
-    assert N >= 3 * F + 1, "N needs to be at least 3f+1. Failing."
-    LEARNING_DIR = args.learning_dir
+    assert args.n >= 3 * args.f + 1, "N needs to be at least 3f+1. Failing."
 
-    committee = run_pipeline(args.learning_dir, args.window_size, args.seed, args.drift_detection)
-    print(f"Suggested committee: {committee}")
+    learning_args = setup(args)
+
+    current_epoch, behavior_observations, performance_observations = getObservations(learning_args)
+
+    updated_alpha, updated_beta = updateReputation(learning_args, behavior_observations)
+
+    updated_performance_model_per_process = updatePerformanceModel(learning_args, performance_observations)
+
+    updated_latency_scores_per_process = updateLatencyScore(learning_args, behavior_observations)
+
+    next_committees_per_process = getNextCommittees(updated_alpha, updated_beta, updated_performance_model_per_process, learning_args, current_epoch, updated_latency_scores_per_process)
+
+    printCommittees(next_committees_per_process, learning_args.n)
+
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
