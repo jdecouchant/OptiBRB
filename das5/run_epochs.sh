@@ -49,13 +49,9 @@ SCRIPT="${ROOT}/learning/final_learning.py"
 
 mkdir -p "$LEARNING_DIR"
 
-# ---------------------------------------------------------------------------
-# wait_for_epoch <epoch>
-# Blocks until all N replica obs CSVs have at least one row with epoch==E.
-# ---------------------------------------------------------------------------
 wait_for_epoch() {
     local epoch=$1
-    local poll_interval=5
+    local poll_interval=1
     echo "[controller] Waiting for all $N replicas to finish epoch $epoch..."
     while true; do
         local ready=0

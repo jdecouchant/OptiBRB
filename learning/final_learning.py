@@ -310,7 +310,7 @@ def predictLatencyGivenCommittee(candidates: list[Committee], performance_model:
     return performance_model.predict(X)
 
 
-def getNextCommittees(alpha: np.ndarray, beta: np.ndarray, performance_model_per_process: dict[int, xgb.XGBRegressor], learning_args: LearningArguments, current_epoch: int, updated_latency_scores_per_process: np.ndarray) -> dict[int, Committee]:
+def getNextCommittees(alpha: np.ndarray, beta: np.ndarray, performance_model_per_process: dict[int, xgb.XGBRegressor] | None, learning_args: LearningArguments, current_epoch: int, updated_latency_scores_per_process: np.ndarray) -> dict[int, Committee]:
     committees_per_process = {}
     s_send_opt_size = int(np.ceil((learning_args.n + learning_args.f + 1) / 2))
     s_echo_opt_size = learning_args.f + 1
@@ -349,7 +349,10 @@ def getNextCommittees(alpha: np.ndarray, beta: np.ndarray, performance_model_per
         log_neg_reputation = -np.log(reputation)
         prior_cost = computePriorCost(candidates, log_neg_reputation, learning_args.n)
         latency_score = computeLatencyScore2(candidates, updated_latency_scores_per_process, learning_args.n)
-        log_pred = predictLatencyGivenCommittee(candidates, performance_model_per_process[process], learning_args.n)
+
+        log_pred = None
+        if performance_model_per_process is not None and performance_model_per_process.get(process):
+            log_pred = predictLatencyGivenCommittee(candidates, performance_model_per_process[process], learning_args.n)
 
         t = max(1, current_epoch - BOOTSTRAPPING_THRESHOLD + 1)
         if learning_args.drift_detection and learning_args.drift_state is not None:
@@ -404,7 +407,8 @@ def main(argv: list[str]) -> int:
 
     updated_alpha, updated_beta = updateReputation(learning_args, behavior_observations)
 
-    updated_performance_model_per_process = updatePerformanceModel(learning_args, performance_observations)
+    updated_performance_model_per_process = None
+    # updated_performance_model_per_process = updatePerformanceModel(learning_args, performance_observations)
 
     updated_latency_scores_per_process = updateLatencyScore(learning_args, behavior_observations)
 

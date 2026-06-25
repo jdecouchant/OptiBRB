@@ -140,9 +140,7 @@ void Client::startEpochLoop() {
         this->current_epoch++;
         this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
     });
-    // 10s startup grace period so replica connections are established before
-    // the first SEND (mirrors the wait used in Docker mode).
-    poll_timer->add(10.0);
+    poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
 }
 
 void Client::startContinuousSend() {

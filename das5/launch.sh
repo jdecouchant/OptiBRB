@@ -13,6 +13,10 @@
 # direct sbatch invocation (n=13 -> 2*13=26 nodes).
 #SBATCH -N 26
 #SBATCH --time=00:30:00
+# Default resource limits (per node). Replica srun steps override these to
+# 2 CPU / 2 GB; client srun steps use 1 CPU / 1 GB.
+#SBATCH --cpus-per-task=2
+#SBATCH --mem=2G
 
 set -euo pipefail
 
@@ -27,12 +31,22 @@ CLIENT_PORT=7100
 MODE=3                             # OptiBRB
 NUM_MESSAGES=3                     # messages each client sends per epoch
 RUN_CONSENSUS=0
-BROADCAST_INTERVAL_MS=1000
+
+# Compute per-client broadcast interval from desired total rate M (msgs/s).
+# Each of the N clients sends M/N msgs/s → interval = N*1000/M ms.
+# If DESIRED_RATE is 0 or unset, fall back to 1 msg/s per client (1000 ms).
+DESIRED_RATE="${OPTIBRB_DESIRED_RATE:-0}"
+if (( DESIRED_RATE > 0 )); then
+    BROADCAST_INTERVAL_MS=$(( N * 1000 / DESIRED_RATE ))
+    if (( BROADCAST_INTERVAL_MS < 1 )); then BROADCAST_INTERVAL_MS=1; fi
+else
+    BROADCAST_INTERVAL_MS=1000
+fi
 MAX_EPOCHS="${OPTIBRB_MAX_EPOCHS:-30}"   # 0 = unlimited
 
 # K = messages delivered per epoch = NUM_MESSAGES * N_CLIENTS.
 # With one client per replica, K = NUM_MESSAGES * N.
-TRIGGER_THRESHOLD=$((NUM_MESSAGES * N))
+TRIGGER_THRESHOLD=500
 
 # Learner hyperparameters.
 SEED="${OPTIBRB_SEED:-0}"
@@ -114,6 +128,7 @@ echo "Job ID      : ${SLURM_JOB_ID:-n/a}"
 echo "Run dir     : $RUN_DIR"
 echo "N           : $N  F=$F"
 echo "Byz nodes   : [${BYZANTINE_NODE_INDICES[*]}]  type=$BYZANTINE_TYPE"
+echo "Rate        : desired=${DESIRED_RATE} msg/s total → ${BROADCAST_INTERVAL_MS} ms/msg per client"
 if (( SWITCH_EPOCH >= 0 )); then
     echo "Adaptive    : switch at epoch $SWITCH_EPOCH → $SWITCHED_BYZ_TYPE"
 fi
@@ -203,6 +218,7 @@ for i in $(seq 0 $((N-1))); do
 
     srun \
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
+        --cpus-per-task=2 --mem=2G \
         --chdir="$LOG_DIR" \
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
         "$BINARY" "$NAME" "$MODE" "$NODE_BYZ_TYPE" "$HOST" "$PORT" \
@@ -235,6 +251,7 @@ for i in $(seq 0 $((N-1))); do
 
     srun \
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
+        --cpus-per-task=1 --mem=1G \
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
         "$BINARY" "$NAME" 4 none "$HOST" "$CLIENT_PORT" \
         "$F" "$NUM_MESSAGES" "$COMMITTEE_DIR" 0 \

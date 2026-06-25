@@ -26,12 +26,17 @@ Usage: $(basename "$0") [options]
   --window-size     W          Learner sliding-window size in epochs (default: 20)
   --drift-detection true|false Enable drift detection in the learner (default: true)
   --delay-ms        MS         Baseline outgoing-message delay for all nodes, ms (default: 0)
+  --desired-rate    M          Target total messages/s across all clients; each client sends M/N
+                               msg/s (overrides default broadcast interval; default: 0 = use 1 msg/s per client)
   --time            HH:MM:SS   SLURM wall-clock limit (default: 00:30:00)
   -h, --help                   Show this help and exit
 
 Examples:
   # Static silent adversary, n=13 f=3
   bash das5/submit.sh --n 13 --f 3 --byz-nodes 1,2,3 --byz-type silent
+
+  # Throughput test: 26 total msgs/s across 13 clients (2 msgs/s each)
+  bash das5/submit.sh --n 13 --f 3 --byz-nodes 1,2,3 --byz-type none --desired-rate 26
 
   # Adaptive: start honest, turn silent at epoch 15
   bash das5/submit.sh --n 13 --f 3 --byz-nodes 1,2,3 --byz-type none \\
@@ -49,8 +54,9 @@ SWITCH_EPOCH=-1
 SWITCHED_BYZ_TYPE="none"
 SEED=0
 WINDOW_SIZE=20
-DRIFT_DETECTION=true
+DRIFT_DETECTION=false
 DELAY_MS=0
+DESIRED_RATE=0
 TIME_LIMIT="00:30:00"
 
 # ── Parse args ────────────────────────────────────────────────────────────────
@@ -67,6 +73,7 @@ while [[ $# -gt 0 ]]; do
         --window-size)        WINDOW_SIZE=$2;         shift 2 ;;
         --drift-detection)    DRIFT_DETECTION=$2;     shift 2 ;;
         --delay-ms)           DELAY_MS=$2;            shift 2 ;;
+        --desired-rate)       DESIRED_RATE=$2;        shift 2 ;;
         --time)               TIME_LIMIT=$2;          shift 2 ;;
         -h|--help)            usage; exit 0 ;;
         *) echo "ERROR: unknown option: $1"; echo ""; usage; exit 1 ;;
@@ -108,6 +115,7 @@ export OPTIBRB_SEED=$SEED
 export OPTIBRB_WINDOW_SIZE=$WINDOW_SIZE
 export OPTIBRB_DRIFT_DETECTION=$DRIFT_DETECTION
 export OPTIBRB_DELAY_MS=$DELAY_MS
+export OPTIBRB_DESIRED_RATE=$DESIRED_RATE
 
 # ── Print summary and submit ──────────────────────────────────────────────────
 echo "=== OptiBRB DAS5 submit ==="
@@ -115,7 +123,7 @@ echo "  N=$N  F=$F  byz_nodes=[$BYZ_NODES]  byz_type=$BYZ_TYPE"
 if (( SWITCH_EPOCH >= 0 )); then
     echo "  Adaptive fault: switch at epoch $SWITCH_EPOCH → $SWITCHED_BYZ_TYPE"
 fi
-echo "  max_epochs=$MAX_EPOCHS  seed=$SEED  window=$WINDOW_SIZE  drift=$DRIFT_DETECTION  delay_ms=$DELAY_MS"
+echo "  max_epochs=$MAX_EPOCHS  seed=$SEED  window=$WINDOW_SIZE  drift=$DRIFT_DETECTION  delay_ms=$DELAY_MS  desired_rate=$DESIRED_RATE"
 echo "  SLURM: nodes=$NODES_NEEDED  time=$TIME_LIMIT"
 echo ""
 
