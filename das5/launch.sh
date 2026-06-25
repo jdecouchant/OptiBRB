@@ -95,6 +95,7 @@ JOB_TAG="${SLURM_JOB_ID:-$(date +%Y%m%d_%H%M%S)}"
 RUN_DIR="$ROOT/das5_runs/$JOB_TAG"
 LOG_DIR="$RUN_DIR/logs"
 COMMITTEE_DIR="$RUN_DIR/committee"
+LEARNING_DIR="$RUN_DIR/learning"
 
 RUNTIME_LD="$DEPS_PREFIX/salticidae/lib:$ROOT/libhotstuff:$ROOT/libhotstuff/secp256k1/.libs"
 if [ -d "$DEPS_PREFIX/libuv/lib" ]; then
@@ -134,7 +135,7 @@ if [ ! -x "$BINARY" ]; then
     exit 1
 fi
 
-mkdir -p "$LOG_DIR" "$COMMITTEE_DIR"
+mkdir -p "$LOG_DIR" "$COMMITTEE_DIR" "$LEARNING_DIR"
 mv "$ROOT/${SLURM_JOB_ID:-}_optibrb.out" "$RUN_DIR/" 2>/dev/null || true
 
 # For Bracha, pre-compute the all-processes committee string (s_send_opt = all
@@ -173,35 +174,22 @@ for i in $(seq 0 $((N-1))); do
 done
 
 # ---------------------------------------------------------------------------
-# Generate the initial committee (epoch 0) and write it to committee_0.txt.
-# ---------------------------------------------------------------------------
-COMMITTEE_0=$(python3 - <<PYEOF
-import math, sys
-N, F = $N, $F
-Q = math.ceil((N + F + 1) / 2)
-opt = rec = echo_opt = echo_rec = qecho_opt = qecho_rec = 0
-for i in range(N):
-    if i < Q:
-        opt    |= (1 << (63 - i))
-        rec    |= (1 << (63 - i))
-    if i < F + 1:
-        echo_opt  |= (1 << (63 - i))
-        echo_rec  |= (1 << (63 - i))
-    if i < 2 * F + 1:
-        qecho_opt |= (1 << (63 - i))
-        qecho_rec |= (1 << (63 - i))
-    if Q <= i < Q + F:
-        rec      |= (1 << (63 - i))
-        echo_rec |= (1 << (63 - i))
-        qecho_rec|= (1 << (63 - i))
-print(f'{opt:064b}, {rec:064b}, {echo_opt:064b}, {echo_rec:064b}, {qecho_opt:064b}, {qecho_rec:064b}')
-PYEOF
-)
-# One growing file per process: line index == epoch (line 0 = epoch 0).
-# Clients re-read this always-existing file each poll, which avoids the NFS
-# negative-lookup caching that previously stalled epoch advances ~30s.
-for i in $(seq 0 $((N-1))); do
-    echo "$COMMITTEE_0" > "$COMMITTEE_DIR/committees_p_${i}.txt"
+PYTHON="${ROOT}/learning/.env/bin/python3"
+SCRIPT="${ROOT}/learning/final_learning.py"
+
+epoch0_output=$(PYTHONPATH="$ROOT" "$PYTHON" "$SCRIPT" \
+    --learning_dir "$LEARNING_DIR" \
+    --n "$N" --f "$F" --seed "$SEED" \
+    --first_epoch 2>&1) || { echo "$epoch0_output"; echo "ERROR: final_learning.py --first_epoch failed." >&2; exit 1; }
+echo "$epoch0_output"
+
+for p in $(seq 0 $((N-1))); do
+    committee=$(echo "$epoch0_output" | grep -oP "(?<=\[$p\] Suggested committee: ).*")
+    if [ -z "$committee" ]; then
+        echo "ERROR: no '[$p] Suggested committee:' line in epoch-0 learner output." >&2
+        exit 1
+    fi
+    echo "$committee" > "$COMMITTEE_DIR/committees_p_${p}.txt"
 done
 echo "Initial per-process committee files written (committees_p_*.txt)."
 echo ""
@@ -321,8 +309,6 @@ echo ""
 # Bracha:  no epochs, no learning — just wait. SLURM wall-clock (--time)
 #          terminates the job. All latency/throughput data is in the logs.
 # ---------------------------------------------------------------------------
-LEARNING_DIR="$RUN_DIR/learning"
-
 if [ "$PROTOCOL" = "optibrb" ]; then
     bash "$ROOT/das5/run_epochs.sh" \
         "$LOG_DIR" "$COMMITTEE_DIR" "$LEARNING_DIR" \

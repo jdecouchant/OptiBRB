@@ -406,11 +406,18 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--f", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42, help="seed for the numpy RNG")
     parser.add_argument("--drift_detection", type=_parse_bool, default=False)
+    parser.add_argument("--first_epoch", action="store_true", help="generate epoch-0 committees without any observation data")
     args = parser.parse_args(argv)
 
     assert args.n >= 3 * args.f + 1, "N needs to be at least 3f+1. Failing."
 
     learning_args = setup(args)
+
+    if args.first_epoch:
+        uniform = np.ones(args.n, dtype=float)
+        next_committees_per_process = getNextCommittees(uniform, uniform, None, learning_args, 0, uniform)
+        printCommittees(next_committees_per_process, learning_args.n)
+        return 0
 
     current_epoch, behavior_observations, performance_observations = getObservations(learning_args)
 
