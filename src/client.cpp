@@ -190,6 +190,7 @@ void Client::startContinuousSend() {
 void Client::broadcastMessage(const CommitteeInfo& committee_info) {
     const int msg_num = broadcast_counter++;
     std::string broadcast_id = id + ":" + std::to_string(msg_num);
+    LOG_INFO(logger, "[BROADCAST] bid={}", broadcast_id);
     Payload payload(id, constants::PAYLOAD_4BYTES, broadcast_id, committee_info);
 
     MsgSendWithTag send_optimistic(id, payload, SendTag::OPTIMISTIC);
