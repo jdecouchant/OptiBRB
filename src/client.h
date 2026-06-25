@@ -58,5 +58,6 @@ class Client {
         void broadcastMessage(const CommitteeInfo& committee_info);
         void startEpochLoop();
         void startContinuousSend();
-        bool tryLoadCommittee(const std::string& path, CommitteeInfo& out);
+        bool parseCommitteeLine(const std::string& line, CommitteeInfo& out);
+        bool tryLoadNewestCommittee(const std::string& path, int min_epoch, CommitteeInfo& out, int& out_epoch);
 };

@@ -104,17 +104,20 @@ extract_latency() {
 }
 
 # ---------------------------------------------------------------------------
-# write_config_csv <committee_file> <config_csv>
-# Converts the 6-value binary committee string into the CSV format expected
-# by final_learning.py's parse_committee().
+# write_config_csv <committee_file> <epoch> <config_csv>
+# Reads the committee line for <epoch> (line index == epoch) from the growing
+# per-process committee file and converts the 6-value binary committee string
+# into the CSV format expected by final_learning.py's parse_committee().
 # ---------------------------------------------------------------------------
 write_config_csv() {
     local committee_file=$1
-    local config_csv=$2
+    local epoch=$2
+    local config_csv=$3
 
-    # Strip spaces so IFS split on comma gives clean binary strings.
+    # Pull line (epoch+1) (sed is 1-indexed) and strip spaces so IFS split on
+    # comma gives clean binary strings.
     local line
-    line=$(tr -d ' ' < "$committee_file")
+    line=$(sed -n "$((epoch + 1))p" "$committee_file" | tr -d ' ')
     IFS=',' read -ra COMM_PARTS <<< "$line"
 
     if [ "${#COMM_PARTS[@]}" -ne 6 ]; then
@@ -192,9 +195,9 @@ while [ "$MAX_EPOCHS" -eq 0 ] || [ "$epoch" -lt "$MAX_EPOCHS" ]; do
     echo "[controller] Latency CSV written to $latency_csv"
 
     # 4. Write config CSV from the committee used this epoch (use process 0 as representative).
-    committee_file="$COMMITTEE_DIR/committees_p_0_e_$epoch.txt"
+    committee_file="$COMMITTEE_DIR/committees_p_0.txt"
     config_csv="$LEARNING_DIR/config_$epoch.csv"
-    write_config_csv "$committee_file" "$config_csv"
+    write_config_csv "$committee_file" "$epoch" "$config_csv"
     echo "[controller] Config CSV written to $config_csv"
 
     # 5. Adaptive fault switch: after epoch SWITCH_EPOCH completes, signal
@@ -215,7 +218,8 @@ while [ "$MAX_EPOCHS" -eq 0 ] || [ "$epoch" -lt "$MAX_EPOCHS" ]; do
         2>&1) || { echo "$py_output"; echo "[controller] ERROR: final_learning.py failed (exit $?)." >&2; exit 1; }
     echo "$py_output"
 
-    # 7. Parse per-process suggested committees and write committees_p_{p}_e_{epoch+1}.txt.
+    # 7. Parse per-process suggested committees and append them as the next line
+    #    (line index == epoch) of the growing per-process committee files.
     next_epoch=$((epoch + 1))
     for p in $(seq 0 $((N-1))); do
         next_committee=$(echo "$py_output" | grep -oP "(?<=\[$p\] Suggested committee: ).*")
@@ -223,7 +227,7 @@ while [ "$MAX_EPOCHS" -eq 0 ] || [ "$epoch" -lt "$MAX_EPOCHS" ]; do
             echo "[controller] ERROR: no '[${p}] Suggested committee:' line in learner output." >&2
             exit 1
         fi
-        echo "$next_committee" > "$COMMITTEE_DIR/committees_p_${p}_e_${next_epoch}.txt"
+        echo "$next_committee" >> "$COMMITTEE_DIR/committees_p_${p}.txt"
     done
 
     epoch=$((epoch + 1))

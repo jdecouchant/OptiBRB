@@ -96,17 +96,13 @@ void Client::startBroacast(const CommitteeInfo& committee_info) {
     this->startup_timer->add(0);
 }
 
-bool Client::tryLoadCommittee(const std::string& path, CommitteeInfo& out) {
-    std::ifstream file(path);
-    if (!file.is_open()) return false;
-    std::string line;
-    if (!std::getline(file, line)) return false;
-
+bool Client::parseCommitteeLine(const std::string& line, CommitteeInfo& out) {
     std::vector<uint64_t> sets;
     std::stringstream ss(line);
     std::string token;
     while (std::getline(ss, token, ',')) {
         try {
+            // std::stoull skips leading whitespace, so "010, 011, ..." parses.
             sets.push_back(std::stoull(token, nullptr, 2));
         } catch (...) {
             return false;
@@ -123,21 +119,60 @@ bool Client::tryLoadCommittee(const std::string& path, CommitteeInfo& out) {
     return true;
 }
 
+// From the single growing per-process file (line index == epoch), load the
+// newest fully written committee whose epoch is >= min_epoch into `out` and
+// report its epoch via `out_epoch`. This lets the client jump straight to the
+// latest committee in one poll instead of stepping one epoch per tick. Only
+// newline-terminated lines are considered, so a line being appended by the
+// controller is ignored until its newline lands on a later poll. Reading this
+// always-existing file avoids the NFS negative-lookup caching that previously
+// stalled epoch advances ~30s.
+bool Client::tryLoadNewestCommittee(const std::string& path, int min_epoch, CommitteeInfo& out, int& out_epoch) {
+    std::ifstream file(path);
+    if (!file.is_open()) return false;
+
+    std::stringstream buf;
+    buf << file.rdbuf();
+    const std::string content = buf.str();
+
+    int newest_index = -1;
+    std::string newest_line;
+    int line_index = 0;
+    size_t line_start = 0;
+    for (size_t i = 0; i < content.size(); ++i) {
+        if (content[i] != '\n') continue;
+        newest_index = line_index;
+        newest_line = content.substr(line_start, i - line_start);
+        ++line_index;
+        line_start = i + 1;
+    }
+
+    if (newest_index < min_epoch) return false;  // no new complete epoch yet
+    if (!parseCommitteeLine(newest_line, out)) return false;
+    out_epoch = newest_index;
+    return true;
+}
+
 void Client::startEpochLoop() {
     poll_timer = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent&) {
         size_t dash = this->id.rfind('-');
         std::string idx_str = (dash != std::string::npos) ? this->id.substr(dash + 1) : "0";
-        std::string path = this->params.committee_dir + "/committees_p_" + idx_str
-                           + "_e_" + std::to_string(this->current_epoch) + ".txt";
-        if (!tryLoadCommittee(path, this->current_committee)) {
+        std::string path = this->params.committee_dir + "/committees_p_" + idx_str + ".txt";
+        int newest_epoch = -1;
+        if (!tryLoadNewestCommittee(path, this->current_epoch, this->current_committee, newest_epoch)) {
             this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
             return;
         }
-        LOG_INFO(this->logger, "[EPOCH] Loaded committee for epoch {}", this->current_epoch);
+        if (newest_epoch == this->current_epoch) {
+            LOG_INFO(this->logger, "[EPOCH] Loaded committee for epoch {}", newest_epoch);
+        } else {
+            LOG_INFO(this->logger, "[EPOCH] Jumped to newest committee epoch {} (skipped {}..{})",
+                     newest_epoch, this->current_epoch, newest_epoch - 1);
+        }
         if (!this->send_timer) {
             this->startContinuousSend();
         }
-        this->current_epoch++;
+        this->current_epoch = newest_epoch + 1;
         this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
     });
     poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
