@@ -28,8 +28,13 @@ N="${OPTIBRB_N:-13}"               # number of replicas (= number of clients)
 F="${OPTIBRB_F:-3}"
 PORT=7000
 CLIENT_PORT=7100
-MODE=3                             # OptiBRB
-NUM_MESSAGES=3                     # messages each client sends per epoch
+PROTOCOL="${OPTIBRB_PROTOCOL:-optibrb}"
+case "$PROTOCOL" in
+    optibrb) MODE=3 ;;
+    bracha)  MODE=1 ;;
+    *) echo "ERROR: unknown protocol '$PROTOCOL'"; exit 1 ;;
+esac
+NUM_MESSAGES=3                     # messages each client sends per epoch (optibrb) / normal test (bracha)
 RUN_CONSENSUS=0
 
 # Compute per-client broadcast interval from desired total rate M (msgs/s).
@@ -41,6 +46,15 @@ if (( DESIRED_RATE > 0 )); then
     if (( BROADCAST_INTERVAL_MS < 1 )); then BROADCAST_INTERVAL_MS=1; fi
 else
     BROADCAST_INTERVAL_MS=1000
+fi
+
+# Client send_duration argument (argv[9] repurposed for mode=4):
+#   -1 = throughput continuous (send at BROADCAST_INTERVAL_MS until SLURM kills)
+#    0 = normal test (NUM_MESSAGES at 1 msg/s)
+if (( DESIRED_RATE > 0 )); then
+    CLIENT_SEND_DURATION=-1
+else
+    CLIENT_SEND_DURATION=0
 fi
 MAX_EPOCHS="${OPTIBRB_MAX_EPOCHS:-30}"   # 0 = unlimited
 
@@ -123,7 +137,20 @@ fi
 mkdir -p "$LOG_DIR" "$COMMITTEE_DIR"
 mv "$ROOT/${SLURM_JOB_ID:-}_optibrb.out" "$RUN_DIR/" 2>/dev/null || true
 
-echo "=== OptiBRB DAS5 launch ==="
+# For Bracha, pre-compute the all-processes committee string (s_send_opt = all
+# N processes; remaining 5 fields are zero — Bracha ignores them). This is
+# passed directly to clients so they send to all replicas without epoch polling.
+if [ "$PROTOCOL" = "bracha" ]; then
+    BRACHA_COMMITTEE=$(python3 - <<PYEOF
+N = $N
+all_proc = format(((1 << N) - 1) << (64 - N), '064b')
+zeros    = '0' * 64
+print(f'{all_proc},{zeros},{zeros},{zeros},{zeros},{zeros}')
+PYEOF
+)
+fi
+
+echo "=== DAS5 launch (protocol=$PROTOCOL) ==="
 echo "Job ID      : ${SLURM_JOB_ID:-n/a}"
 echo "Run dir     : $RUN_DIR"
 echo "N           : $N  F=$F"
@@ -241,8 +268,21 @@ done
 # ---------------------------------------------------------------------------
 # Launch clients (nodes N..2N-1)
 # Each client receives all replica addresses.
-# committee arg is the directory path for epoch-polling mode.
+#
+# argv[8] (committee arg):
+#   optibrb → directory path for epoch-polling mode
+#   bracha  → all-processes committee string (fixed, no epoch polling)
+#
+# argv[9] (send_duration_s, repurposed for mode=4):
+#   -1 → continuous throughput send (SLURM wall-clock terminates)
+#    0 → normal test (NUM_MESSAGES messages at 1 msg/s)
 # ---------------------------------------------------------------------------
+if [ "$PROTOCOL" = "optibrb" ]; then
+    CLIENT_COMMITTEE_ARG="$COMMITTEE_DIR"
+else
+    CLIENT_COMMITTEE_ARG="$BRACHA_COMMITTEE"
+fi
+
 for i in $(seq 0 $((N-1))); do
     HOST="${CLIENT_HOSTS[$i]}"
     NAME="${CLIENT_NAMES[$i]}"
@@ -257,7 +297,7 @@ for i in $(seq 0 $((N-1))); do
         --cpus-per-task=1 --mem=1G \
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
         "$BINARY" "$NAME" 4 none "$HOST" "$CLIENT_PORT" \
-        "$F" "$NUM_MESSAGES" "$COMMITTEE_DIR" 0 \
+        "$F" "$NUM_MESSAGES" "$CLIENT_COMMITTEE_ARG" "$CLIENT_SEND_DURATION" \
         "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" 0 "$N" $REPLICA_PEERS \
         > "$LOG_DIR/$NAME.log" 2>&1 &
 
@@ -273,15 +313,27 @@ echo "Cancel job: scancel ${SLURM_JOB_ID:-<jobid>}"
 echo ""
 
 # ---------------------------------------------------------------------------
-# Run the learning controller inline — drives the epoch loop until MAX_EPOCHS.
+# Drive the experiment to completion.
+#
+# OptiBRB: run the learning controller inline — drives the epoch loop until
+#          MAX_EPOCHS, then kills replicas/clients and lets SLURM clean up.
+#
+# Bracha:  no epochs, no learning — just wait. SLURM wall-clock (--time)
+#          terminates the job. All latency/throughput data is in the logs.
 # ---------------------------------------------------------------------------
 LEARNING_DIR="$RUN_DIR/learning"
 
-bash "$ROOT/das5/run_epochs.sh" \
-    "$LOG_DIR" "$COMMITTEE_DIR" "$LEARNING_DIR" \
-    "$N" "$F" "$MAX_EPOCHS" "$SEED" "$WINDOW_SIZE" "$DRIFT_DETECTION" \
-    "$SWITCH_EPOCH" "$SWITCHED_BYZ_TYPE" "${BYZANTINE_NODE_INDICES[*]}"
+if [ "$PROTOCOL" = "optibrb" ]; then
+    bash "$ROOT/das5/run_epochs.sh" \
+        "$LOG_DIR" "$COMMITTEE_DIR" "$LEARNING_DIR" \
+        "$N" "$F" "$MAX_EPOCHS" "$SEED" "$WINDOW_SIZE" "$DRIFT_DETECTION" \
+        "$SWITCH_EPOCH" "$SWITCHED_BYZ_TYPE" "${BYZANTINE_NODE_INDICES[*]}"
 
-# Controller finished — kill replicas and clients then let SLURM clean up.
-kill $(jobs -p) 2>/dev/null || true
-wait
+    # Controller finished — kill replicas and clients then let SLURM clean up.
+    kill $(jobs -p) 2>/dev/null || true
+    wait
+else
+    echo "Bracha: no epoch controller. SLURM wall-clock will terminate the job."
+    echo "Logs: $LOG_DIR"
+    wait
+fi

@@ -50,6 +50,15 @@ Client::Client(std::string &id, std::string addr, int port, PeerNet::Config pcon
     // Start broadcasting messages.
     if (!this->params.committee_dir.empty()) {
         startEpochLoop();
+    } else if (this->params.throughput_test) {
+        // Fixed-committee continuous throughput (e.g., Bracha): no epoch polling,
+        // just send at broadcast_interval_ms rate. A 10-second startup delay lets
+        // replicas connect before the first message.
+        this->current_committee = this->params.committee_info;
+        this->startup_timer = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent&) {
+            startContinuousSend();
+        });
+        this->startup_timer->add(10.0);
     } else {
         startBroacast(params.committee_info);
     }
@@ -119,14 +128,6 @@ bool Client::parseCommitteeLine(const std::string& line, CommitteeInfo& out) {
     return true;
 }
 
-// From the single growing per-process file (line index == epoch), load the
-// newest fully written committee whose epoch is >= min_epoch into `out` and
-// report its epoch via `out_epoch`. This lets the client jump straight to the
-// latest committee in one poll instead of stepping one epoch per tick. Only
-// newline-terminated lines are considered, so a line being appended by the
-// controller is ignored until its newline lands on a later poll. Reading this
-// always-existing file avoids the NFS negative-lookup caching that previously
-// stalled epoch advances ~30s.
 bool Client::tryLoadNewestCommittee(const std::string& path, int min_epoch, CommitteeInfo& out, int& out_epoch) {
     std::ifstream file(path);
     if (!file.is_open()) return false;
@@ -180,7 +181,12 @@ void Client::startEpochLoop() {
 
 void Client::startContinuousSend() {
     const double interval_s = this->params.broadcast_interval_ms / 1000.0;
-    send_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, interval_s](salticidae::TimerEvent&) {
+    const bool is_throughput = (this->params.broadcast_interval_ms != 1000);
+    const int max_messages = is_throughput ? (int)(60.0 / interval_s) : -1;
+    send_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, interval_s, max_messages](salticidae::TimerEvent&) {
+        if (max_messages >= 0 && (int)this->broadcast_counter > max_messages) {
+            return;
+        }
         this->broadcastMessage(this->current_committee);
         this->send_timer->add(interval_s);
     });

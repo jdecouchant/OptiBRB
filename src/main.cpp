@@ -121,7 +121,14 @@ int main(int argc, char *argv[]) {
         }
         case mode::Client: {
             ClientConstructor params;
-            params.normal_test = NormalTest{num_messages};
+            // argv[9] is repurposed for clients: 0 = normal test, -1 = continuous
+            // throughput test (SLURM wall-clock terminates). Replicas ignore this.
+            const int send_duration_s = atoi(argv[9]);
+            if (send_duration_s != 0) {
+                params.throughput_test = ThroughputTest{broadcast_interval_ms, send_duration_s};
+            } else {
+                params.normal_test = NormalTest{num_messages};
+            }
             params.broadcast_interval_ms = broadcast_interval_ms;
             if (committee_is_path) {
                 params.committee_dir = committee_str;

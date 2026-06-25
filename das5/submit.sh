@@ -15,16 +15,17 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [options]
 
+  --protocol        PROTO      Protocol to run: optibrb|bracha (default: optibrb)
   --n               N          Number of replicas (default: 13)
   --f               F          Max Byzantine faults (default: 3; need n >= 3f+1)
   --byz-nodes       i,j,...    Comma-separated faulty replica indices (default: 1,2,3)
   --byz-type        TYPE       Byzantine behavior: none|silent|equivocate|slow:NNN (default: silent)
-  --max-epochs      E          Epochs to run; 0 = unlimited (default: 30)
+  --max-epochs      E          Epochs to run; 0 = unlimited (default: 30; optibrb only)
   --switch-epoch    E          Epoch at which to switch fault behavior; -1 = never (default: -1)
   --switched-byz-type TYPE     Fault behavior after the switch (default: none)
-  --seed            S          Learner RNG seed (default: 0)
-  --window-size     W          Learner sliding-window size in epochs (default: 20)
-  --drift-detection true|false Enable drift detection in the learner (default: true)
+  --seed            S          Learner RNG seed (default: 0; optibrb only)
+  --window-size     W          Learner sliding-window size in epochs (default: 20; optibrb only)
+  --drift-detection true|false Enable drift detection in the learner (default: true; optibrb only)
   --delay-ms        MS         Baseline outgoing-message delay for all nodes, ms (default: 0)
   --desired-rate    M          Target total messages/s across all clients; each client sends M/N
                                msg/s (overrides default broadcast interval; default: 0 = use 1 msg/s per client)
@@ -32,19 +33,26 @@ Usage: $(basename "$0") [options]
   -h, --help                   Show this help and exit
 
 Examples:
-  # Static silent adversary, n=13 f=3
+  # OptiBRB static silent adversary, n=13 f=3
   bash das5/submit.sh --n 13 --f 3 --byz-nodes 1,2,3 --byz-type silent
 
-  # Throughput test: 26 total msgs/s across 13 clients (2 msgs/s each)
+  # OptiBRB throughput test: 26 total msgs/s across 13 clients (2 msgs/s each)
   bash das5/submit.sh --n 13 --f 3 --byz-nodes 1,2,3 --byz-type none --desired-rate 26
 
-  # Adaptive: start honest, turn silent at epoch 15
+  # Bracha throughput test: 26 total msgs/s, no epochs/learning
+  bash das5/submit.sh --protocol bracha --n 13 --f 3 --byz-nodes 1,2,3 --byz-type none --desired-rate 26
+
+  # Bracha normal test (correctness): each client sends 3 messages at 1 msg/s
+  bash das5/submit.sh --protocol bracha --n 13 --f 3 --byz-nodes 1,2,3 --byz-type silent
+
+  # OptiBRB adaptive: start honest, turn silent at epoch 15
   bash das5/submit.sh --n 13 --f 3 --byz-nodes 1,2,3 --byz-type none \\
       --switch-epoch 15 --switched-byz-type silent --max-epochs 40 --time 00:45:00
 EOF
 }
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
+PROTOCOL="optibrb"
 N=13
 F=3
 BYZ_NODES="1,2,3"
@@ -62,6 +70,7 @@ TIME_LIMIT="00:30:00"
 # ── Parse args ────────────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --protocol)           PROTOCOL=$2;            shift 2 ;;
         --n)                  N=$2;                   shift 2 ;;
         --f)                  F=$2;                   shift 2 ;;
         --byz-nodes)          BYZ_NODES=$2;           shift 2 ;;
@@ -81,6 +90,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ── Validate ──────────────────────────────────────────────────────────────────
+if [[ "$PROTOCOL" != "optibrb" && "$PROTOCOL" != "bracha" ]]; then
+    echo "ERROR: invalid --protocol '$PROTOCOL' (valid: optibrb, bracha)"
+    exit 1
+fi
 if (( N < 3 * F + 1 )); then
     echo "ERROR: n=$N must be >= 3*f+1=$((3*F+1))"
     exit 1
@@ -104,6 +117,7 @@ fi
 NODES_NEEDED=$(( N * 2 ))
 
 # ── Export to the batch script ────────────────────────────────────────────────
+export OPTIBRB_PROTOCOL="$PROTOCOL"
 export OPTIBRB_N=$N
 export OPTIBRB_F=$F
 export OPTIBRB_BYZ_NODES="$BYZ_NODES"
@@ -118,7 +132,7 @@ export OPTIBRB_DELAY_MS=$DELAY_MS
 export OPTIBRB_DESIRED_RATE=$DESIRED_RATE
 
 # ── Print summary and submit ──────────────────────────────────────────────────
-echo "=== OptiBRB DAS5 submit ==="
+echo "=== DAS5 submit (protocol=$PROTOCOL) ==="
 echo "  N=$N  F=$F  byz_nodes=[$BYZ_NODES]  byz_type=$BYZ_TYPE"
 if (( SWITCH_EPOCH >= 0 )); then
     echo "  Adaptive fault: switch at epoch $SWITCH_EPOCH → $SWITCHED_BYZ_TYPE"
