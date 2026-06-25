@@ -337,10 +337,16 @@ def getNextCommittees(alpha: np.ndarray, beta: np.ndarray, performance_model_per
 
     for process in range(learning_args.n):
         rng = make_custom_rng(process, current_epoch, learning_args.seed)
+
+        counts = load_committee_counts(learning_args.learning_dir, process, learning_args.n)
+        total_appearances = sum(counts[role] for role in ("s_send_opt", "s_echo_opt", "s_q_echo_opt"))
+        fairness_weight = 1.0 / (total_appearances + 1.0)
+        fairness_weight = fairness_weight / fairness_weight.max()
+
         candidates = []
         for _ in range(NUM_CANDIDATES):
             theta_hat = rng.beta(alpha, beta)
-            combined_weights = theta_hat * updated_latency_scores_per_process
+            combined_weights = theta_hat * updated_latency_scores_per_process * fairness_weight
             s_send_opt, s_send_rec = committeeGenerator(combined_weights, rng, learning_args, s_send_opt_size)
             s_echo_opt, s_echo_rec = committeeGenerator(combined_weights, rng, learning_args, s_echo_opt_size)
             s_q_echo_opt, s_q_echo_rec = committeeGenerator(combined_weights, rng, learning_args, s_q_echo_opt_size)
@@ -376,6 +382,9 @@ def getNextCommittees(alpha: np.ndarray, beta: np.ndarray, performance_model_per
         chosen = rng.choice(top_k_indices, p=w)
 
         committees_per_process[process] = candidates[chosen]
+
+        update_committee_counts(counts, candidates[chosen], learning_args.n)
+        save_committee_counts(learning_args.learning_dir, process, learning_args.n, counts)
 
         if learning_args.drift_detection and learning_args.learning_dir:
             predicted_ms = float(np.exp(log_pred[chosen]) - 1)

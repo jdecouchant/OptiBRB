@@ -99,6 +99,16 @@ if (( N < 3 * F + 1 )); then
     exit 1
 fi
 
+BYZ_NODE_COUNT=$(tr -dc ',' <<< "$BYZ_NODES" | wc -c)
+if [[ "$BYZ_NODES" != "" ]]; then
+    BYZ_NODE_COUNT=$(( BYZ_NODE_COUNT + 1 ))
+fi
+if (( BYZ_NODE_COUNT != F )); then
+    echo "ERROR: number of byzantine nodes ($BYZ_NODE_COUNT) must equal f=$F"
+    echo "       --byz-nodes '$BYZ_NODES' has $BYZ_NODE_COUNT entries"
+    exit 1
+fi
+
 valid_byz_type() { case $1 in none|silent|equivocate|slow:*) return 0 ;; *) return 1 ;; esac; }
 
 if ! valid_byz_type "$BYZ_TYPE"; then
