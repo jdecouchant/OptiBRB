@@ -140,19 +140,19 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 
             // Per-epoch GC: drop per-bid state to keep maps from growing
             // unboundedly under sustained load. Mirrors OptiBRB::gc_epoch.
-            for (const auto& bid : epoch_to_bids[epoch]) {
-                auto fs_it = first_received_send_per_bid.find(bid);
-                if (fs_it != first_received_send_per_bid.end()) {
-                    const BrachaMsgKey& k = fs_it->second;
-                    received_echos.erase(k);
-                    received_readys.erase(k);
-                    first_received_send_per_bid.erase(fs_it);
-                }
-                sent_ready.erase(bid);
-                send_receive_time.erase(bid);
-                bid_to_latency.erase(bid);
-            }
-            epoch_to_bids.erase(epoch);
+            // for (const auto& bid : epoch_to_bids[epoch]) {
+            //     auto fs_it = first_received_send_per_bid.find(bid);
+            //     if (fs_it != first_received_send_per_bid.end()) {
+            //         const BrachaMsgKey& k = fs_it->second;
+            //         received_echos.erase(k);
+            //         received_readys.erase(k);
+            //         first_received_send_per_bid.erase(fs_it);
+            //     }
+            //     sent_ready.erase(bid);
+            //     send_receive_time.erase(bid);
+            //     bid_to_latency.erase(bid);
+            // }
+            // epoch_to_bids.erase(epoch);
         }
     }
 }
