@@ -596,7 +596,7 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
 
         if (!sent_readies_for_bid && delivered_message_for_current_broadcast_id && !sent_delivered_to_sender_process) {
             sent_delivered[bid_pre_move].insert(msg.sender);
-            MsgReady msg_ready(this->id, msg.payload);
+            MsgReady msg_ready(this->id, delivered_payload_by_bid.at(bid_pre_move));
             this->SendMessage(msg_ready, (salticidae::PeerId)name_to_peer[msg.sender], msg.sender);
         }
     }
