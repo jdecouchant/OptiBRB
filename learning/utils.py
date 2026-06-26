@@ -300,7 +300,7 @@ def _select_processes_for_epoch(epoch: int, learning_args: LearningArguments) ->
     return sorted(int(x) for x in chosen)
 
 
-def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str, str]]:
+def get_epoch_files(learning_dir: str, min_epoch: int = 0) -> list[tuple[int, str, str, str]]:
     """Return sorted (epoch_num, latency_csv, config_csv, observation path) triples."""
     out: list[tuple[int, str, str, str]] = []
     for name in os.listdir(learning_dir):
@@ -309,6 +309,8 @@ def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str, str]]:
         try:
             n = int(name[len("latency_"):-len(".csv")])
         except ValueError:
+            continue
+        if n < min_epoch:
             continue
         latency_csv = os.path.join(learning_dir, f"latency_{n}.csv")
         config_csv = os.path.join(learning_dir, f"config_{n}.csv")
@@ -324,25 +326,29 @@ def get_epoch_files(learning_dir: str) -> list[tuple[int, str, str, str]]:
 
 def selectProcesses(learning_args: LearningArguments, latest_epoch: int) -> dict[int, list[int]]:
     previously_selected_processes_per_epoch = _read_selected_processes(learning_args.learning_dir)
+    # Only iterate over epochs not yet in the cache rather than range(0, latest_epoch+1).
+    last_known = max(previously_selected_processes_per_epoch.keys(), default=-1)
     changed = False
-    for epoch in range(latest_epoch + 1):
-        if epoch not in previously_selected_processes_per_epoch:
-            previously_selected_processes_per_epoch[epoch] = _select_processes_for_epoch(epoch, learning_args)
-            changed = True
-    
+    for epoch in range(last_known + 1, latest_epoch + 1):
+        previously_selected_processes_per_epoch[epoch] = _select_processes_for_epoch(epoch, learning_args)
+        changed = True
+
     if changed:
         _write_selected_processes(learning_args.learning_dir, previously_selected_processes_per_epoch)
-    
+
     return previously_selected_processes_per_epoch
 
 
-def getObservations(learning_args: LearningArguments) -> (int, dict[int, dict[int, dict[int, dict[str, float]]]], dict[int, dict[int, list[PerformanceObservation]]]):
+def getObservations(learning_args: LearningArguments, min_epoch: int = 0) -> (int, dict[int, dict[int, dict[int, dict[str, float]]]], dict[int, dict[int, list[PerformanceObservation]]]):
     """
     Output: epoch -> observer -> target -> metric -> value
+
+    Pass min_epoch = last_processed_epoch + 1 when incremental state is
+    available so only new epoch files are read from disk.
     """
-    observations = get_epoch_files(learning_args.learning_dir)
+    observations = get_epoch_files(learning_args.learning_dir, min_epoch=min_epoch)
     if not observations:
-        raise ValueError(f"no observations found in {learning_args.learning_dir}")
+        raise ValueError(f"no observations found in {learning_args.learning_dir} (min_epoch={min_epoch})")
 
     current_epoch = observations[-1][0] # or the latest epoch
     selected_processes_per_epoch = selectProcesses(learning_args, current_epoch)

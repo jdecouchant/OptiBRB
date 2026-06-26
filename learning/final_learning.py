@@ -13,6 +13,42 @@ from learning.constants import *
 from learning.entity import LearningArguments, Committee, PerformanceObservation
 from collections import defaultdict
 
+INCREMENTAL_STATE_FILE = "incremental_state.npz"
+
+
+def load_incremental_state(learning_dir: str, n: int):
+    """Load persisted alpha/beta/latency_scores from a previous run.
+
+    Returns (alpha, beta, latency_scores, last_epoch) or None if no valid
+    state exists (first run or state was deleted/corrupted).
+    """
+    path = os.path.join(learning_dir, INCREMENTAL_STATE_FILE)
+    if not os.path.exists(path):
+        return None
+    try:
+        data = np.load(path)
+        alpha          = data["alpha"]
+        beta           = data["beta"]
+        latency_scores = data["latency_scores"]
+        last_epoch     = int(data["last_processed_epoch"])
+        if len(alpha) != n or len(beta) != n or len(latency_scores) != n:
+            print(f"[incremental] state has n={len(alpha)} but expected n={n}; starting fresh", file=sys.stderr)
+            return None
+        return alpha, beta, latency_scores, last_epoch
+    except Exception as e:
+        print(f"[incremental] could not load state ({e}); starting fresh", file=sys.stderr)
+        return None
+
+
+def save_incremental_state(learning_dir: str, alpha: np.ndarray, beta: np.ndarray, latency_scores: np.ndarray, epoch: int) -> None:
+    path     = os.path.join(learning_dir, INCREMENTAL_STATE_FILE)
+    tmp_base = os.path.join(learning_dir, "incremental_state.tmp")
+    # np.savez appends .npz when the name doesn't end with it, so write to
+    # tmp_base (no extension) and then rename tmp_base.npz → path.
+    np.savez(tmp_base, alpha=alpha, beta=beta, latency_scores=latency_scores,
+             last_processed_epoch=np.array(epoch))
+    os.replace(tmp_base + ".npz", path)
+
 
 def computeEpochLatencyReferences(epoch_data: dict[int, dict[int, dict[str, float]]], n: int, f: int) -> dict[str, float | None]:
     keys = ["avg_echo_latency", "avg_q_echo_latency", "avg_ready_latency"]
@@ -102,13 +138,26 @@ def computeScoreFromObservation(epoch_data: dict[int, dict[int, dict[str, list]]
     return score
 
 
-def updateLatencyScore(learning_args: LearningArguments, behavior_observations: dict[int, dict[int, dict[int, dict[str, float]]]]) -> np.ndarray:
-    scores = np.ones(learning_args.n, dtype=float)
+def updateLatencyScore(learning_args: LearningArguments, behavior_observations: dict[int, dict[int, dict[int, dict[str, float]]]], initial_scores: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Return (normalized_scores, raw_scores).
 
-    sorted_behavior_observations_keys = sorted(behavior_observations.keys())
-    latest_epoch = sorted_behavior_observations_keys[-1]
+    normalized_scores is suitable for use in committee selection.
+    raw_scores is the un-normalized EMA accumulator to persist for the next run.
 
-    effective_epochs = sorted_behavior_observations_keys[-learning_args.window_size:]
+    When initial_scores is provided (incremental mode) all epochs in
+    behavior_observations are applied on top of it.  When absent (fresh run)
+    only the last window_size epochs are used, starting from ones.
+    """
+    if initial_scores is not None:
+        scores = initial_scores.copy()
+        effective_epochs = sorted(behavior_observations.keys())
+    else:
+        scores = np.ones(learning_args.n, dtype=float)
+        sorted_behavior_observations_keys = sorted(behavior_observations.keys())
+        effective_epochs = sorted_behavior_observations_keys[-learning_args.window_size:]
+
+    latest_epoch = effective_epochs[-1] if effective_epochs else 0
+
     for epoch in effective_epochs:
         epoch_data = behavior_observations[epoch]
         if not epoch_data:
@@ -135,6 +184,8 @@ def updateLatencyScore(learning_args: LearningArguments, behavior_observations: 
             median = float(np.median(trimmed_target_latency_scores_per_observer))
             scores[target] = LAMBDA_DECAY * scores[target] + median
 
+    raw_scores = scores.copy()
+
     max_score = scores.max()
     if max_score > 0:
         scores = scores / max_score
@@ -143,12 +194,16 @@ def updateLatencyScore(learning_args: LearningArguments, behavior_observations: 
     for i, s in enumerate(scores):
         print(f"  node-{i}: {s:.4f}")
 
-    return scores
+    return scores, raw_scores
 
 
-def updateReputation(learning_args: LearningArguments, behavior_observations: dict[int, dict[int, dict[int, dict[str, float]]]]) -> (np.ndarray, np.ndarray):
-    alpha = np.ones(learning_args.n, dtype=float)
-    beta  = np.ones(learning_args.n, dtype=float)
+def updateReputation(learning_args: LearningArguments, behavior_observations: dict[int, dict[int, dict[int, dict[str, float]]]], initial_alpha: np.ndarray | None = None, initial_beta: np.ndarray | None = None) -> (np.ndarray, np.ndarray):
+    if initial_alpha is not None and initial_beta is not None:
+        alpha = initial_alpha.copy()
+        beta  = initial_beta.copy()
+    else:
+        alpha = np.ones(learning_args.n, dtype=float)
+        beta  = np.ones(learning_args.n, dtype=float)
 
     sorted_behavior_observations_keys = sorted(behavior_observations.keys())
     latest_epoch = sorted_behavior_observations_keys[-1]
@@ -382,14 +437,31 @@ def main(argv: list[str]) -> int:
         print(f"[Timing] Script completed in {elapsed:.3f}s")
         return 0
 
-    current_epoch, behavior_observations, performance_observations = getObservations(learning_args)
+    # Load persisted state from the previous run (if available) so we only
+    # read / process the new epoch's files rather than all history.
+    incremental = load_incremental_state(args.learning_dir, args.n)
+    if incremental is not None:
+        saved_alpha, saved_beta, saved_latency_scores, last_epoch = incremental
+        min_epoch = last_epoch + 1
+        print(f"[incremental] resuming from epoch {last_epoch}; loading epoch(s) >= {min_epoch}")
+    else:
+        saved_alpha = saved_beta = saved_latency_scores = None
+        min_epoch = 0
+        print("[incremental] no prior state found; processing all epochs")
 
-    updated_alpha, updated_beta = updateReputation(learning_args, behavior_observations)
+    current_epoch, behavior_observations, performance_observations = getObservations(learning_args, min_epoch=min_epoch)
+
+    updated_alpha, updated_beta = updateReputation(
+        learning_args, behavior_observations,
+        initial_alpha=saved_alpha, initial_beta=saved_beta,
+    )
 
     updated_performance_model_per_process = None
     # updated_performance_model_per_process = updatePerformanceModel(learning_args, performance_observations)
 
-    updated_latency_scores_per_process = updateLatencyScore(learning_args, behavior_observations)
+    updated_latency_scores_per_process, raw_latency_scores = updateLatencyScore(
+        learning_args, behavior_observations, initial_scores=saved_latency_scores,
+    )
 
     next_committees_per_process = getNextCommittees(
         updated_alpha, updated_beta, updated_performance_model_per_process,
@@ -397,6 +469,9 @@ def main(argv: list[str]) -> int:
     )
 
     writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n)
+
+    save_incremental_state(args.learning_dir, updated_alpha, updated_beta, raw_latency_scores, current_epoch)
+    print(f"[incremental] saved state for epoch {current_epoch}")
 
     elapsed = time.perf_counter() - t_start
     print(f"[Timing] Script completed in {elapsed:.3f}s")

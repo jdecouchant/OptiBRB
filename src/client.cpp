@@ -205,7 +205,7 @@ void Client::startEpochLoop() {
 void Client::startContinuousSend() {
     const double interval_s = this->params.broadcast_interval_ms / 1000.0;
     const bool is_throughput = (this->params.broadcast_interval_ms != 1000);
-    const int max_messages = is_throughput ? (int)(540.0 / interval_s) : -1;
+    const int max_messages = is_throughput ? (int)(60.0 / interval_s) : -1;
     send_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, interval_s, max_messages](salticidae::TimerEvent&) {
         if (max_messages >= 0 && (int)this->broadcast_counter > max_messages) {
             return;

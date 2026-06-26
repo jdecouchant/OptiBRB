@@ -60,7 +60,7 @@ MAX_EPOCHS="${OPTIBRB_MAX_EPOCHS:-30}"   # 0 = unlimited
 
 # K = messages delivered per epoch = NUM_MESSAGES * N_CLIENTS.
 # With one client per replica, K = NUM_MESSAGES * N.
-TRIGGER_THRESHOLD=15000
+TRIGGER_THRESHOLD=500
 
 # Learner hyperparameters.
 SEED="${OPTIBRB_SEED:-0}"
