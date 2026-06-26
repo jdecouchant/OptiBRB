@@ -206,10 +206,11 @@ while [ "$MAX_EPOCHS" -eq 0 ] || [ "$epoch" -lt "$MAX_EPOCHS" ]; do
         switch_byzantine_behavior "$SWITCHED_BYZ_TYPE"
     fi
 
-    # 6. Run the learner.
+    # 6. Run the learner; it writes committee pool files directly to COMMITTEE_DIR.
     echo "[controller] Running final_learning.py..."
     py_output=$(PYTHONPATH="$ROOT" "$PYTHON" "$SCRIPT" \
         --learning_dir "$LEARNING_DIR" \
+        --committee_dir "$COMMITTEE_DIR" \
         --n "$N" \
         --f "$F" \
         --window_size "$WINDOW_SIZE" \
@@ -217,18 +218,6 @@ while [ "$MAX_EPOCHS" -eq 0 ] || [ "$epoch" -lt "$MAX_EPOCHS" ]; do
         --drift_detection "$DRIFT_DETECTION" \
         2>&1) || { echo "$py_output"; echo "[controller] ERROR: final_learning.py failed (exit $?)." >&2; exit 1; }
     echo "$py_output"
-
-    # 7. Parse per-process suggested committees and append them as the next line
-    #    (line index == epoch) of the growing per-process committee files.
-    next_epoch=$((epoch + 1))
-    for p in $(seq 0 $((N-1))); do
-        next_committee=$(echo "$py_output" | grep -oP "(?<=\[$p\] Suggested committee: ).*")
-        if [ -z "$next_committee" ]; then
-            echo "[controller] ERROR: no '[${p}] Suggested committee:' line in learner output." >&2
-            exit 1
-        fi
-        echo "$next_committee" >> "$COMMITTEE_DIR/committees_p_${p}.txt"
-    done
 
     epoch=$((epoch + 1))
 done

@@ -6,8 +6,17 @@
 #include <map>
 #include <unordered_map>
 #include <string>
+#include <vector>
+#include <utility>
 
 #include "quill/Logger.h"
+
+struct PhasePool {
+    std::vector<std::pair<uint64_t, uint64_t>> send;   // M (opt, rec) pairs
+    std::vector<std::pair<uint64_t, uint64_t>> echo;
+    std::vector<std::pair<uint64_t, uint64_t>> qecho;
+    bool loaded() const { return !send.empty() && !echo.empty() && !qecho.empty(); }
+};
 
 using salticidae::bytearray_t;
 using PeerNet = salticidae::PeerNetwork<uint8_t>;
@@ -49,8 +58,16 @@ class Client {
         // DAS5 epoch-polling mode (active when params.committee_dir is non-empty).
         int current_epoch = 0;
         CommitteeInfo current_committee;
+        PhasePool committee_pool;
         std::unique_ptr<salticidae::TimerEvent> poll_timer;
         std::unique_ptr<salticidae::TimerEvent> send_timer;
+
+        std::vector<int> usage_s_send_opt;
+        std::vector<int> usage_s_send_rec;
+        std::vector<int> usage_s_echo_opt;
+        std::vector<int> usage_s_echo_rec;
+        std::vector<int> usage_s_q_echo_opt;
+        std::vector<int> usage_s_q_echo_rec;
 
     public:
         Client(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, int f, ClientConstructor params);
@@ -60,4 +77,9 @@ class Client {
         void startContinuousSend();
         bool parseCommitteeLine(const std::string& line, CommitteeInfo& out);
         bool tryLoadNewestCommittee(const std::string& path, int min_epoch, CommitteeInfo& out, int& out_epoch);
+        bool parsePhaseFile(const std::string& path, int m, std::vector<std::pair<uint64_t,uint64_t>>& out);
+        bool tryLoadCommitteePool(const std::string& dir, const std::string& idx, int m, PhasePool& out);
+        CommitteeInfo sampleFromPool();
+        void recordCommitteeUsage(const CommitteeInfo& c);
+        void logAndResetCommitteeUsage(int epoch);
 };

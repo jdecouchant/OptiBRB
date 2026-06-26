@@ -6,6 +6,8 @@
 #include <math.h>
 #include <fstream>
 #include <sstream>
+#include <vector>
+#include <utility>
 #include "utils.h"
 
 #include "quill/Frontend.h"
@@ -19,6 +21,13 @@ Client::Client(std::string &id, std::string addr, int port, PeerNet::Config pcon
     this->port = port;
     this->f = f;
     this->n = peers.size();
+
+    usage_s_send_opt.assign(this->n, 0);
+    usage_s_send_rec.assign(this->n, 0);
+    usage_s_echo_opt.assign(this->n, 0);
+    usage_s_echo_rec.assign(this->n, 0);
+    usage_s_q_echo_opt.assign(this->n, 0);
+    usage_s_q_echo_rec.assign(this->n, 0);
 
     // TODO: Check if this is needed since no replica will send messages to the client.
     // Start listening to the address.
@@ -160,14 +169,28 @@ void Client::startEpochLoop() {
         std::string idx_str = (dash != std::string::npos) ? this->id.substr(dash + 1) : "0";
         std::string path = this->params.committee_dir + "/committees_p_" + idx_str + ".txt";
         int newest_epoch = -1;
-        if (!tryLoadNewestCommittee(path, this->current_epoch, this->current_committee, newest_epoch)) {
+        CommitteeInfo rep;
+        if (!tryLoadNewestCommittee(path, this->current_epoch, rep, newest_epoch)) {
             this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
             return;
         }
+
+        PhasePool pool;
+        if (!tryLoadCommitteePool(this->params.committee_dir, idx_str,
+                                   constants::NUM_PHASE_COMMITTEES, pool)) {
+            this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
+            return;
+        }
+        this->committee_pool = std::move(pool);
+
+        if (newest_epoch > 0) {
+            this->logAndResetCommitteeUsage(newest_epoch - 1);
+        }
+
         if (newest_epoch == this->current_epoch) {
-            LOG_INFO(this->logger, "[EPOCH] Loaded committee for epoch {}", newest_epoch);
+            LOG_INFO(this->logger, "[EPOCH] Loaded committee pool for epoch {}", newest_epoch);
         } else {
-            LOG_INFO(this->logger, "[EPOCH] Jumped to newest committee epoch {} (skipped {}..{})",
+            LOG_INFO(this->logger, "[EPOCH] Jumped to newest committee pool epoch {} (skipped {}..{})",
                      newest_epoch, this->current_epoch, newest_epoch - 1);
         }
         if (!this->send_timer) {
@@ -182,7 +205,7 @@ void Client::startEpochLoop() {
 void Client::startContinuousSend() {
     const double interval_s = this->params.broadcast_interval_ms / 1000.0;
     const bool is_throughput = (this->params.broadcast_interval_ms != 1000);
-    const int max_messages = is_throughput ? (int)(60.0 / interval_s) : -1;
+    const int max_messages = is_throughput ? (int)(540.0 / interval_s) : -1;
     send_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, interval_s, max_messages](salticidae::TimerEvent&) {
         if (max_messages >= 0 && (int)this->broadcast_counter > max_messages) {
             return;
@@ -193,17 +216,110 @@ void Client::startContinuousSend() {
     send_timer->add(interval_s);
 }
 
+bool Client::parsePhaseFile(const std::string& path, int m,
+                             std::vector<std::pair<uint64_t,uint64_t>>& out) {
+    std::ifstream f(path);
+    if (!f.is_open()) return false;
+
+    std::vector<std::pair<uint64_t,uint64_t>> all;
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.empty()) continue;
+        size_t comma = line.find(',');
+        if (comma == std::string::npos) return false;
+        try {
+            uint64_t opt = std::stoull(line.substr(0, comma), nullptr, 2);
+            uint64_t rec = std::stoull(line.substr(comma + 1), nullptr, 2);
+            all.emplace_back(opt, rec);
+        } catch (...) {
+            return false;
+        }
+    }
+
+    if ((int)all.size() < m) return false;
+    out.assign(all.end() - m, all.end());
+    return true;
+}
+
+bool Client::tryLoadCommitteePool(const std::string& dir, const std::string& idx,
+                                   int m, PhasePool& out) {
+    PhasePool tmp;
+    if (!parsePhaseFile(dir + "/send_p_"  + idx + ".txt", m, tmp.send))  return false;
+    if (!parsePhaseFile(dir + "/echo_p_"  + idx + ".txt", m, tmp.echo))  return false;
+    if (!parsePhaseFile(dir + "/qecho_p_" + idx + ".txt", m, tmp.qecho)) return false;
+    out = std::move(tmp);
+    return true;
+}
+
+CommitteeInfo Client::sampleFromPool() {
+    CommitteeInfo info;
+    if (!committee_pool.loaded()) return info;
+
+    size_t ns = committee_pool.send.size();
+    size_t ne = committee_pool.echo.size();
+    size_t nq = committee_pool.qecho.size();
+    size_t i_s = (broadcast_counter) % ns;
+    size_t i_e = (broadcast_counter) % ne;
+    size_t i_q = (broadcast_counter) % nq;
+
+    info.s_send_opt   = committee_pool.send[i_s].first;
+    info.s_send_rec   = committee_pool.send[i_s].second;
+    info.s_echo_opt   = committee_pool.echo[i_e].first;
+    info.s_echo_rec   = committee_pool.echo[i_e].second;
+    info.s_q_echo_opt = committee_pool.qecho[i_q].first;
+    info.s_q_echo_rec = committee_pool.qecho[i_q].second;
+    return info;
+}
+
+void Client::recordCommitteeUsage(const CommitteeInfo& c) {
+    for (int i = 0; i < n; ++i) {
+        if (isProcessInCommittee(c.s_send_opt,   i)) usage_s_send_opt[i]++;
+        if (isProcessInCommittee(c.s_send_rec,   i)) usage_s_send_rec[i]++;
+        if (isProcessInCommittee(c.s_echo_opt,   i)) usage_s_echo_opt[i]++;
+        if (isProcessInCommittee(c.s_echo_rec,   i)) usage_s_echo_rec[i]++;
+        if (isProcessInCommittee(c.s_q_echo_opt, i)) usage_s_q_echo_opt[i]++;
+        if (isProcessInCommittee(c.s_q_echo_rec, i)) usage_s_q_echo_rec[i]++;
+    }
+}
+
+void Client::logAndResetCommitteeUsage(int epoch) {
+    auto fmt = [](const std::vector<int>& v) {
+        std::string s;
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (i) s += ',';
+            s += std::to_string(v[i]);
+        }
+        return s;
+    };
+    LOG_INFO(logger,
+        "[COMMITTEE_USAGE] epoch={} s_send_opt={} s_send_rec={} s_echo_opt={} s_echo_rec={} s_q_echo_opt={} s_q_echo_rec={}",
+        epoch,
+        fmt(usage_s_send_opt), fmt(usage_s_send_rec),
+        fmt(usage_s_echo_opt), fmt(usage_s_echo_rec),
+        fmt(usage_s_q_echo_opt), fmt(usage_s_q_echo_rec));
+
+    std::fill(usage_s_send_opt.begin(),   usage_s_send_opt.end(),   0);
+    std::fill(usage_s_send_rec.begin(),   usage_s_send_rec.end(),   0);
+    std::fill(usage_s_echo_opt.begin(),   usage_s_echo_opt.end(),   0);
+    std::fill(usage_s_echo_rec.begin(),   usage_s_echo_rec.end(),   0);
+    std::fill(usage_s_q_echo_opt.begin(), usage_s_q_echo_opt.end(), 0);
+    std::fill(usage_s_q_echo_rec.begin(), usage_s_q_echo_rec.end(), 0);
+}
+
 void Client::broadcastMessage(const CommitteeInfo& committee_info) {
+    CommitteeInfo effective = committee_pool.loaded() ? sampleFromPool() : committee_info;
+
+    recordCommitteeUsage(effective);
     const int msg_num = broadcast_counter++;
     std::string broadcast_id = id + ":" + std::to_string(msg_num);
     LOG_INFO(logger, "[BROADCAST] bid={}", broadcast_id);
-    Payload payload(id, constants::PAYLOAD_4BYTES, broadcast_id, committee_info);
+    Payload payload(id, constants::PAYLOAD_4BYTES, broadcast_id, effective);
 
     MsgSendWithTag send_optimistic(id, payload, SendTag::OPTIMISTIC);
     MsgSendWithTag send_recovery(id, payload, SendTag::RECOVERY);
 
     const uint64_t all_processes = ((uint64_t{1} << this->n) - 1) << (64 - this->n);
-    const uint64_t pi_minus_send_peers_optimistic = committeeDifference(all_processes, committee_info.s_send_opt);
+    const uint64_t pi_minus_send_peers_optimistic = committeeDifference(all_processes, effective.s_send_opt);
     for (int i = 0; i < nodes_names.size(); ++i) {
         const auto& target = nodes_names[i];
         auto it = name_to_peer.find(target);
@@ -211,7 +327,7 @@ void Client::broadcastMessage(const CommitteeInfo& committee_info) {
             continue;
         }
 
-        if (isProcessInCommittee(committee_info.s_send_opt, i)) {
+        if (isProcessInCommittee(effective.s_send_opt, i)) {
             this->pnet.send_msg(send_optimistic, it->second);
         } else if (isProcessInCommittee(pi_minus_send_peers_optimistic, i)) {
             this->pnet.send_msg(send_recovery, it->second);

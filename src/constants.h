@@ -21,8 +21,8 @@ namespace constants {
 
     // --- Timing (in seconds/microseconds) ---
     constexpr int STARTUP_DELAY_US = 2000000;
-    constexpr int RECOVERY_TIMEOUT_S = 5;
-    constexpr double RECOVERY_TIMEOUT_SWEEP_S = 1.0;
+    constexpr int RECOVERY_TIMEOUT_S = 1;
+    constexpr double RECOVERY_TIMEOUT_SWEEP_S = 0.01;
 
     // --- Tags and Symbols ---
     constexpr const char* TAG_OPTIMISTIC = "Q";
@@ -60,6 +60,8 @@ namespace constants {
     constexpr bool BYZANTINE_OBSERVATION_LIES = false;
 
     constexpr double COMMITTEE_POLL_INTERVAL_S = 0.5;
+
+    constexpr int NUM_PHASE_COMMITTEES = 200;
 }
 
 #endif // CONSTANTS_H

@@ -1,6 +1,6 @@
 BOOTSTRAPPING_THRESHOLD = 5
 EPSILON_FLOOR = 0.05
-NUMBER_OF_COMMITTEES = 50
+NUMBER_OF_COMMITTEES = 100
 ALL_METRICS = (
     "echo_expected",
     "echo_actual",
@@ -39,4 +39,7 @@ TOP_CANDIDATE_TEMP_FLOOR = 1e-6
 COMMITTEE_ROLES = ["s_send_opt", "s_send_rec", "s_echo_opt", "s_echo_rec", "s_q_echo_opt", "s_q_echo_rec"]
 
 LATENCY_TAU_FACTOR = 0.5
+
+REPUTATION_EXCLUSION_THRESHOLD = 0.3
+NUM_PHASE_COMMITTEES = 200
 

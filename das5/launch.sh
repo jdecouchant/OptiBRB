@@ -13,10 +13,10 @@
 # direct sbatch invocation (n=13 -> 2*13=26 nodes).
 #SBATCH -N 26
 #SBATCH --time=00:30:00
-# Default resource limits (per node). Replica srun steps override these to
-# 2 CPU / 2 GB; client srun steps use 1 CPU / 1 GB.
-#SBATCH --cpus-per-task=2
-#SBATCH --mem=2G
+# Default resource limits (per node). Replica srun steps use 3 CPU / 4 GB;
+# client srun steps use 1 CPU / 1 GB.  Job-level alloc must be >= replica max.
+#SBATCH --cpus-per-task=3
+#SBATCH --mem=4G
 
 set -euo pipefail
 
@@ -60,7 +60,7 @@ MAX_EPOCHS="${OPTIBRB_MAX_EPOCHS:-30}"   # 0 = unlimited
 
 # K = messages delivered per epoch = NUM_MESSAGES * N_CLIENTS.
 # With one client per replica, K = NUM_MESSAGES * N.
-TRIGGER_THRESHOLD=500
+TRIGGER_THRESHOLD=15000
 
 # Learner hyperparameters.
 SEED="${OPTIBRB_SEED:-0}"
@@ -179,19 +179,10 @@ SCRIPT="${ROOT}/learning/final_learning.py"
 
 epoch0_output=$(PYTHONPATH="$ROOT" "$PYTHON" "$SCRIPT" \
     --learning_dir "$LEARNING_DIR" \
+    --committee_dir "$COMMITTEE_DIR" \
     --n "$N" --f "$F" --seed "$SEED" \
     --first_epoch 2>&1) || { echo "$epoch0_output"; echo "ERROR: final_learning.py --first_epoch failed." >&2; exit 1; }
 echo "$epoch0_output"
-
-for p in $(seq 0 $((N-1))); do
-    committee=$(echo "$epoch0_output" | grep -oP "(?<=\[$p\] Suggested committee: ).*")
-    if [ -z "$committee" ]; then
-        echo "ERROR: no '[$p] Suggested committee:' line in epoch-0 learner output." >&2
-        exit 1
-    fi
-    echo "$committee" > "$COMMITTEE_DIR/committees_p_${p}.txt"
-done
-echo "Initial per-process committee files written (committees_p_*.txt)."
 echo ""
 
 # ---------------------------------------------------------------------------
@@ -236,7 +227,7 @@ for i in $(seq 0 $((N-1))); do
 
     srun \
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
-        --cpus-per-task=2 --mem=2G \
+        --cpus-per-task=3 --mem=4G \
         --chdir="$LOG_DIR" \
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
         "$BINARY" "$NAME" "$MODE" "$NODE_BYZ_TYPE" "$HOST" "$PORT" \
