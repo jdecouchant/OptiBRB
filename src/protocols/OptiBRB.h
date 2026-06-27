@@ -1,15 +1,14 @@
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <deque>
 #include <functional>
-#include <map>
 #include <memory>
 #include <queue>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include <optional>
 #include <thread>
 
 #include "../handler.h"
@@ -38,18 +37,17 @@ struct PhaseObs {
     bool was_received = false;
     std::chrono::steady_clock::time_point t_recv;
     int messages_received = 0;
-    std::unordered_set<std::string> msg_contents;
-
-    // Optional. This field stores the duration it took for the observed
-    // process to send their Q-ECHO or READY message since the observer received
-    // SEND for this broadcast id. Latency is measured in milliseconds.
-    std::optional<double> duration_since_send;
-
+    std::string first_content;
+    bool saw_multiple_contents = false;
+    // Duration from receiving SEND to receiving this phase message, in ms. -1 = not set.
+    double duration_since_send = -1.0;
     bool sent_wrong_content = false;
 };
 
+// Indexed as per_node_phase[node_index][ObsPhase cast to int].
+// node_index comes from nodes_names_to_int; size = n (number of replicas).
 struct BroadcastIdObservation {
-    std::unordered_map<std::string, std::map<ObsPhase, PhaseObs>> target_to_phase_to_observation;
+    std::vector<std::array<PhaseObs, 4>> per_node_phase;
     CommitteeInfo commitee_info;
     bool recovery_triggered = false;
 };
@@ -119,8 +117,8 @@ private:
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> send_receive_time;
     std::unordered_map<std::string, double> bid_to_latency;
 
-    // Observation tracking: per broadcast_id -> per target -> per phase -> PhaseObs.
-    // Inner ObsPhase map is kept as std::map (small, fixed enum keyset).
+    // Observation tracking: per broadcast_id -> BroadcastIdObservation.
+    // BroadcastIdObservation::per_node_phase is a flat [n][4] array (no heap allocs in hot path).
     std::unordered_map<std::string, BroadcastIdObservation> bid_to_observation;
     std::unordered_set<std::string> bid_to_recovery_triggered;
     std::unordered_map<int, std::vector<std::string>> epoch_to_bids; // store the bids that happened during the epoch.
