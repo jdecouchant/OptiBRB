@@ -77,9 +77,12 @@ private:
     std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_echos;
     std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_q_echos;
     std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_readies;
-    std::unordered_map<std::string, MsgKey> bid_to_ready_keys;
-    std::unordered_map<std::string, MsgKey> bid_to_q_echo_keys;
-    std::unordered_map<std::string, MsgKey> bid_to_echo_keys;
+    // Iterator type for the three MsgKey maps above. Stored iterators are valid as long
+    // as no rehash occurs; capacity is pre-reserved in the constructor.
+    using MsgMapIter = decltype(received_echos)::iterator;
+    std::unordered_map<std::string, MsgMapIter> bid_to_ready_keys;
+    std::unordered_map<std::string, MsgMapIter> bid_to_q_echo_keys;
+    std::unordered_map<std::string, MsgMapIter> bid_to_echo_keys;
 
     // Received recoveries is keyed only based on the broadcast_id. The other
     // fields can be manipulated by byzantine processes, making honest processes
@@ -111,6 +114,7 @@ private:
     std::unique_ptr<salticidae::TimerEvent> timeout_sweeper;
     std::vector<std::unique_ptr<salticidae::TimerEvent>> flush_timers;
     std::vector<std::thread> obs_print_threads_;
+    std::vector<std::thread> gc_threads_;
 
     quill::CsvWriter<ObservationCsvSchema, quill::FrontendOptions> csv_writer;
 

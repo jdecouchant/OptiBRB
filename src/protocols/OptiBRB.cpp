@@ -35,6 +35,9 @@ OptiBRB::~OptiBRB() {
     for (auto& t : obs_print_threads_) {
         if (t.joinable()) t.join();
     }
+    for (auto& t : gc_threads_) {
+        if (t.joinable()) t.join();
+    }
     csv_writer.flush();
 }
 
@@ -57,6 +60,13 @@ OptiBRB::OptiBRB(std::string &id,
       csv_writer(id + "_obs.csv") {
 
     Q_ = static_cast<int>(std::ceil((n + f + 1) / 2.0));
+
+    // Pre-reserve capacity so stored iterators are never invalidated by rehash.
+    // Two epochs worth: epoch N entries + epoch N+1 early-arrivals that may accumulate
+    // before gc_epoch clears epoch N.
+    received_echos.reserve(2 * trigger_threshold);
+    received_q_echos.reserve(2 * trigger_threshold);
+    received_readies.reserve(2 * trigger_threshold);
 
     this->run_consensus = run_consensus;
     this->register_handlers();
@@ -251,7 +261,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     const std::string& bid = std::get<0>(echos_it->first);
 
     if (was_new_echo_key) {
-        bid_to_echo_keys.try_emplace(bid, echos_it->first);
+        bid_to_echo_keys.try_emplace(bid, echos_it);
     }
 
     insert_if_absent(echos_it->second, msg.sender);
@@ -376,7 +386,7 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     const std::string& bid = std::get<0>(q_echos_it->first);
 
     if (_q_echos_new) {
-        bid_to_q_echo_keys.try_emplace(bid, q_echos_it->first);
+        bid_to_q_echo_keys.try_emplace(bid, q_echos_it);
     }
 
     insert_if_absent(q_echos_it->second, msg.sender);
@@ -471,7 +481,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         // Under non-equivocation there is exactly one MsgKey per bid; the first
         // try_emplace wins and equivocating keys are silently ignored here. A
         // future equivocation-detection pass would track them separately.
-        bid_to_ready_keys.try_emplace(broadcast_id, readies_it->first);
+        bid_to_ready_keys.try_emplace(broadcast_id, readies_it);
     }
 
     // Keep track of the first message received during this broadcast_id.
@@ -1140,17 +1150,28 @@ void OptiBRB::gc_epoch(int epoch) {
     auto epoch_bids_it = epoch_to_bids.find(epoch);
     if (epoch_bids_it == epoch_to_bids.end()) return;
 
+    // extract() removes the node from the map in O(1) (no hash — we hold the iterator)
+    // and returns a node_handle the background thread can safely destruct off the event loop.
+    using NodeType = decltype(received_echos)::node_type;
+    auto echo_nodes  = std::make_unique<std::vector<NodeType>>();
+    auto qecho_nodes = std::make_unique<std::vector<NodeType>>();
+    auto ready_nodes = std::make_unique<std::vector<NodeType>>();
+    const auto nbids = epoch_bids_it->second.size();
+    echo_nodes->reserve(nbids);
+    qecho_nodes->reserve(nbids);
+    ready_nodes->reserve(nbids);
+
     for (const auto& bid : epoch_bids_it->second) {
         if (auto it = bid_to_echo_keys.find(bid); it != bid_to_echo_keys.end()) {
-            received_echos.erase(it->second);
+            echo_nodes->push_back(received_echos.extract(it->second));
             bid_to_echo_keys.erase(it);
         }
         if (auto it = bid_to_q_echo_keys.find(bid); it != bid_to_q_echo_keys.end()) {
-            received_q_echos.erase(it->second);
+            qecho_nodes->push_back(received_q_echos.extract(it->second));
             bid_to_q_echo_keys.erase(it);
         }
         if (auto it = bid_to_ready_keys.find(bid); it != bid_to_ready_keys.end()) {
-            received_readies.erase(it->second);
+            ready_nodes->push_back(received_readies.extract(it->second));
             bid_to_ready_keys.erase(it);
         }
         first_received_send_per_bid.erase(bid);
@@ -1162,12 +1183,26 @@ void OptiBRB::gc_epoch(int epoch) {
         sent_ready.erase(bid);
         send_receive_time.erase(bid);
         bid_to_latency.erase(bid);
-        bid_to_observation.erase(bid);  // no-op if already moved by schedule_observation_print
+        bid_to_observation.erase(bid);  // no-op: already moved by schedule_observation_print
         bid_to_recovery_triggered.erase(bid);
         messages_received_prior_recovery.erase(bid);
     }
 
     epoch_to_bids.erase(epoch_bids_it);
+
+    // Hand extracted nodes to a background thread — their destructors (freeing the
+    // MsgKey strings and vectors) run off the event loop. No data race: extract()
+    // already removed each node from the live map before the thread starts.
+    gc_threads_.emplace_back([this, epoch,
+                              en  = std::move(echo_nodes),
+                              qen = std::move(qecho_nodes),
+                              rn  = std::move(ready_nodes)]() mutable {
+        const auto t0 = std::chrono::steady_clock::now();
+        en.reset(); qen.reset(); rn.reset();
+        const double dt_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - t0).count();
+        LOG_INFO(this->logger, "[PERF] epoch={} gc_thread_ms={:.2f}", epoch, dt_ms);
+    });
 }
 
 void OptiBRB::handle_report(MsgReport &&msg, const PeerNet::conn_t &conn) {
@@ -1285,13 +1320,9 @@ void OptiBRB::try_amplify_ready(const std::string& target_broadcast_id) {
         return;
     }
 
-    const MsgKey& key = bid_it->second;
-    auto readies_it = received_readies.find(key);
-    const bool no_readies_were_received = readies_it == received_readies.end();
-    if (no_readies_were_received) {
-        return;
-    }
-    
+    auto readies_it = bid_it->second;  // stored iterator — valid while within epoch
+    const MsgKey& key = readies_it->first;
+
     const bool ready_amplification_quorum_was_NOT_met = (int)readies_it->second.size() < f + 1;
     if (ready_amplification_quorum_was_NOT_met) {
         return;
@@ -1343,29 +1374,23 @@ void OptiBRB::prepareObservations(const MsgKey& msg_key) {
     const std::string& correct_msg = std::get<2>(msg_key);
 
     auto q_key_it = bid_to_q_echo_keys.find(broadcast_id);
-    if (q_key_it != bid_to_q_echo_keys.end() && std::get<2>(q_key_it->second) != correct_msg) {
-        auto q_echos_it = received_q_echos.find(q_key_it->second);
-        if (q_echos_it != received_q_echos.end()) {
-            for (const auto& proc : q_echos_it->second) {
-                if (!nodes_names_to_int.count(proc)) continue;
-                auto& q_echo_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(proc)][int(ObsPhase::OBS_Q_ECHO)];
-                if (q_echo_obs.was_expected) {
-                    q_echo_obs.sent_wrong_content = true;
-                }
+    if (q_key_it != bid_to_q_echo_keys.end() && std::get<2>(q_key_it->second->first) != correct_msg) {
+        for (const auto& proc : q_key_it->second->second) {
+            if (!nodes_names_to_int.count(proc)) continue;
+            auto& q_echo_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(proc)][int(ObsPhase::OBS_Q_ECHO)];
+            if (q_echo_obs.was_expected) {
+                q_echo_obs.sent_wrong_content = true;
             }
         }
     }
 
     auto r_key_it = bid_to_ready_keys.find(broadcast_id);
-    if (r_key_it != bid_to_ready_keys.end() && std::get<2>(r_key_it->second) != correct_msg) {
-        auto readies_it = received_readies.find(r_key_it->second);
-        if (readies_it != received_readies.end()) {
-            for (const auto& proc : readies_it->second) {
-                if (!nodes_names_to_int.count(proc)) continue;
-                auto& ready_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(proc)][int(ObsPhase::OBS_READY)];
-                if (ready_obs.was_expected) {
-                    ready_obs.sent_wrong_content = true;
-                }
+    if (r_key_it != bid_to_ready_keys.end() && std::get<2>(r_key_it->second->first) != correct_msg) {
+        for (const auto& proc : r_key_it->second->second) {
+            if (!nodes_names_to_int.count(proc)) continue;
+            auto& ready_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(proc)][int(ObsPhase::OBS_READY)];
+            if (ready_obs.was_expected) {
+                ready_obs.sent_wrong_content = true;
             }
         }
     }
