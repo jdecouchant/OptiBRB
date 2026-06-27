@@ -71,10 +71,8 @@ private:
     std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_echos;
     std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_q_echos;
     std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_readies;
-    // Per-bid index of the canonical MsgKey present in received_readies. Used by
-    // try_amplify_ready to avoid an O(total broadcasts) scan. Under non-equivocation
-    // there is exactly one MsgKey per bid; equivocating keys are not tracked here.
     std::unordered_map<std::string, MsgKey> bid_to_ready_keys;
+    std::unordered_map<std::string, MsgKey> bid_to_q_echo_keys;
 
     // Received recoveries is keyed only based on the broadcast_id. The other
     // fields can be manipulated by byzantine processes, making honest processes

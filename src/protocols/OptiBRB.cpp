@@ -371,6 +371,10 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
             std::move(msg.payload.committees)));
     const std::string& bid = std::get<0>(q_echos_it->first);
 
+    if (_q_echos_new) {
+        bid_to_q_echo_keys.try_emplace(bid, q_echos_it->first);
+    }
+
     insert_if_absent(q_echos_it->second, msg.sender);
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
@@ -760,7 +764,7 @@ void OptiBRB::handle_timeout(const std::string& broadcast_id) {
     if (this->recovery_enabled.count(broadcast_id)) {
         return;
     }
-    
+
     this->recovery_enabled.insert(broadcast_id);
 
     // Process any echo messages that were queued before recovery was
@@ -1287,31 +1291,29 @@ void OptiBRB::prepareObservations(const MsgKey& msg_key) {
     // Check if any process sent a different payload throughout the Q-ECHO or
     // READY phases than the BRB-delivered payload.
     const std::string& correct_msg = std::get<2>(msg_key);
-    for (const auto& [key, senders] : received_q_echos) {
-        if (std::get<0>(key) != broadcast_id) {
-            continue;
-        }
-        if (std::get<2>(key) == correct_msg) {
-            continue;
-        }
-        for (const auto& proc : senders) {
-            auto& q_echo_obs = obs_it->second.target_to_phase_to_observation[proc][ObsPhase::OBS_Q_ECHO];
-            if (q_echo_obs.was_expected) {
-                q_echo_obs.sent_wrong_content = true;
+
+    auto q_key_it = bid_to_q_echo_keys.find(broadcast_id);
+    if (q_key_it != bid_to_q_echo_keys.end() && std::get<2>(q_key_it->second) != correct_msg) {
+        auto q_echos_it = received_q_echos.find(q_key_it->second);
+        if (q_echos_it != received_q_echos.end()) {
+            for (const auto& proc : q_echos_it->second) {
+                auto& q_echo_obs = obs_it->second.target_to_phase_to_observation[proc][ObsPhase::OBS_Q_ECHO];
+                if (q_echo_obs.was_expected) {
+                    q_echo_obs.sent_wrong_content = true;
+                }
             }
         }
     }
-    for (const auto& [key, senders] : received_readies) {
-        if (std::get<0>(key) != broadcast_id) {
-            continue;
-        }
-        if (std::get<2>(key) == correct_msg) {
-            continue;
-        }
-        for (const auto& proc : senders) {
-            auto& ready_obs = obs_it->second.target_to_phase_to_observation[proc][ObsPhase::OBS_READY];
-            if (ready_obs.was_expected) {
-                ready_obs.sent_wrong_content = true;
+
+    auto r_key_it = bid_to_ready_keys.find(broadcast_id);
+    if (r_key_it != bid_to_ready_keys.end() && std::get<2>(r_key_it->second) != correct_msg) {
+        auto readies_it = received_readies.find(r_key_it->second);
+        if (readies_it != received_readies.end()) {
+            for (const auto& proc : readies_it->second) {
+                auto& ready_obs = obs_it->second.target_to_phase_to_observation[proc][ObsPhase::OBS_READY];
+                if (ready_obs.was_expected) {
+                    ready_obs.sent_wrong_content = true;
+                }
             }
         }
     }
