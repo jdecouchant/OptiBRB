@@ -378,7 +378,7 @@ def aggregateScoresForTarget(target_scores_per_observer: list, previous_reputati
 
 
 def detectLatencyDriftForEpoch(state: DriftState, process: int, epoch_num: int, learning_args: LearningArguments) -> None:
-    if epoch_num < BOOTSTRAPPING_THRESHOLD:
+    if epoch_num < learning_args.bootstrapping_threshold:
         return
 
     last_drift_ep = state.last_drift_epoch_per_process.get(process, -1)
@@ -391,7 +391,7 @@ def detectLatencyDriftForEpoch(state: DriftState, process: int, epoch_num: int, 
     path = _latency_log_path(learning_args.learning_dir, process)
     rows = _read_latency_log(path)
 
-    min_pred_epoch = BOOTSTRAPPING_THRESHOLD
+    min_pred_epoch = learning_args.bootstrapping_threshold
     start_epoch = max(epoch_num - effective_window + 1, min_pred_epoch)
     used_epochs = []
     rel_errors: list[float] = []
@@ -464,7 +464,7 @@ def setup(args) -> LearningArguments:
         drift_state_path = os.path.join(args.learning_dir, DRIFT_STATE_FILE)
         drift_state = DriftState.load(args.learning_dir)
 
-    return LearningArguments(args.n, args.f, args.learning_dir, args.window_size, args.seed, args.drift_detection, rng, drift_state, drift_state_path)
+    return LearningArguments(args.n, args.f, args.learning_dir, args.window_size, args.seed, args.drift_detection, rng, drift_state, drift_state_path, bootstrapping_threshold=args.bootstrapping_threshold)
 
 
 def processSamplingForCommittee(weights: np.ndarray, rng: np.random.Generator, learning_args: LearningArguments) -> np.ndarray:

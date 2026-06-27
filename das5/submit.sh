@@ -29,6 +29,12 @@ Usage: $(basename "$0") [options]
   --delay-ms        MS         Baseline outgoing-message delay for all nodes, ms (default: 0)
   --desired-rate    M          Target total messages/s across all clients; each client sends M/N
                                msg/s (overrides default broadcast interval; default: 0 = use 1 msg/s per client)
+  --initial-reputation R,R,..  Comma-separated reputation scores (0.0-1.0), one per process.
+                               Seeds the learner's prior for epoch 0 instead of uniform; the
+                               eligibility filter is active from the very first epoch.
+                               (default: empty = uniform prior / standard bootstrapping)
+  --bootstrapping-threshold T  Epoch at which the reputation eligibility filter activates (default: 5)
+  --recovery-timeout-s  S      Recovery timeout in seconds; sweep interval = 10% of this (default: 5)
   --time            HH:MM:SS   SLURM wall-clock limit (default: 00:30:00)
   -h, --help                   Show this help and exit
 
@@ -65,6 +71,9 @@ WINDOW_SIZE=20
 DRIFT_DETECTION=false
 DELAY_MS=0
 DESIRED_RATE=0
+INITIAL_REPUTATION=""
+BOOTSTRAPPING_THRESHOLD=5
+RECOVERY_TIMEOUT_S=5
 TIME_LIMIT="00:30:00"
 
 # ── Parse args ────────────────────────────────────────────────────────────────
@@ -83,7 +92,10 @@ while [[ $# -gt 0 ]]; do
         --drift-detection)    DRIFT_DETECTION=$2;     shift 2 ;;
         --delay-ms)           DELAY_MS=$2;            shift 2 ;;
         --desired-rate)       DESIRED_RATE=$2;        shift 2 ;;
-        --time)               TIME_LIMIT=$2;          shift 2 ;;
+        --initial-reputation)      INITIAL_REPUTATION=$2;          shift 2 ;;
+        --bootstrapping-threshold) BOOTSTRAPPING_THRESHOLD=$2;     shift 2 ;;
+        --recovery-timeout-s)      RECOVERY_TIMEOUT_S=$2;          shift 2 ;;
+        --time)                    TIME_LIMIT=$2;                   shift 2 ;;
         -h|--help)            usage; exit 0 ;;
         *) echo "ERROR: unknown option: $1"; echo ""; usage; exit 1 ;;
     esac
@@ -140,6 +152,9 @@ export OPTIBRB_WINDOW_SIZE=$WINDOW_SIZE
 export OPTIBRB_DRIFT_DETECTION=$DRIFT_DETECTION
 export OPTIBRB_DELAY_MS=$DELAY_MS
 export OPTIBRB_DESIRED_RATE=$DESIRED_RATE
+export OPTIBRB_INITIAL_REPUTATION="$INITIAL_REPUTATION"
+export OPTIBRB_BOOTSTRAPPING_THRESHOLD=$BOOTSTRAPPING_THRESHOLD
+export OPTIBRB_RECOVERY_TIMEOUT_S=$RECOVERY_TIMEOUT_S
 
 # ── Print summary and submit ──────────────────────────────────────────────────
 echo "=== DAS5 submit (protocol=$PROTOCOL) ==="
@@ -147,7 +162,10 @@ echo "  N=$N  F=$F  byz_nodes=[$BYZ_NODES]  byz_type=$BYZ_TYPE"
 if (( SWITCH_EPOCH >= 0 )); then
     echo "  Adaptive fault: switch at epoch $SWITCH_EPOCH → $SWITCHED_BYZ_TYPE"
 fi
-echo "  max_epochs=$MAX_EPOCHS  seed=$SEED  window=$WINDOW_SIZE  drift=$DRIFT_DETECTION  delay_ms=$DELAY_MS  desired_rate=$DESIRED_RATE"
+echo "  max_epochs=$MAX_EPOCHS  seed=$SEED  window=$WINDOW_SIZE  drift=$DRIFT_DETECTION  delay_ms=$DELAY_MS  desired_rate=$DESIRED_RATE  bootstrapping_threshold=$BOOTSTRAPPING_THRESHOLD  recovery_timeout_s=$RECOVERY_TIMEOUT_S"
+if [[ -n "$INITIAL_REPUTATION" ]]; then
+    echo "  initial_reputation=[$INITIAL_REPUTATION]"
+fi
 echo "  SLURM: nodes=$NODES_NEEDED  time=$TIME_LIMIT"
 echo ""
 

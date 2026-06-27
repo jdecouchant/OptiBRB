@@ -21,8 +21,6 @@ namespace constants {
 
     // --- Timing (in seconds/microseconds) ---
     constexpr int STARTUP_DELAY_US = 2000000;
-    constexpr int RECOVERY_TIMEOUT_S = 1;
-    constexpr double RECOVERY_TIMEOUT_SWEEP_S = 0.01;
 
     // --- Tags and Symbols ---
     constexpr const char* TAG_OPTIMISTIC = "Q";
@@ -41,10 +39,11 @@ namespace constants {
     }
 
     // --- CLI and Usage ---
-    constexpr int ARGUMENT_THRESHOLD = 14;
+    constexpr int ARGUMENT_THRESHOLD = 15;
     constexpr const char* USAGE_STRING = "Usage: ./main <name> <mode> <byzantine_type> <listen_addr> <listen_port> <f> <num_messages> <committee> <run_consensus> <broadcast_interval_ms> "
                                         "<trigger_threshold> "
                                         "<send_delay_ms> "
+                                        "<recovery_timeout_s> "
                                         "<num_replica_peers> "
                                         "<peer1_addr> "
                                         "<peer2_addr> ...\n";

@@ -77,6 +77,7 @@ class LearningArguments:
     rng: np.random.Generator
     drift_state: DriftState | None
     drift_state_path: str | None
+    bootstrapping_threshold: int = 5
 
 
 @dataclass

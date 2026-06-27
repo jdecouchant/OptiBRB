@@ -60,7 +60,11 @@ MAX_EPOCHS="${OPTIBRB_MAX_EPOCHS:-30}"   # 0 = unlimited
 
 # K = messages delivered per epoch = NUM_MESSAGES * N_CLIENTS.
 # With one client per replica, K = NUM_MESSAGES * N.
-TRIGGER_THRESHOLD=500
+if (( DESIRED_RATE > 0 )); then
+    TRIGGER_THRESHOLD=$(( 5 * DESIRED_RATE ))
+else
+    TRIGGER_THRESHOLD=10
+fi
 
 # Learner hyperparameters.
 SEED="${OPTIBRB_SEED:-0}"
@@ -81,6 +85,10 @@ SWITCHED_BYZ_TYPE="${OPTIBRB_SWITCHED_BYZ_TYPE:-none}"
 # Baseline outgoing-message delay for all nodes (ms). 0 = no artificial delay.
 # Byzantine slow:NNN nodes use NNN from their type string instead.
 DELAY_MS="${OPTIBRB_DELAY_MS:-0}"
+
+# Recovery timeout for OptiBRB replicas (seconds). 10% of this value is used as
+# the sweep interval for the timeout queue.
+RECOVERY_TIMEOUT_S="${OPTIBRB_RECOVERY_TIMEOUT_S:-5}"
 
 # $SLURM_SUBMIT_DIR is the directory where sbatch was called from.
 # Fall back to dirname-of-script for interactive (srun --pty bash) use.
@@ -176,12 +184,20 @@ done
 # ---------------------------------------------------------------------------
 PYTHON="${ROOT}/learning/.env/bin/python3"
 SCRIPT="${ROOT}/learning/final_learning.py"
+INITIAL_REPUTATION="${OPTIBRB_INITIAL_REPUTATION:-}"
+BOOTSTRAPPING_THRESHOLD="${OPTIBRB_BOOTSTRAPPING_THRESHOLD:-5}"
+
+EPOCH0_EXTRA_ARGS=()
+if [[ -n "$INITIAL_REPUTATION" ]]; then
+    EPOCH0_EXTRA_ARGS+=(--initial_reputation "$INITIAL_REPUTATION")
+fi
 
 epoch0_output=$(PYTHONPATH="$ROOT" "$PYTHON" "$SCRIPT" \
     --learning_dir "$LEARNING_DIR" \
     --committee_dir "$COMMITTEE_DIR" \
     --n "$N" --f "$F" --seed "$SEED" \
-    --first_epoch 2>&1) || { echo "$epoch0_output"; echo "ERROR: final_learning.py --first_epoch failed." >&2; exit 1; }
+    --bootstrapping_threshold "$BOOTSTRAPPING_THRESHOLD" \
+    --first_epoch "${EPOCH0_EXTRA_ARGS[@]}" 2>&1) || { echo "$epoch0_output"; echo "ERROR: final_learning.py --first_epoch failed." >&2; exit 1; }
 echo "$epoch0_output"
 echo ""
 
@@ -232,7 +248,7 @@ for i in $(seq 0 $((N-1))); do
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
         "$BINARY" "$NAME" "$MODE" "$NODE_BYZ_TYPE" "$HOST" "$PORT" \
         "$F" "$NUM_MESSAGES" none "$RUN_CONSENSUS" \
-        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" "$DELAY_MS" "$((N-1))" $REPLICA_PEERS $CLIENT_PEERS \
+        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" "$DELAY_MS" "$RECOVERY_TIMEOUT_S" "$((N-1))" $REPLICA_PEERS $CLIENT_PEERS \
         > "$LOG_DIR/$NAME.log" 2>&1 &
 
     REPLICA_SRUN_PIDS[$i]=$!
@@ -277,7 +293,7 @@ for i in $(seq 0 $((N-1))); do
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
         "$BINARY" "$NAME" 4 none "$HOST" "$CLIENT_PORT" \
         "$F" "$NUM_MESSAGES" "$CLIENT_COMMITTEE_ARG" "$CLIENT_SEND_DURATION" \
-        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" 0 "$N" $REPLICA_PEERS \
+        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" 0 "$RECOVERY_TIMEOUT_S" "$N" $REPLICA_PEERS \
         > "$LOG_DIR/$NAME.log" 2>&1 &
 
     echo "  [client]  $NAME → $HOST"
@@ -304,7 +320,8 @@ if [ "$PROTOCOL" = "optibrb" ]; then
     bash "$ROOT/das5/run_epochs.sh" \
         "$LOG_DIR" "$COMMITTEE_DIR" "$LEARNING_DIR" \
         "$N" "$F" "$MAX_EPOCHS" "$SEED" "$WINDOW_SIZE" "$DRIFT_DETECTION" \
-        "$SWITCH_EPOCH" "$SWITCHED_BYZ_TYPE" "${BYZANTINE_NODE_INDICES[*]}"
+        "$SWITCH_EPOCH" "$SWITCHED_BYZ_TYPE" "${BYZANTINE_NODE_INDICES[*]}" \
+        "$BOOTSTRAPPING_THRESHOLD"
 
     # Controller finished — kill replicas and clients then let SLURM clean up.
     kill $(jobs -p) 2>/dev/null || true

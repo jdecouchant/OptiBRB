@@ -19,7 +19,8 @@
 #   drift_detection   — pass true/false to --drift_detection (default: false)
 #   switch_epoch      — epoch after which to switch fault behavior; -1 = never (default: -1)
 #   switched_byz_type — new fault behavior string after the switch (default: none)
-#   byz_node_indices  — space-separated faulty replica indices (default: "")
+#   byz_node_indices        — space-separated faulty replica indices (default: "")
+#   bootstrapping_threshold — epoch at which reputation eligibility filter activates (default: 5)
 
 set -euo pipefail
 
@@ -35,6 +36,7 @@ DRIFT_DETECTION="${9:-false}"
 SWITCH_EPOCH="${10:--1}"
 SWITCHED_BYZ_TYPE="${11:-none}"
 BYZ_NODES_STR="${12:-}"
+BOOTSTRAPPING_THRESHOLD="${13:-5}"
 
 # Parse space-separated byz node indices into an array.
 read -ra BYZ_NODE_INDICES <<< "$BYZ_NODES_STR"
@@ -216,6 +218,7 @@ while [ "$MAX_EPOCHS" -eq 0 ] || [ "$epoch" -lt "$MAX_EPOCHS" ]; do
         --window_size "$WINDOW_SIZE" \
         --seed "$SEED" \
         --drift_detection "$DRIFT_DETECTION" \
+        --bootstrapping_threshold "$BOOTSTRAPPING_THRESHOLD" \
         2>&1) || { echo "$py_output"; echo "[controller] ERROR: final_learning.py failed (exit $?)." >&2; exit 1; }
     echo "$py_output"
 

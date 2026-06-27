@@ -46,8 +46,11 @@ OptiBRB::OptiBRB(std::string &id,
                  std::vector<optibrb::Peer> clients,
                  int trigger_threshold,
                  int send_delay_ms,
-                 int slow_delay_ms)
+                 int slow_delay_ms,
+                 int recovery_timeout_s)
     : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients, trigger_threshold, send_delay_ms, slow_delay_ms),
+      recovery_timeout_s_(recovery_timeout_s),
+      recovery_timeout_sweep_s_(recovery_timeout_s * 0.1),
       csv_writer(id + "_obs.csv") {
 
     Q_ = static_cast<int>(std::ceil((n + f + 1) / 2.0));
@@ -95,12 +98,12 @@ OptiBRB::OptiBRB(std::string &id,
 
             handle_timeout(bid);
         }
-        this->timeout_sweeper->add(constants::RECOVERY_TIMEOUT_SWEEP_S);
+        this->timeout_sweeper->add(this->recovery_timeout_sweep_s_);
     });
     // Only start checking the timeouts RECOVERY_TIMEOUT_SWEEP_S seconds after
     // the start. It's guaranteed that in the first RECOVERY_TIMEOUT_SWEEP_S
     // there are not going to be any timeouts.
-    this->timeout_sweeper->add(constants::RECOVERY_TIMEOUT_S);
+    this->timeout_sweeper->add(this->recovery_timeout_s_);
 
     auto shutdown = [&](int) { pec.stop(); };
     salticidae::SigEvent ev_sigint(pec, shutdown);
@@ -216,7 +219,7 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     auto [first_received_message_it, was_first_message] = this->first_received_message_per_bid.try_emplace(broadcast_id, true);
     if (was_first_message) {
         pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::seconds(constants::RECOVERY_TIMEOUT_S),
+            std::chrono::steady_clock::now() + std::chrono::seconds(this->recovery_timeout_s_),
             std::move(msg.payload.broadcast_id));
     }
 }
@@ -266,7 +269,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
                     // Assume that if the sender is not in S_SEND, then it is in S_SEND_Recovery.
                     // Such process cannot send ECHO until it enters recovery. Therefore, its
                     // echo sending latency should be discounted by the timeout.
-                    echo_duration -= (constants::RECOVERY_TIMEOUT_S * 1000);
+                    echo_duration -= (this->recovery_timeout_s_ * 1000);
                 }
                 echo_obs.duration_since_send = echo_duration;
             }
@@ -349,7 +352,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     // the timer for that broadcast id.
     if (was_first_message) {
         pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::seconds(constants::RECOVERY_TIMEOUT_S),
+            std::chrono::steady_clock::now() + std::chrono::seconds(this->recovery_timeout_s_),
             bid);
     }
 }
@@ -437,7 +440,7 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     // the timer for that broadcast id.
     if (was_first_message) {
         pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::seconds(constants::RECOVERY_TIMEOUT_S),
+            std::chrono::steady_clock::now() + std::chrono::seconds(this->recovery_timeout_s_),
             bid);
     }
 }
@@ -564,7 +567,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     // the timer for that broadcast id.
     if (was_first_message) {
         pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::seconds(constants::RECOVERY_TIMEOUT_S),
+            std::chrono::steady_clock::now() + std::chrono::seconds(this->recovery_timeout_s_),
             broadcast_id);
     }
 }

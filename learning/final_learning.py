@@ -344,7 +344,7 @@ def getNextCommittees(
 
     mu = alpha / (alpha + beta)
 
-    if current_epoch >= BOOTSTRAPPING_THRESHOLD:
+    if current_epoch >= learning_args.bootstrapping_threshold:
         eligible = (mu >= REPUTATION_EXCLUSION_THRESHOLD).astype(float)
         if eligible.sum() < n - learning_args.f:
             eligible = np.ones(n)
@@ -422,7 +422,15 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--f", type=int, default=1)
     parser.add_argument("--seed", type=int, default=42, help="seed for the numpy RNG")
     parser.add_argument("--drift_detection", type=_parse_bool, default=False)
+    parser.add_argument("--bootstrapping_threshold", type=int, default=5,
+                        help="epoch at which the reputation eligibility filter activates (default: 5)")
     parser.add_argument("--first_epoch", action="store_true", help="generate epoch-0 committees without any observation data")
+    parser.add_argument("--initial_reputation", type=str, default="",
+                        help="comma-separated reputation scores (0.0-1.0) for each process; used with --first_epoch "
+                             "to seed alpha/beta instead of uniform priors")
+    parser.add_argument("--reputation_concentration", type=float, default=10.0,
+                        help="concentration K for converting reputation scores to alpha/beta: "
+                             "alpha=1+K*score, beta=1+K*(1-score) (default: 10)")
     args = parser.parse_args(argv)
 
     assert args.n >= 3 * args.f + 1, "N needs to be at least 3f+1. Failing."
@@ -430,9 +438,28 @@ def main(argv: list[str]) -> int:
     learning_args = setup(args)
 
     if args.first_epoch:
-        uniform = np.ones(args.n, dtype=float)
-        next_committees_per_process = getNextCommittees(uniform, uniform, None, learning_args, 0, uniform)
-        writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n, first_epoch=True)
+        if args.initial_reputation:
+            scores = [float(x) for x in args.initial_reputation.split(",")]
+            if len(scores) != args.n:
+                print(f"ERROR: --initial_reputation has {len(scores)} values but --n={args.n}", file=sys.stderr)
+                return 1
+            scores = np.clip(np.array(scores, dtype=float), 0.0, 1.0)
+            K = args.reputation_concentration
+            alpha = 1.0 + K * scores
+            beta  = 1.0 + K * (1.0 - scores)
+            latency_scores = scores.copy()
+            print(f"[first_epoch] Seeded reputation from --initial_reputation (concentration={K}):")
+            for i, (a, b, s) in enumerate(zip(alpha, beta, scores)):
+                print(f"  node-{i}: score={s:.3f}  alpha={a:.2f}  beta={b:.2f}  mu={a/(a+b):.3f}")
+            # Pass bootstrapping_threshold as the epoch so the eligibility filter is active immediately.
+            next_committees_per_process = getNextCommittees(alpha, beta, None, learning_args, args.bootstrapping_threshold, latency_scores)
+            writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n, first_epoch=True)
+            save_incremental_state(args.learning_dir, alpha, beta, latency_scores, -1)
+            print(f"[first_epoch] Saved seeded incremental state (last_processed_epoch=-1).")
+        else:
+            uniform = np.ones(args.n, dtype=float)
+            next_committees_per_process = getNextCommittees(uniform, uniform, None, learning_args, 0, uniform)
+            writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n, first_epoch=True)
         elapsed = time.perf_counter() - t_start
         print(f"[Timing] Script completed in {elapsed:.3f}s")
         return 0

@@ -199,7 +199,7 @@ void Client::startEpochLoop() {
         this->current_epoch = newest_epoch + 1;
         this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
     });
-    poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
+    poll_timer->add(10.0);
 }
 
 void Client::startContinuousSend() {

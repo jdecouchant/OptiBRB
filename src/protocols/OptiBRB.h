@@ -99,6 +99,9 @@ private:
     // Key: Broadcast id.
     std::unordered_set<std::string> recovery_enabled;
 
+    int recovery_timeout_s_;
+    double recovery_timeout_sweep_s_;
+
     std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> pending_timeouts;
     std::unique_ptr<salticidae::TimerEvent> timeout_sweeper;
     std::vector<std::unique_ptr<salticidae::TimerEvent>> flush_timers;
@@ -140,6 +143,6 @@ private:
     void prepareObservations(const MsgKey& msg_key);
 
 public:
-    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, bool run_consensus = false, std::vector<optibrb::Peer> clients = {}, int trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD, int send_delay_ms = 0, int slow_delay_ms = 0);
+    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, bool run_consensus = false, std::vector<optibrb::Peer> clients = {}, int trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD, int send_delay_ms = 0, int slow_delay_ms = 0, int recovery_timeout_s = 5);
     ~OptiBRB();
 };
