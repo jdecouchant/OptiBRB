@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <vector>
 #include <optional>
+#include <thread>
 
 #include "../handler.h"
 #include "../message.h"
@@ -61,6 +62,13 @@ struct ObservationCsvSchema
 
 class OptiBRB: public Handler {
 private:
+    struct EpochObsSnapshot {
+        int epoch = 0;
+        std::vector<std::string> bids;
+        std::unordered_map<std::string, BroadcastIdObservation> observations;
+        std::unordered_set<std::string> recovery_triggered;
+    };
+
     std::unordered_map<std::string, Payload> first_received_send_per_bid;
     std::unordered_map<std::string, bool> first_received_message_per_bid;
 
@@ -73,6 +81,7 @@ private:
     std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_readies;
     std::unordered_map<std::string, MsgKey> bid_to_ready_keys;
     std::unordered_map<std::string, MsgKey> bid_to_q_echo_keys;
+    std::unordered_map<std::string, MsgKey> bid_to_echo_keys;
 
     // Received recoveries is keyed only based on the broadcast_id. The other
     // fields can be manipulated by byzantine processes, making honest processes
@@ -103,6 +112,7 @@ private:
     std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> pending_timeouts;
     std::unique_ptr<salticidae::TimerEvent> timeout_sweeper;
     std::vector<std::unique_ptr<salticidae::TimerEvent>> flush_timers;
+    std::vector<std::thread> obs_print_threads_;
 
     quill::CsvWriter<ObservationCsvSchema, quill::FrontendOptions> csv_writer;
 
@@ -124,8 +134,13 @@ private:
     void init_broadcast();
     void handle_timeout(const std::string& broadcast_id);
     void process_messages_received_prior_recovery(const std::string& broadcast_id);
-    void print_epoch_observations(const int epoch);
+    void print_epoch_observations(int epoch,
+        const std::vector<std::string>& bids,
+        const std::unordered_map<std::string, BroadcastIdObservation>& observations,
+        const std::unordered_set<std::string>& recovery_triggered);
     void print_epoch_observations_byzantine_lies(const int epoch);
+    void schedule_observation_print(int epoch);
+    void gc_epoch(int epoch);
     void print_latency_for_bid(const std::string& broadcast_id, const int epoch, const CommitteeInfo& committees);
 
     HotStuffApp *consensus = nullptr;

@@ -32,6 +32,9 @@ void OptiBRB::register_handlers() {
 }
 
 OptiBRB::~OptiBRB() {
+    for (auto& t : obs_print_threads_) {
+        if (t.joinable()) t.join();
+    }
     csv_writer.flush();
 }
 
@@ -227,6 +230,8 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
 void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     const std::string& broadcast_id = msg.payload.broadcast_id;
 
+    if (delivered_payload_by_bid.count(broadcast_id)) return;
+
     // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
     const bool sender_is_in_S_SEND = isProcessInCommittee(msg.payload.committees.s_send_opt, nodes_names_to_int[msg.sender]);
     const bool in_recovery = this->recovery_enabled.count(broadcast_id);
@@ -247,6 +252,10 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     // reference now points into a moved-from string and must not be used.
     const std::string& bid = std::get<0>(echos_it->first);
 
+    if (was_new_echo_key) {
+        bid_to_echo_keys.try_emplace(bid, echos_it->first);
+    }
+
     insert_if_absent(echos_it->second, msg.sender);
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
@@ -258,7 +267,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
             echo_obs.messages_received++;
             echo_obs.msg_contents.insert(std::get<2>(echos_it->first));
             echo_obs.t_recv = std::chrono::steady_clock::now();
-            
+
             // Compute relative time between receiving SEND and receiving ECHO
             // from this process.
             auto it = send_receive_time.find(bid);
@@ -275,10 +284,10 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
             }
         }
     }
-    
+
     // Keep track of the first message received during this broadcast_id.
     auto [first_received_message_it, was_first_message] = this->first_received_message_per_bid.try_emplace(bid, true);
-    
+
     const int Q = Q_;
     const bool echo_quorum_was_met = (int)echos_it->second.size() >= Q;
     if (echo_quorum_was_met) {
@@ -358,6 +367,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 }
 
 void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
+    if (delivered_payload_by_bid.count(msg.payload.broadcast_id)) return;
     log_recv(constants::msg_type::Q_ECHO_TYPE, msg.payload, msg.sender);
 
     // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
@@ -450,6 +460,7 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
 }
 
 void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
+    if (delivered_payload_by_bid.count(msg.payload.broadcast_id)) return;
     log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
 
     // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
@@ -560,9 +571,11 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 
         if (delivered_messages.size() % this->trigger_threshold == 0) {
             print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency, this->trigger_threshold);
+
             if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
-                print_epoch_observations(epoch);
+                schedule_observation_print(epoch);
             }
+            gc_epoch(epoch);
             try_trigger_consensus();
         }
     }
@@ -897,7 +910,11 @@ void OptiBRB::print_epoch_observations_byzantine_lies(const int epoch) {
     }
 }
 
-void OptiBRB::print_epoch_observations(const int epoch) {
+void OptiBRB::print_epoch_observations(
+    int epoch,
+    const std::vector<std::string>& bids,
+    const std::unordered_map<std::string, BroadcastIdObservation>& observations,
+    const std::unordered_set<std::string>& recovery_triggered) {
     if (constants::BYZANTINE_OBSERVATION_LIES && (this->id == "t0-node-1" || this->id == "t0-node-2" || this->id == "t0-node-3")) {
         print_epoch_observations_byzantine_lies(epoch);
         return;
@@ -922,9 +939,9 @@ void OptiBRB::print_epoch_observations(const int epoch) {
         std::vector<double> ready_latencies;
         ready_latencies.reserve(this->trigger_threshold);
 
-        for (const auto& bid : epoch_to_bids[epoch]) {
-            auto obs_it = bid_to_observation.find(bid);
-            if (obs_it == bid_to_observation.end()) continue;
+        for (const auto& bid : bids) {
+            auto obs_it = observations.find(bid);
+            if (obs_it == observations.end()) continue;
 
             auto target_it = obs_it->second.target_to_phase_to_observation.find(target);
             if (target_it == obs_it->second.target_to_phase_to_observation.end()) continue;
@@ -1028,7 +1045,7 @@ void OptiBRB::print_epoch_observations(const int epoch) {
 
             if (in_committee) {
                 target_in_committee++;
-                if (bid_to_recovery_triggered.count(bid)) {
+                if (recovery_triggered.count(bid)) {
                     recovery_count++;
                 }
             }
@@ -1115,6 +1132,71 @@ void OptiBRB::print_epoch_observations(const int epoch) {
                               ready_jitter,
                               wrong_content);
     }
+}
+
+void OptiBRB::schedule_observation_print(int epoch) {
+    auto snapshot = std::make_shared<EpochObsSnapshot>();
+    snapshot->epoch = epoch;
+
+    // Copy the bid list — epoch_to_bids[epoch] must remain intact for gc_epoch
+    // which iterates it immediately after this call.
+    auto epoch_bids_it = epoch_to_bids.find(epoch);
+    if (epoch_bids_it != epoch_to_bids.end()) {
+        snapshot->bids = epoch_bids_it->second;
+    }
+
+    // Move observation data out of the live maps so gc_epoch doesn't need to
+    // find and re-erase them. bid_to_observation.erase(bid) in gc_epoch is
+    // then a no-op for these entries.
+    for (const auto& bid : snapshot->bids) {
+        auto obs_it = bid_to_observation.find(bid);
+        if (obs_it != bid_to_observation.end()) {
+            snapshot->observations.emplace(bid, std::move(obs_it->second));
+            bid_to_observation.erase(obs_it);
+        }
+        if (bid_to_recovery_triggered.count(bid)) {
+            snapshot->recovery_triggered.insert(bid);
+        }
+    }
+
+    obs_print_threads_.emplace_back([this, snapshot]() {
+        print_epoch_observations(snapshot->epoch, snapshot->bids,
+                                 snapshot->observations, snapshot->recovery_triggered);
+    });
+}
+
+void OptiBRB::gc_epoch(int epoch) {
+    auto epoch_bids_it = epoch_to_bids.find(epoch);
+    if (epoch_bids_it == epoch_to_bids.end()) return;
+
+    for (const auto& bid : epoch_bids_it->second) {
+        if (auto it = bid_to_echo_keys.find(bid); it != bid_to_echo_keys.end()) {
+            received_echos.erase(it->second);
+            bid_to_echo_keys.erase(it);
+        }
+        if (auto it = bid_to_q_echo_keys.find(bid); it != bid_to_q_echo_keys.end()) {
+            received_q_echos.erase(it->second);
+            bid_to_q_echo_keys.erase(it);
+        }
+        if (auto it = bid_to_ready_keys.find(bid); it != bid_to_ready_keys.end()) {
+            received_readies.erase(it->second);
+            bid_to_ready_keys.erase(it);
+        }
+        first_received_send_per_bid.erase(bid);
+        first_received_message_per_bid.erase(bid);
+        sent_echo.erase(bid);
+        sent_echoes_in_recovery.erase(bid);
+        sent_q_echo.erase(bid);
+        sent_q_echoes_in_recovery.erase(bid);
+        sent_ready.erase(bid);
+        send_receive_time.erase(bid);
+        bid_to_latency.erase(bid);
+        bid_to_observation.erase(bid);  // no-op if already moved by schedule_observation_print
+        bid_to_recovery_triggered.erase(bid);
+        messages_received_prior_recovery.erase(bid);
+    }
+
+    epoch_to_bids.erase(epoch_bids_it);
 }
 
 void OptiBRB::handle_report(MsgReport &&msg, const PeerNet::conn_t &conn) {
