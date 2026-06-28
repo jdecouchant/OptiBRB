@@ -157,6 +157,12 @@ private:
 
     void prepareObservations(const MsgKey& msg_key);
 
+    // Erases all per-bid protocol state immediately after delivery.
+    // Does NOT erase bid_to_latency, bid_to_observation, or bid_to_recovery_triggered
+    // (those are read at the epoch boundary by print_epoch_latency /
+    // schedule_observation_print and cleaned up in gc_epoch).
+    void release_bid_protocol_state(const std::string& bid);
+
 public:
     OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, bool run_consensus = false, std::vector<optibrb::Peer> clients = {}, int trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD, int send_delay_ms = 0, int slow_delay_ms = 0, int recovery_timeout_s = 5);
     ~OptiBRB();

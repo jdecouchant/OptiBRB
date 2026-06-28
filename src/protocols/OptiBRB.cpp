@@ -474,7 +474,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             std::move(msg.payload.sender),
             std::move(msg.payload.message),
             std::move(msg.payload.committees)));
-    const std::string& broadcast_id = std::get<0>(readies_it->first);
+    const std::string broadcast_id = std::get<0>(readies_it->first);
 
     insert_if_absent(readies_it->second, msg.sender);
     if (was_new_key) {
@@ -569,6 +569,8 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
             prepareObservations(readies_it->first);
         }
+
+        release_bid_protocol_state(broadcast_id);
 
         if (delivered_messages.size() % this->trigger_threshold == 0) {
             print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency, this->trigger_threshold);
@@ -715,10 +717,19 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
         auto first_send_it = first_received_send_per_bid.find(broadcast_id);
 
         // If no SEND was previously received, then this process MUST not send
-        // any echoes.
-        if (first_send_it == first_received_send_per_bid.end()) {
-            LOG_DEBUG(this->logger, "For broadcast id {}, no SEND message was previously received.", broadcast_id);
-            return;
+        // any echoes.  first_received_send_per_bid is moved to a GC thread at
+        // each epoch boundary, so fall back to delivered_payload_by_bid for
+        // bids that were delivered before recovery fired.
+        const Payload* payload_ptr = nullptr;
+        if (first_send_it != first_received_send_per_bid.end()) {
+            payload_ptr = &first_send_it->second;
+        } else {
+            auto delivered_it = delivered_payload_by_bid.find(broadcast_id);
+            if (delivered_it == delivered_payload_by_bid.end()) {
+                LOG_DEBUG(this->logger, "For broadcast id {}, no SEND message was previously received.", broadcast_id);
+                return;
+            }
+            payload_ptr = &delivered_it->second;
         }
 
         // Once we confirmed that a SEND message was received for this broadcast
@@ -726,7 +737,7 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
         sent_echoes_in_recovery.insert(broadcast_id);
 
         // Reuse the Payload we stored when we first received the SEND.
-        const Payload& current_payload = first_send_it->second;
+        const Payload& current_payload = *payload_ptr;
         MsgEcho echo_message(this->id, current_payload);
 
         const uint64_t s_echo_rec = current_payload.committees.s_echo_rec;
@@ -1146,59 +1157,47 @@ void OptiBRB::schedule_observation_print(int epoch) {
     });
 }
 
+void OptiBRB::release_bid_protocol_state(const std::string& bid) {
+    if (auto it = bid_to_echo_keys.find(bid); it != bid_to_echo_keys.end()) {
+        received_echos.erase(it->second);
+        bid_to_echo_keys.erase(it);
+    }
+    if (auto it = bid_to_q_echo_keys.find(bid); it != bid_to_q_echo_keys.end()) {
+        received_q_echos.erase(it->second);
+        bid_to_q_echo_keys.erase(it);
+    }
+    if (auto it = bid_to_ready_keys.find(bid); it != bid_to_ready_keys.end()) {
+        received_readies.erase(it->second);
+        bid_to_ready_keys.erase(it);
+    }
+    first_received_send_per_bid.erase(bid);
+    first_received_message_per_bid.erase(bid);
+    sent_echo.erase(bid);
+    sent_echoes_in_recovery.erase(bid);
+    sent_q_echo.erase(bid);
+    sent_q_echoes_in_recovery.erase(bid);
+    sent_ready.erase(bid);
+    send_receive_time.erase(bid);
+    messages_received_prior_recovery.erase(bid);
+}
+
 void OptiBRB::gc_epoch(int epoch) {
     auto epoch_bids_it = epoch_to_bids.find(epoch);
     if (epoch_bids_it == epoch_to_bids.end()) return;
 
-    // extract() removes the node from the map in O(1) (no hash — we hold the iterator)
-    // and returns a node_handle the background thread can safely destruct off the event loop.
-    using NodeType = decltype(received_echos)::node_type;
-    auto echo_nodes  = std::make_unique<std::vector<NodeType>>();
-    auto qecho_nodes = std::make_unique<std::vector<NodeType>>();
-    auto ready_nodes = std::make_unique<std::vector<NodeType>>();
-    const auto nbids = epoch_bids_it->second.size();
-    echo_nodes->reserve(nbids);
-    qecho_nodes->reserve(nbids);
-    ready_nodes->reserve(nbids);
+    auto old_latency = std::move(bid_to_latency);
+    bid_to_latency.clear();
+    bid_to_latency.reserve(this->trigger_threshold);
 
     for (const auto& bid : epoch_bids_it->second) {
-        if (auto it = bid_to_echo_keys.find(bid); it != bid_to_echo_keys.end()) {
-            echo_nodes->push_back(received_echos.extract(it->second));
-            bid_to_echo_keys.erase(it);
-        }
-        if (auto it = bid_to_q_echo_keys.find(bid); it != bid_to_q_echo_keys.end()) {
-            qecho_nodes->push_back(received_q_echos.extract(it->second));
-            bid_to_q_echo_keys.erase(it);
-        }
-        if (auto it = bid_to_ready_keys.find(bid); it != bid_to_ready_keys.end()) {
-            ready_nodes->push_back(received_readies.extract(it->second));
-            bid_to_ready_keys.erase(it);
-        }
-        first_received_send_per_bid.erase(bid);
-        first_received_message_per_bid.erase(bid);
-        sent_echo.erase(bid);
-        sent_echoes_in_recovery.erase(bid);
-        sent_q_echo.erase(bid);
-        sent_q_echoes_in_recovery.erase(bid);
-        sent_ready.erase(bid);
-        send_receive_time.erase(bid);
-        bid_to_latency.erase(bid);
-        bid_to_observation.erase(bid);  // no-op: already moved by schedule_observation_print
         bid_to_recovery_triggered.erase(bid);
-        messages_received_prior_recovery.erase(bid);
     }
 
     epoch_to_bids.erase(epoch_bids_it);
 
-    // Hand extracted nodes to a background thread — their destructors (freeing the
-    // MsgKey strings and vectors) run off the event loop. No data race: extract()
-    // already removed each node from the live map before the thread starts.
-    gc_threads_.emplace_back([this, epoch,
-                              en  = std::move(echo_nodes),
-                              qen = std::move(qecho_nodes),
-                              rn  = std::move(ready_nodes)]() mutable {
+    gc_threads_.emplace_back([this, epoch, lm = std::move(old_latency)]() mutable {
         const auto t0 = std::chrono::steady_clock::now();
-        en.reset(); qen.reset(); rn.reset();
+        lm.clear();
         const double dt_ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - t0).count();
         LOG_INFO(this->logger, "[PERF] epoch={} gc_thread_ms={:.2f}", epoch, dt_ms);
