@@ -1172,9 +1172,7 @@ void OptiBRB::release_bid_protocol_state(const std::string& bid) {
     }
     first_received_send_per_bid.erase(bid);
     first_received_message_per_bid.erase(bid);
-    sent_echo.erase(bid);
     sent_echoes_in_recovery.erase(bid);
-    sent_q_echo.erase(bid);
     sent_q_echoes_in_recovery.erase(bid);
     sent_ready.erase(bid);
     send_receive_time.erase(bid);
@@ -1191,6 +1189,8 @@ void OptiBRB::gc_epoch(int epoch) {
 
     for (const auto& bid : epoch_bids_it->second) {
         bid_to_recovery_triggered.erase(bid);
+        sent_echo.erase(bid);
+        sent_q_echo.erase(bid);
     }
 
     epoch_to_bids.erase(epoch_bids_it);

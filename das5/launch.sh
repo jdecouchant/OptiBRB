@@ -13,10 +13,10 @@
 # direct sbatch invocation (n=13 -> 2*13=26 nodes).
 #SBATCH -N 26
 #SBATCH --time=00:30:00
-# Default resource limits (per node). Replica srun steps use 3 CPU / 4 GB;
+# Default resource limits (per node). Replica srun steps use 3 CPU / 8 GB;
 # client srun steps use 1 CPU / 1 GB.  Job-level alloc must be >= replica max.
 #SBATCH --cpus-per-task=3
-#SBATCH --mem=4G
+#SBATCH --mem=8G
 
 set -euo pipefail
 
@@ -243,7 +243,7 @@ for i in $(seq 0 $((N-1))); do
 
     srun \
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
-        --cpus-per-task=3 --mem=4G \
+        --cpus-per-task=3 --mem=8G \
         --chdir="$LOG_DIR" \
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
         "$BINARY" "$NAME" "$MODE" "$NODE_BYZ_TYPE" "$HOST" "$PORT" \
