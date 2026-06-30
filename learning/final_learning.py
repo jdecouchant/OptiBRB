@@ -8,7 +8,7 @@ import time
 import numpy as np
 import xgboost as xgb
 
-from learning.utils import _parse_bool, getObservations, aggregateScoresForTarget, updateDriftDetector, buildTrainingData, setup, committeeGenerator, load_committee_counts, save_committee_counts, record_actual_latencies
+from learning.utils import _parse_bool, getObservations, aggregateScoresForTarget, updateDriftDetector, buildTrainingData, setup, committeeGenerator, record_actual_latencies
 from learning.constants import *
 from learning.entity import LearningArguments, Committee, PerformanceObservation
 from collections import defaultdict
@@ -316,16 +316,6 @@ def make_custom_rng(process: int, current_epoch: int, seed: int):
 
 
 
-def update_group_counts(counts: dict, role_opt: str, role_rec: str,
-                        pairs: list, n: int) -> None:
-    for opt, rec in pairs:
-        for i in range(n):
-            if (opt >> np.uint64(63 - i)) & np.uint64(1):
-                counts[role_opt][i] += 1
-            if (rec >> np.uint64(63 - i)) & np.uint64(1):
-                counts[role_rec][i] += 1
-
-
 def getNextCommittees(
     alpha: np.ndarray,
     beta: np.ndarray,
@@ -337,7 +327,7 @@ def getNextCommittees(
     committees_per_process = {}
     n = learning_args.n
     f = learning_args.f
-    
+
     s_send_opt_size   = int(np.ceil((n + f + 1) / 2))
     s_echo_opt_size   = f + 1
     s_q_echo_opt_size = 2 * f + 1
@@ -351,32 +341,43 @@ def getNextCommittees(
     else:
         eligible = np.ones(n)
 
+    n_eligible = int(eligible.sum())
+    target_send  = (NUM_PHASE_COMMITTEES * s_send_opt_size  / n_eligible) * eligible
+    target_echo  = (NUM_PHASE_COMMITTEES * s_echo_opt_size  / n_eligible) * eligible
+    target_qecho = (NUM_PHASE_COMMITTEES * s_q_echo_opt_size / n_eligible) * eligible
+
     for process in range(n):
-        rng    = make_custom_rng(process, current_epoch, learning_args.seed)
-        counts = load_committee_counts(learning_args.learning_dir, process, n)
+        rng = make_custom_rng(process, current_epoch, learning_args.seed)
+
+        pool_send_counts  = np.zeros(n, dtype=float)
+        pool_echo_counts  = np.zeros(n, dtype=float)
+        pool_qecho_counts = np.zeros(n, dtype=float)
 
         send_pairs, echo_pairs, qecho_pairs = [], [], []
         for _ in range(NUM_PHASE_COMMITTEES):
             theta_hat = rng.beta(alpha, beta)
+            base = theta_hat * updated_latency_scores_per_process
 
-            total = (counts["s_send_opt"] + counts["s_echo_opt"] + counts["s_q_echo_opt"])
-            fairness_weight = 1.0 / (total + 1.0)
+            combined_send  = base * np.maximum(target_send  - pool_send_counts,  0.0)
+            combined_echo  = base * np.maximum(target_echo  - pool_echo_counts,  0.0)
+            combined_qecho = base * np.maximum(target_qecho - pool_qecho_counts, 0.0)
 
-            combined = theta_hat * updated_latency_scores_per_process * fairness_weight * eligible
+            s_send_opt,   s_send_rec   = committeeGenerator(combined_send,  rng, learning_args, s_send_opt_size)
+            s_echo_opt,   s_echo_rec   = committeeGenerator(combined_echo,  rng, learning_args, s_echo_opt_size)
+            s_q_echo_opt, s_q_echo_rec = committeeGenerator(combined_qecho, rng, learning_args, s_q_echo_opt_size)
 
-            s_send_opt, s_send_rec = committeeGenerator(combined, rng, learning_args, s_send_opt_size)
-            s_echo_opt, s_echo_rec = committeeGenerator(combined, rng, learning_args, s_echo_opt_size)
-            s_q_echo_opt, s_q_echo_rec = committeeGenerator(combined, rng, learning_args, s_q_echo_opt_size)
+            for i in range(n):
+                if (np.uint64(s_send_opt)   >> np.uint64(63 - i)) & np.uint64(1):
+                    pool_send_counts[i]  += 1
+                if (np.uint64(s_echo_opt)   >> np.uint64(63 - i)) & np.uint64(1):
+                    pool_echo_counts[i]  += 1
+                if (np.uint64(s_q_echo_opt) >> np.uint64(63 - i)) & np.uint64(1):
+                    pool_qecho_counts[i] += 1
 
             send_pairs.append((s_send_opt, s_send_rec))
             echo_pairs.append((s_echo_opt, s_echo_rec))
             qecho_pairs.append((s_q_echo_opt, s_q_echo_rec))
 
-            update_group_counts(counts, "s_send_opt",   "s_send_rec",   [(s_send_opt, s_send_rec)], n)
-            update_group_counts(counts, "s_echo_opt",   "s_echo_rec",   [(s_echo_opt, s_echo_rec)], n)
-            update_group_counts(counts, "s_q_echo_opt", "s_q_echo_rec", [(s_q_echo_opt, s_q_echo_rec)], n)
-
-        save_committee_counts(learning_args.learning_dir, process, n, counts)
         committees_per_process[process] = (send_pairs, echo_pairs, qecho_pairs)
 
     return committees_per_process
