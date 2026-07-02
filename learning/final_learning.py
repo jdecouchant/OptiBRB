@@ -17,12 +17,13 @@ INCREMENTAL_STATE_FILE = "incremental_state.npz"
 
 
 def load_incremental_state(learning_dir: str, n: int):
-    """Load persisted alpha/beta/latency_scores from a previous run.
+    """Load persisted alpha/beta/latency_scores/eligible from a previous run.
 
-    Returns (alpha, beta, latency_scores, last_epoch) or None if no valid
-    state exists (first run or state was deleted/corrupted).
+    Returns (alpha, beta, latency_scores, eligible, last_epoch) or None if no
+    valid state exists (first run, state was deleted/corrupted, or predates
+    the eligible-matrix field).
 
-    alpha, beta, latency_scores are (n, n) arrays — one row per process.
+    alpha, beta, latency_scores, eligible are (n, n) arrays — one row per process.
     """
     path = os.path.join(learning_dir, INCREMENTAL_STATE_FILE)
     if not os.path.exists(path):
@@ -32,26 +33,27 @@ def load_incremental_state(learning_dir: str, n: int):
         alpha          = data["alpha"]
         beta           = data["beta"]
         latency_scores = data["latency_scores"]
+        eligible       = data["eligible"]
         last_epoch     = int(data["last_processed_epoch"])
-        if alpha.shape != (n, n) or beta.shape != (n, n) or latency_scores.shape != (n, n):
+        if alpha.shape != (n, n) or beta.shape != (n, n) or latency_scores.shape != (n, n) or eligible.shape != (n, n):
             print(
                 f"[incremental] state shape {alpha.shape} but expected ({n},{n}); starting fresh",
                 file=sys.stderr,
             )
             return None
-        return alpha, beta, latency_scores, last_epoch
+        return alpha, beta, latency_scores, eligible, last_epoch
     except Exception as e:
         print(f"[incremental] could not load state ({e}); starting fresh", file=sys.stderr)
         return None
 
 
-def save_incremental_state(learning_dir: str, alpha: np.ndarray, beta: np.ndarray, latency_scores: np.ndarray, epoch: int) -> None:
+def save_incremental_state(learning_dir: str, alpha: np.ndarray, beta: np.ndarray, latency_scores: np.ndarray, eligible: np.ndarray, epoch: int) -> None:
     path     = os.path.join(learning_dir, INCREMENTAL_STATE_FILE)
     tmp_base = os.path.join(learning_dir, "incremental_state.tmp")
     # np.savez appends .npz when the name doesn't end with it, so write to
     # tmp_base (no extension) and then rename tmp_base.npz → path.
     np.savez(tmp_base, alpha=alpha, beta=beta, latency_scores=latency_scores,
-             last_processed_epoch=np.array(epoch))
+             eligible=eligible, last_processed_epoch=np.array(epoch))
     os.replace(tmp_base + ".npz", path)
 
 
@@ -328,11 +330,23 @@ def getNextCommittees(
     learning_args: LearningArguments,
     current_epoch: int,
     updated_latency_scores_per_process: np.ndarray,
-) -> dict[int, tuple[list, list, list]]:
+    previous_eligible: np.ndarray,
+) -> tuple[dict[int, tuple[list, list, list]], np.ndarray]:
     """Generate committees for each process using that process's own reputation row.
 
-    alpha, beta, updated_latency_scores_per_process are all (n, n) arrays;
-    row i holds the reputation/latency scores as seen by process i.
+    alpha, beta, updated_latency_scores_per_process, previous_eligible are all
+    (n, n) arrays; row i holds the reputation/latency/eligibility scores as
+    seen by process i.
+
+    Eligibility uses hysteresis: a currently-eligible target only drops out
+    once its score falls below REPUTATION_EXCLUSION_THRESHOLD, while a
+    currently-ineligible target must climb back above the higher
+    REPUTATION_REENTRY_THRESHOLD to re-enter. This prevents a target whose
+    mu_times_latency sits near the boundary from flapping in and out of
+    committees every epoch on single-epoch noise.
+
+    Returns (committees_per_process, updated_eligible) so the caller can
+    persist updated_eligible as next epoch's previous_eligible.
     """
     committees_per_process = {}
     n = learning_args.n
@@ -342,21 +356,27 @@ def getNextCommittees(
     s_echo_opt_size   = f + 1
     s_q_echo_opt_size = 2 * f + 1
 
+    updated_eligible = np.ones((n, n), dtype=float)
+
     for process in range(n):
         alpha_p         = alpha[process]
         beta_p          = beta[process]
         latency_scores_p = updated_latency_scores_per_process[process]
+        was_eligible_p   = previous_eligible[process].astype(bool)
 
         mu = alpha_p / (alpha_p + beta_p)
         mu_times_latency = mu * latency_scores_p
 
         if current_epoch >= learning_args.bootstrapping_threshold:
-            eligible = (mu_times_latency >= REPUTATION_EXCLUSION_THRESHOLD).astype(float)
+            stays_eligible  = mu_times_latency >= REPUTATION_EXCLUSION_THRESHOLD
+            regains_eligible = mu_times_latency >= REPUTATION_REENTRY_THRESHOLD
+            eligible = np.where(was_eligible_p, stays_eligible, regains_eligible).astype(float)
             if eligible.sum() < n - f:
                 eligible = np.ones(n)
         else:
             eligible = np.ones(n)
 
+        updated_eligible[process] = eligible
         n_eligible = int(eligible.sum())
         target_send  = (NUM_PHASE_COMMITTEES * s_send_opt_size  / n_eligible) * eligible
         target_echo  = (NUM_PHASE_COMMITTEES * s_echo_opt_size  / n_eligible) * eligible
@@ -395,7 +415,7 @@ def getNextCommittees(
 
         committees_per_process[process] = (send_pairs, echo_pairs, qecho_pairs)
 
-    return committees_per_process
+    return committees_per_process, updated_eligible
 
 
 def writeCommitteeFiles(
@@ -472,14 +492,21 @@ def main(argv: list[str]) -> int:
             beta_matrix          = np.tile(row_beta,    (args.n, 1))
             latency_score_matrix = np.tile(row_latency, (args.n, 1))
             # Pass bootstrapping_threshold as the epoch so the eligibility filter is active immediately.
-            next_committees_per_process = getNextCommittees(alpha_matrix, beta_matrix, None, learning_args, args.bootstrapping_threshold, latency_score_matrix)
+            initial_eligible = np.ones((args.n, args.n), dtype=float)
+            next_committees_per_process, updated_eligible = getNextCommittees(
+                alpha_matrix, beta_matrix, None, learning_args, args.bootstrapping_threshold,
+                latency_score_matrix, initial_eligible,
+            )
             writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n, first_epoch=True)
-            save_incremental_state(args.learning_dir, alpha_matrix, beta_matrix, latency_score_matrix, -1)
+            save_incremental_state(args.learning_dir, alpha_matrix, beta_matrix, latency_score_matrix, updated_eligible, -1)
             print(f"[first_epoch] Saved seeded incremental state (last_processed_epoch=-1).")
         else:
             uniform_row    = np.ones(args.n, dtype=float)
             uniform_matrix = np.tile(uniform_row, (args.n, 1))
-            next_committees_per_process = getNextCommittees(uniform_matrix, uniform_matrix, None, learning_args, 0, uniform_matrix)
+            initial_eligible = np.ones((args.n, args.n), dtype=float)
+            next_committees_per_process, _ = getNextCommittees(
+                uniform_matrix, uniform_matrix, None, learning_args, 0, uniform_matrix, initial_eligible,
+            )
             writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n, first_epoch=True)
         elapsed = time.perf_counter() - t_start
         print(f"[Timing] Script completed in {elapsed:.3f}s")
@@ -489,11 +516,11 @@ def main(argv: list[str]) -> int:
     # read / process the new epoch's files rather than all history.
     incremental = load_incremental_state(args.learning_dir, args.n)
     if incremental is not None:
-        saved_alpha, saved_beta, saved_latency_scores, last_epoch = incremental
+        saved_alpha, saved_beta, saved_latency_scores, saved_eligible, last_epoch = incremental
         min_epoch = last_epoch + 1
         print(f"[incremental] resuming from epoch {last_epoch}; loading epoch(s) >= {min_epoch}")
     else:
-        saved_alpha = saved_beta = saved_latency_scores = None
+        saved_alpha = saved_beta = saved_latency_scores = saved_eligible = None
         min_epoch = 0
         print("[incremental] no prior state found; processing all epochs")
 
@@ -522,17 +549,10 @@ def main(argv: list[str]) -> int:
             learning_args, behavior_observations_i,
             initial_alpha=init_alpha_i, initial_beta=init_beta_i,
         )
-        mu_i = alpha_i / (alpha_i + beta_i)
-        print(f"[per-process] process-{process_id}: mu (reputation) after update:")
-        for j, m in enumerate(mu_i):
-            print(f"  node-{j}: {m:.4f}")
 
         latency_scores_i, raw_latency_i = updateLatencyScore(
             learning_args, behavior_observations_i, initial_scores=init_latency_i,
         )
-        print(f"[per-process] process-{process_id}: normalized latency scores after update:")
-        for j, s in enumerate(latency_scores_i):
-            print(f"  node-{j}: {s:.4f}")
 
         updated_alpha_rows.append(alpha_i)
         updated_beta_rows.append(beta_i)
@@ -561,14 +581,16 @@ def main(argv: list[str]) -> int:
     updated_performance_model_per_process = None
     # updated_performance_model_per_process = updatePerformanceModel(learning_args, performance_observations)
 
-    next_committees_per_process = getNextCommittees(
+    previous_eligible = saved_eligible if saved_eligible is not None else np.ones((args.n, args.n), dtype=float)
+
+    next_committees_per_process, updated_eligible = getNextCommittees(
         updated_alpha, updated_beta, updated_performance_model_per_process,
-        learning_args, current_epoch, updated_latency_scores,
+        learning_args, current_epoch, updated_latency_scores, previous_eligible,
     )
 
     writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n)
 
-    save_incremental_state(args.learning_dir, updated_alpha, updated_beta, raw_latency_scores, current_epoch)
+    save_incremental_state(args.learning_dir, updated_alpha, updated_beta, raw_latency_scores, updated_eligible, current_epoch)
     print(f"[incremental] saved state for epoch {current_epoch}")
 
     elapsed = time.perf_counter() - t_start
