@@ -195,9 +195,9 @@ def updateLatencyScore(learning_args: LearningArguments, behavior_observations: 
     if max_score > 0:
         scores = scores / max_score
 
-    print("[LatencyScore] Final normalized latency scores per process:")
-    for i, s in enumerate(scores):
-        print(f"  node-{i}: {s:.4f}")
+    # print("[LatencyScore] Final normalized latency scores per process:")
+    # for i, s in enumerate(scores):
+    #     print(f"  node-{i}: {s:.4f}")
 
     return scores, raw_scores
 
@@ -348,9 +348,10 @@ def getNextCommittees(
         latency_scores_p = updated_latency_scores_per_process[process]
 
         mu = alpha_p / (alpha_p + beta_p)
+        mu_times_latency = mu * latency_scores_p
 
         if current_epoch >= learning_args.bootstrapping_threshold:
-            eligible = (mu >= REPUTATION_EXCLUSION_THRESHOLD).astype(float)
+            eligible = (mu_times_latency >= REPUTATION_EXCLUSION_THRESHOLD).astype(float)
             if eligible.sum() < n - f:
                 eligible = np.ones(n)
         else:
