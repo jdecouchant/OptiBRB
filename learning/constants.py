@@ -27,7 +27,7 @@ DRIFT_COOLDOWN_EPOCHS = 5
 LAMBDA_DECAY = 0.9
 LAMBDA_IDLE = 0.98
 
-SELECTED_PROCESSES_FILE = "selected_processes.csv"
+SELECTED_PROCESSES_FILE = "selected_processes_{process_id}.csv"
 
 NUM_CANDIDATES = 100
 BETA_PRIOR_0 = 1.0

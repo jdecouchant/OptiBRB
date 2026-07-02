@@ -8,7 +8,7 @@ import time
 import numpy as np
 import xgboost as xgb
 
-from learning.utils import _parse_bool, getObservations, aggregateScoresForTarget, updateDriftDetector, buildTrainingData, setup, committeeGenerator, record_actual_latencies
+from learning.utils import _parse_bool, getObservations, getEpochFiles, getBehaviorObservationsForProcess, aggregateScoresForTarget, updateDriftDetector, buildTrainingData, setup, committeeGenerator, record_actual_latencies
 from learning.constants import *
 from learning.entity import LearningArguments, Committee, PerformanceObservation
 from collections import defaultdict
@@ -21,6 +21,8 @@ def load_incremental_state(learning_dir: str, n: int):
 
     Returns (alpha, beta, latency_scores, last_epoch) or None if no valid
     state exists (first run or state was deleted/corrupted).
+
+    alpha, beta, latency_scores are (n, n) arrays — one row per process.
     """
     path = os.path.join(learning_dir, INCREMENTAL_STATE_FILE)
     if not os.path.exists(path):
@@ -31,8 +33,11 @@ def load_incremental_state(learning_dir: str, n: int):
         beta           = data["beta"]
         latency_scores = data["latency_scores"]
         last_epoch     = int(data["last_processed_epoch"])
-        if len(alpha) != n or len(beta) != n or len(latency_scores) != n:
-            print(f"[incremental] state has n={len(alpha)} but expected n={n}; starting fresh", file=sys.stderr)
+        if alpha.shape != (n, n) or beta.shape != (n, n) or latency_scores.shape != (n, n):
+            print(
+                f"[incremental] state shape {alpha.shape} but expected ({n},{n}); starting fresh",
+                file=sys.stderr,
+            )
             return None
         return alpha, beta, latency_scores, last_epoch
     except Exception as e:
@@ -322,8 +327,13 @@ def getNextCommittees(
     performance_model_per_process,
     learning_args: LearningArguments,
     current_epoch: int,
-    updated_latency_scores_per_process: np.ndarray
+    updated_latency_scores_per_process: np.ndarray,
 ) -> dict[int, tuple[list, list, list]]:
+    """Generate committees for each process using that process's own reputation row.
+
+    alpha, beta, updated_latency_scores_per_process are all (n, n) arrays;
+    row i holds the reputation/latency scores as seen by process i.
+    """
     committees_per_process = {}
     n = learning_args.n
     f = learning_args.f
@@ -332,21 +342,25 @@ def getNextCommittees(
     s_echo_opt_size   = f + 1
     s_q_echo_opt_size = 2 * f + 1
 
-    mu = alpha / (alpha + beta)
-
-    if current_epoch >= learning_args.bootstrapping_threshold:
-        eligible = (mu >= REPUTATION_EXCLUSION_THRESHOLD).astype(float)
-        if eligible.sum() < n - learning_args.f:
-            eligible = np.ones(n)
-    else:
-        eligible = np.ones(n)
-
-    n_eligible = int(eligible.sum())
-    target_send  = (NUM_PHASE_COMMITTEES * s_send_opt_size  / n_eligible) * eligible
-    target_echo  = (NUM_PHASE_COMMITTEES * s_echo_opt_size  / n_eligible) * eligible
-    target_qecho = (NUM_PHASE_COMMITTEES * s_q_echo_opt_size / n_eligible) * eligible
-
     for process in range(n):
+        alpha_p         = alpha[process]
+        beta_p          = beta[process]
+        latency_scores_p = updated_latency_scores_per_process[process]
+
+        mu = alpha_p / (alpha_p + beta_p)
+
+        if current_epoch >= learning_args.bootstrapping_threshold:
+            eligible = (mu >= REPUTATION_EXCLUSION_THRESHOLD).astype(float)
+            if eligible.sum() < n - f:
+                eligible = np.ones(n)
+        else:
+            eligible = np.ones(n)
+
+        n_eligible = int(eligible.sum())
+        target_send  = (NUM_PHASE_COMMITTEES * s_send_opt_size  / n_eligible) * eligible
+        target_echo  = (NUM_PHASE_COMMITTEES * s_echo_opt_size  / n_eligible) * eligible
+        target_qecho = (NUM_PHASE_COMMITTEES * s_q_echo_opt_size / n_eligible) * eligible
+
         rng = make_custom_rng(process, current_epoch, learning_args.seed)
 
         pool_send_counts  = np.zeros(n, dtype=float)
@@ -355,8 +369,8 @@ def getNextCommittees(
 
         send_pairs, echo_pairs, qecho_pairs = [], [], []
         for _ in range(NUM_PHASE_COMMITTEES):
-            theta_hat = rng.beta(alpha, beta)
-            base = theta_hat * updated_latency_scores_per_process
+            theta_hat = rng.beta(alpha_p, beta_p)
+            base = theta_hat * latency_scores_p
 
             combined_send  = base * np.maximum(target_send  - pool_send_counts,  0.0)
             combined_echo  = base * np.maximum(target_echo  - pool_echo_counts,  0.0)
@@ -446,20 +460,25 @@ def main(argv: list[str]) -> int:
                 return 1
             scores = np.clip(np.array(scores, dtype=float), 0.0, 1.0)
             K = args.reputation_concentration
-            alpha = 1.0 + K * scores
-            beta  = 1.0 + K * (1.0 - scores)
-            latency_scores = scores.copy()
+            row_alpha = 1.0 + K * scores
+            row_beta  = 1.0 + K * (1.0 - scores)
+            row_latency = scores.copy()
             print(f"[first_epoch] Seeded reputation from --initial_reputation (concentration={K}):")
-            for i, (a, b, s) in enumerate(zip(alpha, beta, scores)):
+            for i, (a, b, s) in enumerate(zip(row_alpha, row_beta, scores)):
                 print(f"  node-{i}: score={s:.3f}  alpha={a:.2f}  beta={b:.2f}  mu={a/(a+b):.3f}")
+            # Broadcast identical row to every process (all processes start with the same prior).
+            alpha_matrix         = np.tile(row_alpha,   (args.n, 1))
+            beta_matrix          = np.tile(row_beta,    (args.n, 1))
+            latency_score_matrix = np.tile(row_latency, (args.n, 1))
             # Pass bootstrapping_threshold as the epoch so the eligibility filter is active immediately.
-            next_committees_per_process = getNextCommittees(alpha, beta, None, learning_args, args.bootstrapping_threshold, latency_scores)
+            next_committees_per_process = getNextCommittees(alpha_matrix, beta_matrix, None, learning_args, args.bootstrapping_threshold, latency_score_matrix)
             writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n, first_epoch=True)
-            save_incremental_state(args.learning_dir, alpha, beta, latency_scores, -1)
+            save_incremental_state(args.learning_dir, alpha_matrix, beta_matrix, latency_score_matrix, -1)
             print(f"[first_epoch] Saved seeded incremental state (last_processed_epoch=-1).")
         else:
-            uniform = np.ones(args.n, dtype=float)
-            next_committees_per_process = getNextCommittees(uniform, uniform, None, learning_args, 0, uniform)
+            uniform_row    = np.ones(args.n, dtype=float)
+            uniform_matrix = np.tile(uniform_row, (args.n, 1))
+            next_committees_per_process = getNextCommittees(uniform_matrix, uniform_matrix, None, learning_args, 0, uniform_matrix)
             writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n, first_epoch=True)
         elapsed = time.perf_counter() - t_start
         print(f"[Timing] Script completed in {elapsed:.3f}s")
@@ -477,23 +496,73 @@ def main(argv: list[str]) -> int:
         min_epoch = 0
         print("[incremental] no prior state found; processing all epochs")
 
-    current_epoch, behavior_observations, performance_observations = getObservations(learning_args, min_epoch=min_epoch)
+    current_epoch, epoch_files, performance_observations = getEpochFiles(learning_args, min_epoch=min_epoch)
 
-    updated_alpha, updated_beta = updateReputation(
-        learning_args, behavior_observations,
-        initial_alpha=saved_alpha, initial_beta=saved_beta,
-    )
+    # Per-process reputation and latency update: each process i uses its own
+    # deterministic observer selection, seeded by i.
+    updated_alpha_rows         = []
+    raw_latency_rows           = []
+    updated_latency_score_rows = []
+    updated_beta_rows          = []
+
+    for process_id in range(args.n):
+        behavior_observations_i, selected_map_i = getBehaviorObservationsForProcess(
+            epoch_files, learning_args, process_id, current_epoch,
+        )
+
+        selected_for_current = selected_map_i.get(current_epoch, [])
+        print(f"[per-process] process-{process_id}: observers for epoch {current_epoch}: {selected_for_current}")
+
+        init_alpha_i   = saved_alpha[process_id]         if saved_alpha         is not None else None
+        init_beta_i    = saved_beta[process_id]          if saved_beta          is not None else None
+        init_latency_i = saved_latency_scores[process_id] if saved_latency_scores is not None else None
+
+        alpha_i, beta_i = updateReputation(
+            learning_args, behavior_observations_i,
+            initial_alpha=init_alpha_i, initial_beta=init_beta_i,
+        )
+        mu_i = alpha_i / (alpha_i + beta_i)
+        print(f"[per-process] process-{process_id}: mu (reputation) after update:")
+        for j, m in enumerate(mu_i):
+            print(f"  node-{j}: {m:.4f}")
+
+        latency_scores_i, raw_latency_i = updateLatencyScore(
+            learning_args, behavior_observations_i, initial_scores=init_latency_i,
+        )
+        print(f"[per-process] process-{process_id}: normalized latency scores after update:")
+        for j, s in enumerate(latency_scores_i):
+            print(f"  node-{j}: {s:.4f}")
+
+        updated_alpha_rows.append(alpha_i)
+        updated_beta_rows.append(beta_i)
+        updated_latency_score_rows.append(latency_scores_i)
+        raw_latency_rows.append(raw_latency_i)
+
+    updated_alpha         = np.array(updated_alpha_rows)          # (n, n)
+    updated_beta          = np.array(updated_beta_rows)           # (n, n)
+    updated_latency_scores = np.array(updated_latency_score_rows) # (n, n)
+    raw_latency_scores    = np.array(raw_latency_rows)            # (n, n)
+
+    # Cross-process summary: how each process sees every node.
+    mu_matrix = updated_alpha / (updated_alpha + updated_beta)
+    node_header = "  ".join(f"node-{j:>2}" for j in range(args.n))
+    print(f"\n[summary] Reputation (mu) matrix [row=observer, col=target] at epoch {current_epoch}:")
+    print(f"          {node_header}")
+    for i in range(args.n):
+        row_str = "  ".join(f"{mu_matrix[i, j]:7.4f}" for j in range(args.n))
+        print(f"  proc-{i}: {row_str}")
+    print(f"\n[summary] Latency score matrix [row=observer, col=target] at epoch {current_epoch}:")
+    print(f"          {node_header}")
+    for i in range(args.n):
+        row_str = "  ".join(f"{updated_latency_scores[i, j]:7.4f}" for j in range(args.n))
+        print(f"  proc-{i}: {row_str}")
 
     updated_performance_model_per_process = None
     # updated_performance_model_per_process = updatePerformanceModel(learning_args, performance_observations)
 
-    updated_latency_scores_per_process, raw_latency_scores = updateLatencyScore(
-        learning_args, behavior_observations, initial_scores=saved_latency_scores,
-    )
-
     next_committees_per_process = getNextCommittees(
         updated_alpha, updated_beta, updated_performance_model_per_process,
-        learning_args, current_epoch, updated_latency_scores_per_process,
+        learning_args, current_epoch, updated_latency_scores,
     )
 
     writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n)

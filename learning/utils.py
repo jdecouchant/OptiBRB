@@ -261,12 +261,12 @@ def hash_seed(*parts) -> int:
     return int.from_bytes(h, "big")
 
 
-def _selected_processes_path(learning_dir: str) -> str:
-    return os.path.join(learning_dir, SELECTED_PROCESSES_FILE)
+def _selected_processes_path(learning_dir: str, process_id: int) -> str:
+    return os.path.join(learning_dir, SELECTED_PROCESSES_FILE.format(process_id=process_id))
 
 
-def _read_selected_processes(learning_dir: str) -> dict[int, list[int]]:
-    path = _selected_processes_path(learning_dir)
+def _read_selected_processes(learning_dir: str, process_id: int) -> dict[int, list[int]]:
+    path = _selected_processes_path(learning_dir, process_id)
     out: dict[int, list[int]] = {}
     if not os.path.exists(path):
         return out
@@ -282,8 +282,8 @@ def _read_selected_processes(learning_dir: str) -> dict[int, list[int]]:
     return out
 
 
-def _write_selected_processes(learning_dir: str, mapping: dict[int, list[int]]) -> None:
-    path = _selected_processes_path(learning_dir)
+def _write_selected_processes(learning_dir: str, process_id: int, mapping: dict[int, list[int]]) -> None:
+    path = _selected_processes_path(learning_dir, process_id)
     tmp = path + ".tmp"
     with open(tmp, "w", newline="") as fh:
         w = csv.writer(fh)
@@ -293,9 +293,9 @@ def _write_selected_processes(learning_dir: str, mapping: dict[int, list[int]]) 
     os.replace(tmp, path)  # atomic on POSIX
 
 
-def _select_processes_for_epoch(epoch: int, learning_args: LearningArguments) -> list[int]:
-    """Deterministically pick N-F process indices in [0, N-1] for this epoch."""
-    rng = np.random.default_rng(hash_seed(learning_args.seed, epoch, "selected_processes"))
+def _select_processes_for_epoch(epoch: int, process_id: int, learning_args: LearningArguments) -> list[int]:
+    """Deterministically pick N-F process indices in [0, N-1] for this epoch, seeded by process_id."""
+    rng = np.random.default_rng(hash_seed(learning_args.seed, process_id, epoch, "selected_processes"))
     chosen = rng.choice(learning_args.n, size=learning_args.n - learning_args.f, replace=False)
     return sorted(int(x) for x in chosen)
 
@@ -324,19 +324,53 @@ def get_epoch_files(learning_dir: str, min_epoch: int = 0) -> list[tuple[int, st
     return out
 
 
-def selectProcesses(learning_args: LearningArguments, latest_epoch: int) -> dict[int, list[int]]:
-    previously_selected_processes_per_epoch = _read_selected_processes(learning_args.learning_dir)
-    # Only iterate over epochs not yet in the cache rather than range(0, latest_epoch+1).
+def selectProcesses(learning_args: LearningArguments, latest_epoch: int, process_id: int) -> dict[int, list[int]]:
+    """Return epoch -> selected observer indices for the given process_id.
+
+    Each process deterministically picks its own N-F observers, seeded by its
+    own ID so different processes observe different subsets.
+    """
+    previously_selected_processes_per_epoch = _read_selected_processes(learning_args.learning_dir, process_id)
     last_known = max(previously_selected_processes_per_epoch.keys(), default=-1)
     changed = False
     for epoch in range(last_known + 1, latest_epoch + 1):
-        previously_selected_processes_per_epoch[epoch] = _select_processes_for_epoch(epoch, learning_args)
+        previously_selected_processes_per_epoch[epoch] = _select_processes_for_epoch(epoch, process_id, learning_args)
         changed = True
 
     if changed:
-        _write_selected_processes(learning_args.learning_dir, previously_selected_processes_per_epoch)
+        _write_selected_processes(learning_args.learning_dir, process_id, previously_selected_processes_per_epoch)
 
     return previously_selected_processes_per_epoch
+
+
+def getEpochFiles(learning_args: LearningArguments, min_epoch: int = 0) -> tuple[int, list[tuple[int, str, str, str]], dict[int, dict[int, list[PerformanceObservation]]]]:
+    """Load epoch files and performance observations (shared across all processes).
+
+    Returns (current_epoch, observations_list, performance_observations).
+    Callers then drive the per-process behavior-observation parsing themselves.
+    """
+    observations = get_epoch_files(learning_args.learning_dir, min_epoch=min_epoch)
+    if not observations:
+        raise ValueError(f"no observations found in {learning_args.learning_dir} (min_epoch={min_epoch})")
+
+    current_epoch = observations[-1][0]
+    performance_observations = parse_performance_observations(observations)
+    return current_epoch, observations, performance_observations
+
+
+def getBehaviorObservationsForProcess(
+    observations: list[tuple[int, str, str, str]],
+    learning_args: LearningArguments,
+    process_id: int,
+    current_epoch: int,
+) -> tuple[dict[int, dict[int, dict[int, dict[str, float]]]], dict[int, list[int]]]:
+    """Parse behavior observations using process_id's own selected observer set.
+
+    Returns (behavior_observations, selected_map) so callers can log the
+    selection without triggering a second call to selectProcesses.
+    """
+    selected_map = selectProcesses(learning_args, current_epoch, process_id)
+    return parse_behavior_observations(observations, selected_map, learning_args), selected_map
 
 
 def getObservations(learning_args: LearningArguments, min_epoch: int = 0) -> (int, dict[int, dict[int, dict[int, dict[str, float]]]], dict[int, dict[int, list[PerformanceObservation]]]):
@@ -345,17 +379,13 @@ def getObservations(learning_args: LearningArguments, min_epoch: int = 0) -> (in
 
     Pass min_epoch = last_processed_epoch + 1 when incremental state is
     available so only new epoch files are read from disk.
+
+    Deprecated: use getEpochFiles + getBehaviorObservationsForProcess for
+    per-process observation selection.
     """
-    observations = get_epoch_files(learning_args.learning_dir, min_epoch=min_epoch)
-    if not observations:
-        raise ValueError(f"no observations found in {learning_args.learning_dir} (min_epoch={min_epoch})")
-
-    current_epoch = observations[-1][0] # or the latest epoch
-    selected_processes_per_epoch = selectProcesses(learning_args, current_epoch)
-
+    current_epoch, observations, performance_observations = getEpochFiles(learning_args, min_epoch=min_epoch)
+    selected_processes_per_epoch = selectProcesses(learning_args, current_epoch, process_id=0)
     behavior_observations = parse_behavior_observations(observations, selected_processes_per_epoch, learning_args)
-    performance_observations = parse_performance_observations(observations)
-
     return current_epoch, behavior_observations, performance_observations
 
 
