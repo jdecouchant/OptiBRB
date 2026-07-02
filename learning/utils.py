@@ -494,7 +494,7 @@ def setup(args) -> LearningArguments:
         drift_state_path = os.path.join(args.learning_dir, DRIFT_STATE_FILE)
         drift_state = DriftState.load(args.learning_dir)
 
-    return LearningArguments(args.n, args.f, args.learning_dir, args.window_size, args.seed, args.drift_detection, rng, drift_state, drift_state_path, bootstrapping_threshold=args.bootstrapping_threshold)
+    return LearningArguments(args.n, args.f, args.learning_dir, args.window_size, args.seed, args.drift_detection, rng, drift_state, drift_state_path, bootstrapping_threshold=args.bootstrapping_threshold, exploration_prob=getattr(args, "exploration_prob", 0.03))
 
 
 def processSamplingForCommittee(weights: np.ndarray, rng: np.random.Generator, learning_args: LearningArguments) -> np.ndarray:

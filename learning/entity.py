@@ -78,6 +78,7 @@ class LearningArguments:
     drift_state: DriftState | None
     drift_state_path: str | None
     bootstrapping_threshold: int = 5
+    exploration_prob: float = 0.03
 
 
 @dataclass

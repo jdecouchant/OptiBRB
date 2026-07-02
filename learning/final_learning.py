@@ -375,6 +375,20 @@ def getNextCommittees(
             stays_eligible  = mu_times_latency >= REPUTATION_EXCLUSION_THRESHOLD
             regains_eligible = mu_times_latency >= REPUTATION_REENTRY_THRESHOLD
             eligible = np.where(was_eligible_p, stays_eligible, regains_eligible).astype(float)
+
+            # Epsilon exploration: with small probability, lift the eligibility
+            # gate on an excluded node so it gets assigned to committees again
+            # and re-measured. Nodes we have no recent data on drift toward wide
+            # uncertainty (idle-decay of alpha/beta) and are naturally favored
+            # once un-gated (Thompson sampling + the deficit-based quota), so a
+            # uniform coin per node is enough — no staleness bookkeeping needed.
+            # A dedicated rng stream keeps this independent of the committee
+            # sampling rng created below.
+            if learning_args.exploration_prob > 0:
+                explore_rng = make_custom_rng(process, current_epoch, learning_args.seed + EXPLORATION_SEED_OFFSET)
+                explore = (explore_rng.random(n) < learning_args.exploration_prob).astype(float)
+                eligible = np.maximum(eligible, explore)
+
             if eligible.sum() < n - f:
                 eligible = np.ones(n)
         else:
@@ -464,6 +478,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--drift_detection", type=_parse_bool, default=False)
     parser.add_argument("--bootstrapping_threshold", type=int, default=5,
                         help="epoch at which the reputation eligibility filter activates (default: 5)")
+    parser.add_argument("--exploration_prob", type=float, default=0.03,
+                        help="per-node probability of lifting the eligibility gate on an excluded "
+                             "process each epoch, so it is re-measured (default: 0.03; 0 disables)")
     parser.add_argument("--first_epoch", action="store_true", help="generate epoch-0 committees without any observation data")
     parser.add_argument("--initial_reputation", type=str, default="",
                         help="comma-separated reputation scores (0.0-1.0) for each process; used with --first_epoch "
