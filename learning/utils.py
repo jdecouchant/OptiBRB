@@ -502,7 +502,10 @@ def processSamplingForCommittee(weights: np.ndarray, rng: np.random.Generator, l
     Efaimidis-Spirakis Random Weighted sampling
     '''
     u = rng.random(learning_args.n)
-    keys = np.log(u) / weights
+    # weights can be exactly 0 for excluded/quota-filled processes; log(u)/0 -> -inf,
+    # which is the intended key (sorts them out of the top-k selection below).
+    with np.errstate(divide="ignore"):
+        keys = np.log(u) / weights
     return np.argsort(keys)
 
 

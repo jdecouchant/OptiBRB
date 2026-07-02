@@ -90,7 +90,7 @@ def computeEpochLatencyReferences(epoch_data: dict[int, dict[int, dict[str, floa
     return refs
 
 
-def computeLatencyScore(obs: dict, latency_refs: dict[str, float | None]) -> float:
+def computeLatencyScore(obs: dict, latency_refs: dict[str, float | None]) -> float | None:
     # Each tuple: (latency_key, expected_count_key, reference_latency)
     # The expected_count_key is the number of times the observer expected this node to
     # send in this phase. If the count is > 0 but no latency was measured, the node was
@@ -116,7 +116,9 @@ def computeLatencyScore(obs: dict, latency_refs: dict[str, float | None]) -> flo
             tau = ref * LATENCY_TAU_FACTOR
             sub_scores.append(float(np.exp(-(v - ref) / tau)))
 
-    return float(np.mean(sub_scores)) if sub_scores else 1.0
+    if not sub_scores:
+        return None
+    return float(np.mean(sub_scores))
 
 
 def computeScoreFromObservation(epoch_data: dict[int, dict[int, dict[str, list]]], target: int, observer: int, is_latest_epoch: bool) -> float | None:
@@ -181,6 +183,8 @@ def updateLatencyScore(learning_args: LearningArguments, behavior_observations: 
                     continue
 
                 latency_score = computeLatencyScore(epoch_data[observer][target], latency_refs_for_epoch)
+                if latency_score is None:
+                    continue
                 target_latency_scores_per_observer.append(latency_score)
 
             if len(target_latency_scores_per_observer) < 2 * learning_args.f + 1:
