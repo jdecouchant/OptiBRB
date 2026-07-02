@@ -61,7 +61,10 @@ OptiBRB::OptiBRB(std::string &id,
 
     Q_ = static_cast<int>(std::ceil((n + f + 1) / 2.0));
 
-    // Pre-reserve capacity so stored iterators are never invalidated by rehash.
+    // Pre-reserve capacity as a performance hint (avoids rehashing on the
+    // common path). Correctness no longer depends on this: bid_to_*_keys
+    // stores pointers to elements, which unordered_map guarantees stay valid
+    // across a rehash (only erasing the element invalidates them).
     // Two epochs worth: epoch N entries + epoch N+1 early-arrivals that may accumulate
     // before gc_epoch clears epoch N.
     received_echos.reserve(2 * trigger_threshold);
@@ -152,6 +155,9 @@ OptiBRB::OptiBRB(std::string &id,
         try {
             ByzantineType new_type = parse_byzantine_type(new_type_str);
             this->byzantine_type = new_type;
+            if (new_type == ByzantineType::SLOW) {
+                this->slow_delay_ms = parse_slow_delay_ms(new_type_str);
+            }
             ::remove(switch_file.c_str());
         } catch (const std::invalid_argument& e) {
             LOG_WARNING(this->logger, "[SIGUSR1] invalid type in {}: {}", switch_file, e.what());
@@ -256,7 +262,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     const std::string& bid = std::get<0>(echos_it->first);
 
     if (was_new_echo_key) {
-        bid_to_echo_keys.try_emplace(bid, echos_it);
+        bid_to_echo_keys[bid].push_back(&*echos_it);
     }
 
     insert_if_absent(echos_it->second, msg.sender);
@@ -380,7 +386,7 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     const std::string& bid = std::get<0>(q_echos_it->first);
 
     if (_q_echos_new) {
-        bid_to_q_echo_keys.try_emplace(bid, q_echos_it);
+        bid_to_q_echo_keys[bid].push_back(&*q_echos_it);
     }
 
     insert_if_absent(q_echos_it->second, msg.sender);
@@ -471,10 +477,11 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 
     insert_if_absent(readies_it->second, msg.sender);
     if (was_new_key) {
-        // Under non-equivocation there is exactly one MsgKey per bid; the first
-        // try_emplace wins and equivocating keys are silently ignored here. A
-        // future equivocation-detection pass would track them separately.
-        bid_to_ready_keys.try_emplace(broadcast_id, readies_it);
+        // Under non-equivocation there is exactly one MsgKey per bid. An
+        // equivocating sender can cause a second (or third) try_emplace to
+        // succeed with different content — track every such key so it can be
+        // erased at delivery time instead of leaking for the process's lifetime.
+        bid_to_ready_keys[broadcast_id].push_back(&*readies_it);
     }
 
     // Keep track of the first message received during this broadcast_id.
@@ -1143,15 +1150,21 @@ void OptiBRB::schedule_observation_print(int epoch) {
 
 void OptiBRB::release_bid_protocol_state(const std::string& bid) {
     if (auto it = bid_to_echo_keys.find(bid); it != bid_to_echo_keys.end()) {
-        received_echos.erase(it->second);
+        for (const auto* entry : it->second) {
+            received_echos.erase(entry->first);
+        }
         bid_to_echo_keys.erase(it);
     }
     if (auto it = bid_to_q_echo_keys.find(bid); it != bid_to_q_echo_keys.end()) {
-        received_q_echos.erase(it->second);
+        for (const auto* entry : it->second) {
+            received_q_echos.erase(entry->first);
+        }
         bid_to_q_echo_keys.erase(it);
     }
     if (auto it = bid_to_ready_keys.find(bid); it != bid_to_ready_keys.end()) {
-        received_readies.erase(it->second);
+        for (const auto* entry : it->second) {
+            received_readies.erase(entry->first);
+        }
         bid_to_ready_keys.erase(it);
     }
     first_received_send_per_bid.erase(bid);
@@ -1300,13 +1313,21 @@ void OptiBRB::try_amplify_ready(const std::string& target_broadcast_id) {
         return;
     }
 
-    auto readies_it = bid_it->second;  // stored iterator — valid while within epoch
-    const MsgKey& key = readies_it->first;
-
-    const bool ready_amplification_quorum_was_NOT_met = (int)readies_it->second.size() < f + 1;
-    if (ready_amplification_quorum_was_NOT_met) {
+    // Normally exactly one MsgKey exists per bid. Under equivocation there can
+    // be more than one, but Bracha's quorum-intersection argument guarantees
+    // at most one of them can ever collect f+1 unique READY senders — find it.
+    const MsgMapEntry* amplified_entry = nullptr;
+    for (const auto* entry : bid_it->second) {
+        if ((int)entry->second.size() >= f + 1) {
+            amplified_entry = entry;
+            break;
+        }
+    }
+    if (amplified_entry == nullptr) {
         return;
     }
+
+    const MsgKey& key = amplified_entry->first;
 
     sent_ready.insert(target_broadcast_id);
     Payload payload(std::get<1>(key), std::get<2>(key), target_broadcast_id, std::get<3>(key));
@@ -1316,7 +1337,7 @@ void OptiBRB::try_amplify_ready(const std::string& target_broadcast_id) {
     // Do not send READY to processes that sent RECOVER and this process
     // replied with a READY message.
     // To achieve that, we "exclude" those processes from the `all_processes` committee.
-    for (const auto& p : sent_delivered[std::get<0>(readies_it->first)]) {
+    for (const auto& p : sent_delivered[std::get<0>(key)]) {
         const int p_as_int = nodes_names_to_int[p];
         all_processes &= ~(uint64_t{1} << (63 - p_as_int));
     }
@@ -1354,23 +1375,31 @@ void OptiBRB::prepareObservations(const MsgKey& msg_key) {
     const std::string& correct_msg = std::get<2>(msg_key);
 
     auto q_key_it = bid_to_q_echo_keys.find(broadcast_id);
-    if (q_key_it != bid_to_q_echo_keys.end() && std::get<2>(q_key_it->second->first) != correct_msg) {
-        for (const auto& proc : q_key_it->second->second) {
-            if (!nodes_names_to_int.count(proc)) continue;
-            auto& q_echo_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(proc)][int(ObsPhase::OBS_Q_ECHO)];
-            if (q_echo_obs.was_expected) {
-                q_echo_obs.sent_wrong_content = true;
+    if (q_key_it != bid_to_q_echo_keys.end()) {
+        // Check every key observed for this bid, not just the first — an
+        // equivocating sender's wrong-content key is otherwise never flagged.
+        for (const auto* entry : q_key_it->second) {
+            if (std::get<2>(entry->first) == correct_msg) continue;
+            for (const auto& proc : entry->second) {
+                if (!nodes_names_to_int.count(proc)) continue;
+                auto& q_echo_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(proc)][int(ObsPhase::OBS_Q_ECHO)];
+                if (q_echo_obs.was_expected) {
+                    q_echo_obs.sent_wrong_content = true;
+                }
             }
         }
     }
 
     auto r_key_it = bid_to_ready_keys.find(broadcast_id);
-    if (r_key_it != bid_to_ready_keys.end() && std::get<2>(r_key_it->second->first) != correct_msg) {
-        for (const auto& proc : r_key_it->second->second) {
-            if (!nodes_names_to_int.count(proc)) continue;
-            auto& ready_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(proc)][int(ObsPhase::OBS_READY)];
-            if (ready_obs.was_expected) {
-                ready_obs.sent_wrong_content = true;
+    if (r_key_it != bid_to_ready_keys.end()) {
+        for (const auto* entry : r_key_it->second) {
+            if (std::get<2>(entry->first) == correct_msg) continue;
+            for (const auto& proc : entry->second) {
+                if (!nodes_names_to_int.count(proc)) continue;
+                auto& ready_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(proc)][int(ObsPhase::OBS_READY)];
+                if (ready_obs.was_expected) {
+                    ready_obs.sent_wrong_content = true;
+                }
             }
         }
     }

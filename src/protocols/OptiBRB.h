@@ -77,12 +77,18 @@ private:
     std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_echos;
     std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_q_echos;
     std::unordered_map<MsgKey, std::vector<std::string>, MsgKeyHash> received_readies;
-    // Iterator type for the three MsgKey maps above. Stored iterators are valid as long
-    // as no rehash occurs; capacity is pre-reserved in the constructor.
-    using MsgMapIter = decltype(received_echos)::iterator;
-    std::unordered_map<std::string, MsgMapIter> bid_to_ready_keys;
-    std::unordered_map<std::string, MsgMapIter> bid_to_q_echo_keys;
-    std::unordered_map<std::string, MsgMapIter> bid_to_echo_keys;
+    // Pointer to an element of one of the three MsgKey maps above. Unlike an
+    // iterator, a pointer to an element is NOT invalidated by a rehash of the
+    // map (only erasing that element invalidates it) — safe to keep around
+    // across insertions triggered by an equivocating sender creating new keys.
+    using MsgMapEntry = decltype(received_echos)::value_type;
+    // Every distinct MsgKey observed for a bid (normally one; more than one
+    // only when an equivocating sender causes a second try_emplace to succeed
+    // with different content). All entries must be erased together in
+    // release_bid_protocol_state, or the maps above leak the extra key forever.
+    std::unordered_map<std::string, std::vector<MsgMapEntry*>> bid_to_ready_keys;
+    std::unordered_map<std::string, std::vector<MsgMapEntry*>> bid_to_q_echo_keys;
+    std::unordered_map<std::string, std::vector<MsgMapEntry*>> bid_to_echo_keys;
 
     // Received recoveries is keyed only based on the broadcast_id. The other
     // fields can be manipulated by byzantine processes, making honest processes
