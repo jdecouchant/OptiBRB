@@ -544,6 +544,16 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
                 this->id);
             handle_ready(std::move(m), PeerNet::conn_t{});
         });
+
+        // broadcast_to invokes the self-callback SYNCHRONOUSLY (handler.h),
+        // so the nested handle_ready above may have crossed the 2f+1 quorum,
+        // DELIVERED, and run release_bid_protocol_state() — which erases this
+        // bid's received_readies entry, leaving readies_it dangling. If that
+        // happened the delivery work is already done in the nested frame;
+        // bail out before dereferencing readies_it below (use-after-free).
+        if (delivered_payload_by_bid.find(broadcast_id) != delivered_payload_by_bid.end()) {
+            return;
+        }
     }
 
     const bool quorum_for_delivery_was_met = readies_it->second.size() >= 2 * f + 1;
