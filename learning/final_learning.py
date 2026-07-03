@@ -243,7 +243,7 @@ def updateReputation(learning_args: LearningArguments, behavior_observations: di
             aggregated_score = aggregateScoresForTarget(target_scores_per_observer, previous_reputation, learning_args)
             if aggregated_score is None:
                 if epoch == latest_epoch:
-                    print(f"[INFO] Epoch {epoch}, target {target}: No usable evidence for reputation update; drift mean toward 0.5 and widen uncertainty.")
+                    print(f"[INFO] Epoch {epoch}, target {target}: No usable evidence for reputation update. Widen uncertainty.")
 
                 alpha[target] *= LAMBDA_IDLE
                 beta[target] *= LAMBDA_IDLE
@@ -384,10 +384,10 @@ def getNextCommittees(
             # uniform coin per node is enough — no staleness bookkeeping needed.
             # A dedicated rng stream keeps this independent of the committee
             # sampling rng created below.
-            if learning_args.exploration_prob > 0:
-                explore_rng = make_custom_rng(process, current_epoch, learning_args.seed + EXPLORATION_SEED_OFFSET)
-                explore = (explore_rng.random(n) < learning_args.exploration_prob).astype(float)
-                eligible = np.maximum(eligible, explore)
+            # if learning_args.exploration_prob > 0:
+            #     explore_rng = make_custom_rng(process, current_epoch, learning_args.seed + EXPLORATION_SEED_OFFSET)
+            #     explore = (explore_rng.random(n) < learning_args.exploration_prob).astype(float)
+            #     eligible = np.maximum(eligible, explore)
 
             if eligible.sum() < n - f:
                 eligible = np.ones(n)
