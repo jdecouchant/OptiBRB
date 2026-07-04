@@ -313,6 +313,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
                 const uint64_t s_q_echo_rec = std::get<3>(echos_it->first).s_q_echo_rec;
                 if (not_sent_QECHO_in_optimistic_phase_for_bid) {
                     sent_q_echo.insert(bid);
+                    this->sent_q_echo_per_bid.try_emplace(bid, q_echo_message.payload);
 
                     const bool self_in_q_echo_rec = isProcessInCommittee(s_q_echo_rec, this->id_int);
                     broadcast_to(s_q_echo_rec, self_in_q_echo_rec, q_echo_message, [this](MsgQEcho m) {
@@ -338,7 +339,6 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
             // Logic for the OPTIMISTIC PHASE.
             const bool not_sent_q_echo_for_bid = !sent_q_echo.count(bid);
             if (not_sent_q_echo_for_bid) {
-                sent_q_echo.insert(bid);
                 // Construct the Q-ECHO only now that we know we'll actually
                 // broadcast it. Without this guard placement, every ECHO past
                 // the threshold (~Q-1 per bid) wasted a serialize+DataStream
@@ -349,6 +349,9 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
                     std::get<2>(echos_it->first),
                     std::get<0>(echos_it->first),
                     std::get<3>(echos_it->first)));
+                    
+                sent_q_echo.insert(bid);
+                this->sent_q_echo_per_bid.try_emplace(bid, q_echo_message.payload);
 
                 const uint64_t s_q_echo_opt = std::get<3>(echos_it->first).s_q_echo_opt;
                 const bool self_in_q_echo_opt = isProcessInCommittee(s_q_echo_opt, this->id_int);
@@ -580,7 +583,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             prepareObservations(readies_it->first);
         }
 
-        release_bid_protocol_state(broadcast_id);
+        // release_bid_protocol_state(broadcast_id);
 
         if (delivered_messages.size() % this->trigger_threshold == 0) {
             print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency, this->trigger_threshold);
@@ -728,50 +731,75 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
             payload_ptr = &first_send_it->second;
         } else {
             auto delivered_it = delivered_payload_by_bid.find(broadcast_id);
-            if (delivered_it == delivered_payload_by_bid.end()) {
+            if (delivered_it != delivered_payload_by_bid.end()) {
+                payload_ptr = &delivered_it->second;
+            } else {
                 LOG_DEBUG(this->logger, "For broadcast id {}, no SEND message was previously received.", broadcast_id);
-                return;
             }
-            payload_ptr = &delivered_it->second;
         }
 
-        // Once we confirmed that a SEND message was received for this broadcast
-        // id, then we can go ahead and send the echoes during recovery.
-        sent_echoes_in_recovery.insert(broadcast_id);
+        // Send echoes ONLY if this process is in s-send-rec.
+        if (payload_ptr != nullptr && isProcessInCommittee(payload_ptr->committees.s_send_rec, this->id_int)) {
+            sent_echoes_in_recovery.insert(broadcast_id);
 
-        // Reuse the Payload we stored when we first received the SEND.
-        const Payload& current_payload = *payload_ptr;
-        MsgEcho echo_message(this->id, current_payload);
+            // Reuse the Payload we stored when we first received the SEND.
+            const Payload& current_payload = *payload_ptr;
+            MsgEcho echo_message(this->id, current_payload);
 
-        const uint64_t s_echo_rec = current_payload.committees.s_echo_rec;
-        const bool did_send_echo_for_bid = sent_echo.count(broadcast_id);
-        if (!did_send_echo_for_bid) {
-            sent_echo.insert(broadcast_id);
-            // It could happen that this process never received <SEND>. In
-            // original Bracha, if one process BRB-delivers, then all other
-            // (correct) processes will BRB-deliver due to the READY
-            // AMPLIFICATION even if some of those processes never received
-            // <SEND> message. However, we also have READY amplification in this
-            // protocol (only during recovery though), so we technically have
-            // the same behavior as the original Bracha.
-            // (We already verified above that the SEND was received.)
-            const bool self_in_echo_rec = isProcessInCommittee(s_echo_rec, this->id_int);
-            broadcast_to(s_echo_rec, self_in_echo_rec, echo_message, [this](MsgEcho m) {
-                log_send_self(constants::msg_type::ECHO_TYPE,
+            const uint64_t s_echo_rec = current_payload.committees.s_echo_rec;
+            const bool did_send_echo_for_bid = sent_echo.count(broadcast_id);
+            if (!did_send_echo_for_bid) {
+                sent_echo.insert(broadcast_id);
+                // It could happen that this process never received <SEND>. In
+                // original Bracha, if one process BRB-delivers, then all other
+                // (correct) processes will BRB-deliver due to the READY
+                // AMPLIFICATION even if some of those processes never received
+                // <SEND> message. However, we also have READY amplification in this
+                // protocol (only during recovery though), so we technically have
+                // the same behavior as the original Bracha.
+                // (We already verified above that the SEND was received.)
+                const bool self_in_echo_rec = isProcessInCommittee(s_echo_rec, this->id_int);
+                broadcast_to(s_echo_rec, self_in_echo_rec, echo_message, [this](MsgEcho m) {
+                    log_send_self(constants::msg_type::ECHO_TYPE,
+                        m.payload,
+                        this->id);
+                    handle_echo(std::move(m), PeerNet::conn_t{});
+                });
+            } else {
+                // Send ECHO only to S_ECHO_REC \ S_ECHO_OPT.
+                const uint64_t s_echo_opt = current_payload.committees.s_echo_opt;
+                const uint64_t echo_peers_recovery_minus_optimistic = committeeDifference(s_echo_rec, s_echo_opt);
+                const bool self_in_echo_recovery_minus_optimistic = isProcessInCommittee(echo_peers_recovery_minus_optimistic, this->id_int);
+                broadcast_to(echo_peers_recovery_minus_optimistic, self_in_echo_recovery_minus_optimistic, echo_message, [this](MsgEcho m) {
+                    log_send_self(constants::msg_type::ECHO_TYPE,
+                        m.payload,
+                        this->id);
+                    handle_echo(std::move(m), PeerNet::conn_t{});
+                });
+            }
+        }
+    }
+
+    if (recovery_is_enabled_for_bid && sent_q_echo.count(broadcast_id) && !sent_q_echoes_in_recovery.count(broadcast_id)) {
+        sent_q_echoes_in_recovery.insert(broadcast_id);
+        const Payload* q_echo_payload_ptr = nullptr;
+        auto sent_q_echo_it = sent_q_echo_per_bid.find(broadcast_id);
+        if (sent_q_echo_it != sent_q_echo_per_bid.end()) {
+            q_echo_payload_ptr = &sent_q_echo_it->second;
+        }
+
+        if (q_echo_payload_ptr != nullptr) {
+            const Payload& q_echo_current_payload = *q_echo_payload_ptr;
+            MsgQEcho q_echo_message(this->id, q_echo_current_payload);
+            const uint64_t s_q_echo_opt = q_echo_current_payload.committees.s_q_echo_opt;
+            const uint64_t s_q_echo_rec = q_echo_current_payload.committees.s_q_echo_rec;
+            const uint64_t q_echo_peers_recovery_minus_optimistic = committeeDifference(s_q_echo_rec, s_q_echo_opt);
+            const bool self_in_q_echo_recovery_minus_optimistic = isProcessInCommittee(q_echo_peers_recovery_minus_optimistic, this->id_int);
+            broadcast_to(q_echo_peers_recovery_minus_optimistic, self_in_q_echo_recovery_minus_optimistic, q_echo_message, [this](MsgQEcho m) {
+                log_send_self(constants::msg_type::Q_ECHO_TYPE,
                     m.payload,
                     this->id);
-                handle_echo(std::move(m), PeerNet::conn_t{});
-            });
-        } else {
-            // Send ECHO only to S_ECHO_REC \ S_ECHO_OPT.
-            const uint64_t s_echo_opt = current_payload.committees.s_echo_opt;
-            const uint64_t echo_peers_recovery_minus_optimistic = committeeDifference(s_echo_rec, s_echo_opt);
-            const bool self_in_echo_recovery_minus_optimistic = isProcessInCommittee(echo_peers_recovery_minus_optimistic, this->id_int);
-            broadcast_to(echo_peers_recovery_minus_optimistic, self_in_echo_recovery_minus_optimistic, echo_message, [this](MsgEcho m) {
-                log_send_self(constants::msg_type::ECHO_TYPE,
-                    m.payload,
-                    this->id);
-                handle_echo(std::move(m), PeerNet::conn_t{});
+                handle_q_echo(std::move(m), PeerNet::conn_t{});
             });
         }
     }

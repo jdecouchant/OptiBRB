@@ -69,6 +69,7 @@ private:
 
     std::unordered_map<std::string, Payload> first_received_send_per_bid;
     std::unordered_map<std::string, bool> first_received_message_per_bid;
+    std::unordered_map<std::string, Payload> sent_q_echo_per_bid;
 
     std::unordered_set<MsgKey, MsgKeyHash> delivered_messages;
     std::unordered_map<std::string, Payload> delivered_payload_by_bid;
