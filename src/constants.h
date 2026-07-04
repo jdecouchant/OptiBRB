@@ -50,6 +50,12 @@ namespace constants {
 
     constexpr int TRIGGER_CONSENSUS_THRESHOLD = 10; // default; overridden at runtime via argv[11]
     constexpr bool ENABLE_EPOCH_OBSERVATIONS = true;
+    // Fraction of an epoch's delivered bids (by delivery order) to include in
+    // that epoch's observation report. The trailing bids haven't had enough
+    // settling time for slower-but-honest committee members' messages to
+    // arrive before the report is snapshotted, which would otherwise look
+    // like a missed message.
+    constexpr double OBSERVATION_BID_KEEP_FRACTION = 0.6;
 
     constexpr const char* NaN = "nan";
 
@@ -60,7 +66,7 @@ namespace constants {
 
     constexpr double COMMITTEE_POLL_INTERVAL_S = 0.5;
 
-    constexpr int NUM_PHASE_COMMITTEES = 10;
+    constexpr int NUM_PHASE_COMMITTEES = 30;
 }
 
 #endif // CONSTANTS_H

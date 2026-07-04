@@ -1143,19 +1143,34 @@ void OptiBRB::schedule_observation_print(int epoch) {
         snapshot->bids = epoch_bids_it->second;
     }
 
+    // Only report on the first OBSERVATION_BID_KEEP_FRACTION of the epoch's
+    // bids (by delivery order). The trailing bids are snapshotted only
+    // microseconds/milliseconds after delivery, so slower-but-honest
+    // committee members' ECHO/Q-ECHO/READY for them may not have arrived
+    // yet — reporting on them would misclassify a slow honest process as
+    // one that failed to send the expected message.
+    const size_t bids_to_report = static_cast<size_t>(
+        snapshot->bids.size() * constants::OBSERVATION_BID_KEEP_FRACTION);
+
     // Move observation data out of the live maps so gc_epoch doesn't need to
     // find and re-erase them. bid_to_observation.erase(bid) in gc_epoch is
-    // then a no-op for these entries.
-    for (const auto& bid : snapshot->bids) {
+    // then a no-op for these entries. All bids are erased here regardless of
+    // whether they're reported on, so bid_to_observation doesn't leak the
+    // dropped tail.
+    for (size_t i = 0; i < snapshot->bids.size(); i++) {
+        const auto& bid = snapshot->bids[i];
         auto obs_it = bid_to_observation.find(bid);
         if (obs_it != bid_to_observation.end()) {
-            snapshot->observations.emplace(bid, std::move(obs_it->second));
+            if (i < bids_to_report) {
+                snapshot->observations.emplace(bid, std::move(obs_it->second));
+            }
             bid_to_observation.erase(obs_it);
         }
-        if (bid_to_recovery_triggered.count(bid)) {
+        if (i < bids_to_report && bid_to_recovery_triggered.count(bid)) {
             snapshot->recovery_triggered.insert(bid);
         }
     }
+    snapshot->bids.resize(bids_to_report);
 
     obs_print_threads_.emplace_back([this, snapshot]() {
         const auto obs_t0 = std::chrono::steady_clock::now();
