@@ -959,7 +959,7 @@ void OptiBRB::print_epoch_observations_byzantine_lies(const int epoch) {
             avg_ready_latency, echo_jitter, q_echo_jitter, ready_jitter, wrong_content;
 
         // Very good observations for the byzantine processes
-        if (target == "t0-node-1" || target == "t0-node-2" || target == "t0-node-3") {
+        if (target == "node-1" || target == "node-2" || target == "node-3") {
             echo_expected = "100";
             echo_actual = "100";
             q_echo_expected = "100";
@@ -1023,7 +1023,7 @@ void OptiBRB::print_epoch_observations(
     const std::vector<std::string>& bids,
     const std::unordered_map<std::string, BroadcastIdObservation>& observations,
     const std::unordered_set<std::string>& recovery_triggered) {
-    if (constants::BYZANTINE_OBSERVATION_LIES && (this->id == "t0-node-1" || this->id == "t0-node-2" || this->id == "t0-node-3")) {
+    if (constants::BYZANTINE_OBSERVATION_LIES && (this->id == "node-1" || this->id == "node-2" || this->id == "node-3")) {
         print_epoch_observations_byzantine_lies(epoch);
         return;
     }
