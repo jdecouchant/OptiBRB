@@ -142,6 +142,13 @@ private:
     
     void init_broadcast();
     void handle_timeout(const std::string& broadcast_id);
+    // Single entry point into recovery for a bid: performs every recovery
+    // duty exactly once regardless of which trigger fired first (local
+    // timeout sweep, f+1 RECOVER messages, or a delivery that raced ahead
+    // of the sweep).
+    void enter_recovery(const std::string& broadcast_id);
+    void send_recovery_echoes(const std::string& broadcast_id);
+    void send_recovery_q_echoes(const std::string& broadcast_id);
     void process_messages_received_prior_recovery(const std::string& broadcast_id);
     void print_epoch_observations(int epoch,
         const std::vector<std::string>& bids,

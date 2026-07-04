@@ -594,6 +594,21 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             gc_epoch(epoch);
             try_trigger_consensus();
         }
+
+        // A process can deliver via the READY wave moments before its own
+        // recovery timeout sweep fires; handle_timeout then early-returns on
+        // the delivered guard and, if no further RECOVER arrives, this process
+        // would never enter recovery — never draining its deferred ECHO queue
+        // nor sending its recovery Q-ECHO/READY, which observers record as
+        // misbehavior. Re-check the RECOVER quorum that accumulated before
+        // delivery. (Placed last: enter_recovery's synchronous self-callbacks
+        // can rehash the message maps, invalidating readies_it.)
+        auto recoveries_it = received_recoveries.find(broadcast_id);
+        if (recoveries_it != received_recoveries.end() &&
+            (int)recoveries_it->second.size() >= f + 1 &&
+            !recovery_enabled.count(broadcast_id)) {
+            enter_recovery(broadcast_id);
+        }
     }
 
     // If this was the first message received given this broadcast id, then set
@@ -636,55 +651,23 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
     }
 
     auto [recoveries_it, _recoveries_new] = received_recoveries.try_emplace(msg.payload.broadcast_id);
+    // Reference to the key inside the map node: stable across a rehash (only
+    // erasing the node invalidates it), unlike recoveries_it itself.
     const std::string& broadcast_id = recoveries_it->first;
 
     insert_if_absent(recoveries_it->second, msg.sender);
 
-    // Dedup gate: only enter recovery once per bid; the inner work (amplify,
-    // observation, queue drain) is idempotent but expensive, and the
-    // `>= f + 1` threshold otherwise re-fires on every subsequent RECOVER.
-    const bool delivered_message_for_current_broadcast_id =
-        (delivered_payload_by_bid.find(broadcast_id) != delivered_payload_by_bid.end());
-    const bool quorum_to_send_recoveries_was_met = recoveries_it->second.size() >= f + 1;
-    const bool recovery_is_enabled_for_bid = this->recovery_enabled.count(broadcast_id);
-    if ((delivered_message_for_current_broadcast_id && quorum_to_send_recoveries_was_met) && !recovery_is_enabled_for_bid) {
-        this->recovery_enabled.insert(broadcast_id);
-
-        const Payload& delivered_payload = delivered_payload_by_bid.at(broadcast_id);
-        const MsgKey msg_key = std::make_tuple(
-            delivered_payload.broadcast_id,
-            delivered_payload.sender,
-            delivered_payload.message,
-            delivered_payload.committees
-        );
-        if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
-            prepareObservations(msg_key);
-        }
-
-        // In this case, this process should start consuming the messages sent
-        // in recovery by the other processes (e.g., processes in S_ECHO_REC
-        // sending their echoes).
-        this->process_messages_received_prior_recovery(broadcast_id);
-
-        // Ready amplification during recovery protocol.
-        this->try_amplify_ready(broadcast_id);
-
-        // If a process entered RECOVERY, then if no RECOVER was previously
-        // broadcast, broadcast it.
-        const bool did_send_recover = sent_recover.count(broadcast_id);
-        if (!did_send_recover) {
-            sent_recover.insert(broadcast_id);
-            Payload p;
-            p.broadcast_id = broadcast_id;
-            MsgRecover recover_msg_to_recovery_committee(this->id, p, RecoverTag::RECOVERY);
-            uint64_t all_processes = ((uint64_t{1} << this->n) - 1) << (64 - this->n);
-            broadcast_to(all_processes, true, recover_msg_to_recovery_committee, [this](MsgRecover m) {
-                log_send_self(constants::msg_type::RECOVER_TYPE,
-                    m.payload,
-                    this->id);
-                handle_recover(std::move(m), PeerNet::conn_t{});
-            });
-        }
+    // Enter recovery on f+1 RECOVERs regardless of local delivery status:
+    // f+1 messages guarantee at least one correct process initiated recovery,
+    // and every correct process eventually sees the same f+1 RECOVERs, so all
+    // correct processes converge into recovery without waiting for their own
+    // timeout sweep (which can be up to a full sweep interval late — or never
+    // fire at all if the READY wave delivered the bid first).
+    if ((int)recoveries_it->second.size() >= f + 1 && !recovery_enabled.count(broadcast_id)) {
+        enter_recovery(broadcast_id);
+        // enter_recovery broadcasts RECOVER; the synchronous self-callback
+        // re-enters handle_recover and can rehash received_recoveries,
+        // invalidating recoveries_it. Do not use recoveries_it below.
     }
 
     // === FOR OBSERVATION RECORDING ONLY ===
@@ -694,157 +677,219 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
     // the current process expects extra Q-ECHOes or readies from the processes
     // in the recovery committees.
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
-        const bool is_everyone_entering_recovery_mode = recoveries_it->second.size() >= 2 * f + 1;
-        if (delivered_message_for_current_broadcast_id && is_everyone_entering_recovery_mode) {
+        const bool is_everyone_entering_recovery_mode =
+            (int)received_recoveries.at(broadcast_id).size() >= 2 * f + 1;
+        auto delivered_it = delivered_payload_by_bid.find(broadcast_id);
+        if (delivered_it != delivered_payload_by_bid.end() && is_everyone_entering_recovery_mode) {
+            // The observation entry may already be gone (moved out at the
+            // epoch boundary). Only skip the observation bookkeeping in that
+            // case — NOT the protocol duties below.
             auto obs_it = bid_to_observation.find(broadcast_id);
-            if (obs_it == bid_to_observation.end()) {
-                return;
-            }
-            const Payload& delivered_payload = delivered_payload_by_bid.at(broadcast_id);
+            if (obs_it != bid_to_observation.end()) {
+                const Payload& delivered_payload = delivered_it->second;
 
-            const bool self_in_s_q_echo_rec = isProcessInCommittee(delivered_payload.committees.s_q_echo_rec, this->id_int);
-            for (const auto& target : nodes_names) {
-                const int tidx = nodes_names_to_int.at(target);
-                const bool target_in_s_echo_rec = isProcessInCommittee(delivered_payload.committees.s_echo_rec, tidx);
-                if (target_in_s_echo_rec && self_in_s_q_echo_rec) {
-                    obs_it->second.per_node_phase[tidx][int(ObsPhase::OBS_Q_ECHO)].was_expected = true;
-                }
+                const bool self_in_s_q_echo_rec = isProcessInCommittee(delivered_payload.committees.s_q_echo_rec, this->id_int);
+                for (const auto& target : nodes_names) {
+                    const int tidx = nodes_names_to_int.at(target);
+                    const bool target_in_s_echo_rec = isProcessInCommittee(delivered_payload.committees.s_echo_rec, tidx);
+                    if (target_in_s_echo_rec && self_in_s_q_echo_rec) {
+                        obs_it->second.per_node_phase[tidx][int(ObsPhase::OBS_Q_ECHO)].was_expected = true;
+                    }
 
-                const bool target_in_s_q_echo_rec = isProcessInCommittee(delivered_payload.committees.s_q_echo_rec, tidx);
-                if (target_in_s_q_echo_rec) {
-                    obs_it->second.per_node_phase[tidx][int(ObsPhase::OBS_READY)].was_expected = true;
+                    const bool target_in_s_q_echo_rec = isProcessInCommittee(delivered_payload.committees.s_q_echo_rec, tidx);
+                    if (target_in_s_q_echo_rec) {
+                        obs_it->second.per_node_phase[tidx][int(ObsPhase::OBS_READY)].was_expected = true;
+                    }
                 }
             }
         }
     }
 
-    const bool did_send_echoes_in_recovery = sent_echoes_in_recovery.count(broadcast_id);
-    if (recovery_is_enabled_for_bid && !did_send_echoes_in_recovery) {
-        auto first_send_it = first_received_send_per_bid.find(broadcast_id);
+    // The recovery ECHO / Q-ECHO duties run inside enter_recovery(). Retry
+    // them here because their preconditions can become true only later (e.g.,
+    // the SEND payload arrives after recovery entry, or the queue drain at
+    // entry produced the optimistic Q-ECHO). Both helpers are idempotent.
+    if (recovery_enabled.count(broadcast_id)) {
+        send_recovery_echoes(broadcast_id);
+        send_recovery_q_echoes(broadcast_id);
+    }
+}
 
-        // If no SEND was previously received, then this process MUST not send
-        // any echoes.  first_received_send_per_bid is moved to a GC thread at
-        // each epoch boundary, so fall back to delivered_payload_by_bid for
-        // bids that were delivered before recovery fired.
-        const Payload* payload_ptr = nullptr;
-        if (first_send_it != first_received_send_per_bid.end()) {
-            payload_ptr = &first_send_it->second;
+void OptiBRB::enter_recovery(const std::string& broadcast_id) {
+    // Single entry point into recovery. Before this existed, the duties below
+    // were scattered across handle_timeout/handle_recover behind gates that
+    // were read before recovery was enabled, so a process whose delivery beat
+    // its timeout sweep — or that received no further RECOVER after entering —
+    // silently skipped them. Observers then recorded the missing Q-ECHO/READY
+    // against an honest process, dragging honest reputations down whenever
+    // byzantine equivocation forced bids through recovery.
+    if (recovery_enabled.count(broadcast_id)) {
+        return;
+    }
+    recovery_enabled.insert(broadcast_id);
+
+    if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+        auto obs_it = bid_to_observation.find(broadcast_id);
+        if (obs_it != bid_to_observation.end()) {
+            obs_it->second.recovery_triggered = true;
+            bid_to_recovery_triggered.insert(broadcast_id);
+        }
+
+        // If this process already delivered, (re)build the optimistic-committee
+        // expectations from the delivered payload.
+        auto delivered_it = delivered_payload_by_bid.find(broadcast_id);
+        if (delivered_it != delivered_payload_by_bid.end()) {
+            const Payload& delivered_payload = delivered_it->second;
+            prepareObservations(std::make_tuple(
+                delivered_payload.broadcast_id,
+                delivered_payload.sender,
+                delivered_payload.message,
+                delivered_payload.committees));
+        }
+    }
+
+    // Process any echo messages that were queued before recovery was
+    // enabled. Without this, ECHOs from senders outside S_SEND_OPT are held
+    // forever and this process can never reach the echo quorum.
+    this->process_messages_received_prior_recovery(broadcast_id);
+
+    // Recovery duties: (re)send ECHO / Q-ECHO to the recovery committees.
+    send_recovery_echoes(broadcast_id);
+    send_recovery_q_echoes(broadcast_id);
+
+    // Ready amplification during recovery protocol.
+    this->try_amplify_ready(broadcast_id);
+
+    // Broadcast RECOVER once. sent_recover is inserted BEFORE broadcasting:
+    // the self-callback synchronously re-enters handle_recover.
+    if (!sent_recover.count(broadcast_id)) {
+        sent_recover.insert(broadcast_id);
+        Payload p;
+        p.broadcast_id = broadcast_id;
+        MsgRecover recover_msg_to_recovery_committee(this->id, p, RecoverTag::RECOVERY);
+        uint64_t all_processes = ((uint64_t{1} << this->n) - 1) << (64 - this->n);
+        broadcast_to(all_processes, true, recover_msg_to_recovery_committee, [this](MsgRecover m) {
+            log_send_self(constants::msg_type::RECOVER_TYPE,
+                m.payload,
+                this->id);
+            handle_recover(std::move(m), PeerNet::conn_t{});
+        });
+    }
+}
+
+void OptiBRB::send_recovery_echoes(const std::string& broadcast_id) {
+    if (sent_echoes_in_recovery.count(broadcast_id)) {
+        return;
+    }
+
+    auto first_send_it = first_received_send_per_bid.find(broadcast_id);
+
+    // If no SEND was previously received, then this process MUST not send
+    // any echoes.  first_received_send_per_bid is moved to a GC thread at
+    // each epoch boundary, so fall back to delivered_payload_by_bid for
+    // bids that were delivered before recovery fired.
+    const Payload* payload_ptr = nullptr;
+    if (first_send_it != first_received_send_per_bid.end()) {
+        payload_ptr = &first_send_it->second;
+    } else {
+        auto delivered_it = delivered_payload_by_bid.find(broadcast_id);
+        if (delivered_it != delivered_payload_by_bid.end()) {
+            payload_ptr = &delivered_it->second;
         } else {
-            auto delivered_it = delivered_payload_by_bid.find(broadcast_id);
-            if (delivered_it != delivered_payload_by_bid.end()) {
-                payload_ptr = &delivered_it->second;
-            } else {
-                LOG_DEBUG(this->logger, "For broadcast id {}, no SEND message was previously received.", broadcast_id);
-            }
-        }
-
-        // Send echoes ONLY if this process is in s-send-rec.
-        if (payload_ptr != nullptr && isProcessInCommittee(payload_ptr->committees.s_send_rec, this->id_int)) {
-            sent_echoes_in_recovery.insert(broadcast_id);
-
-            // Reuse the Payload we stored when we first received the SEND.
-            const Payload& current_payload = *payload_ptr;
-            MsgEcho echo_message(this->id, current_payload);
-
-            const uint64_t s_echo_rec = current_payload.committees.s_echo_rec;
-            const bool did_send_echo_for_bid = sent_echo.count(broadcast_id);
-            if (!did_send_echo_for_bid) {
-                sent_echo.insert(broadcast_id);
-                // It could happen that this process never received <SEND>. In
-                // original Bracha, if one process BRB-delivers, then all other
-                // (correct) processes will BRB-deliver due to the READY
-                // AMPLIFICATION even if some of those processes never received
-                // <SEND> message. However, we also have READY amplification in this
-                // protocol (only during recovery though), so we technically have
-                // the same behavior as the original Bracha.
-                // (We already verified above that the SEND was received.)
-                const bool self_in_echo_rec = isProcessInCommittee(s_echo_rec, this->id_int);
-                broadcast_to(s_echo_rec, self_in_echo_rec, echo_message, [this](MsgEcho m) {
-                    log_send_self(constants::msg_type::ECHO_TYPE,
-                        m.payload,
-                        this->id);
-                    handle_echo(std::move(m), PeerNet::conn_t{});
-                });
-            } else {
-                // Send ECHO only to S_ECHO_REC \ S_ECHO_OPT.
-                const uint64_t s_echo_opt = current_payload.committees.s_echo_opt;
-                const uint64_t echo_peers_recovery_minus_optimistic = committeeDifference(s_echo_rec, s_echo_opt);
-                const bool self_in_echo_recovery_minus_optimistic = isProcessInCommittee(echo_peers_recovery_minus_optimistic, this->id_int);
-                broadcast_to(echo_peers_recovery_minus_optimistic, self_in_echo_recovery_minus_optimistic, echo_message, [this](MsgEcho m) {
-                    log_send_self(constants::msg_type::ECHO_TYPE,
-                        m.payload,
-                        this->id);
-                    handle_echo(std::move(m), PeerNet::conn_t{});
-                });
-            }
+            LOG_DEBUG(this->logger, "For broadcast id {}, no SEND message was previously received.", broadcast_id);
         }
     }
 
-    if (recovery_is_enabled_for_bid && sent_q_echo.count(broadcast_id) && !sent_q_echoes_in_recovery.count(broadcast_id)) {
-        sent_q_echoes_in_recovery.insert(broadcast_id);
-        const Payload* q_echo_payload_ptr = nullptr;
-        auto sent_q_echo_it = sent_q_echo_per_bid.find(broadcast_id);
-        if (sent_q_echo_it != sent_q_echo_per_bid.end()) {
-            q_echo_payload_ptr = &sent_q_echo_it->second;
-        }
+    // Send echoes ONLY if this process is in s-send-rec.
+    if (payload_ptr != nullptr && isProcessInCommittee(payload_ptr->committees.s_send_rec, this->id_int)) {
+        sent_echoes_in_recovery.insert(broadcast_id);
 
-        if (q_echo_payload_ptr != nullptr) {
-            const Payload& q_echo_current_payload = *q_echo_payload_ptr;
-            MsgQEcho q_echo_message(this->id, q_echo_current_payload);
-            const uint64_t s_q_echo_opt = q_echo_current_payload.committees.s_q_echo_opt;
-            const uint64_t s_q_echo_rec = q_echo_current_payload.committees.s_q_echo_rec;
-            const uint64_t q_echo_peers_recovery_minus_optimistic = committeeDifference(s_q_echo_rec, s_q_echo_opt);
-            const bool self_in_q_echo_recovery_minus_optimistic = isProcessInCommittee(q_echo_peers_recovery_minus_optimistic, this->id_int);
-            broadcast_to(q_echo_peers_recovery_minus_optimistic, self_in_q_echo_recovery_minus_optimistic, q_echo_message, [this](MsgQEcho m) {
-                log_send_self(constants::msg_type::Q_ECHO_TYPE,
+        // Reuse the Payload we stored when we first received the SEND.
+        const Payload& current_payload = *payload_ptr;
+        MsgEcho echo_message(this->id, current_payload);
+
+        const uint64_t s_echo_rec = current_payload.committees.s_echo_rec;
+        const bool did_send_echo_for_bid = sent_echo.count(broadcast_id);
+        if (!did_send_echo_for_bid) {
+            sent_echo.insert(broadcast_id);
+            // It could happen that this process never received <SEND>. In
+            // original Bracha, if one process BRB-delivers, then all other
+            // (correct) processes will BRB-deliver due to the READY
+            // AMPLIFICATION even if some of those processes never received
+            // <SEND> message. However, we also have READY amplification in this
+            // protocol (only during recovery though), so we technically have
+            // the same behavior as the original Bracha.
+            // (We already verified above that the SEND was received.)
+            const bool self_in_echo_rec = isProcessInCommittee(s_echo_rec, this->id_int);
+            broadcast_to(s_echo_rec, self_in_echo_rec, echo_message, [this](MsgEcho m) {
+                log_send_self(constants::msg_type::ECHO_TYPE,
                     m.payload,
                     this->id);
-                handle_q_echo(std::move(m), PeerNet::conn_t{});
+                handle_echo(std::move(m), PeerNet::conn_t{});
+            });
+        } else {
+            // Send ECHO only to S_ECHO_REC \ S_ECHO_OPT.
+            const uint64_t s_echo_opt = current_payload.committees.s_echo_opt;
+            const uint64_t echo_peers_recovery_minus_optimistic = committeeDifference(s_echo_rec, s_echo_opt);
+            const bool self_in_echo_recovery_minus_optimistic = isProcessInCommittee(echo_peers_recovery_minus_optimistic, this->id_int);
+            broadcast_to(echo_peers_recovery_minus_optimistic, self_in_echo_recovery_minus_optimistic, echo_message, [this](MsgEcho m) {
+                log_send_self(constants::msg_type::ECHO_TYPE,
+                    m.payload,
+                    this->id);
+                handle_echo(std::move(m), PeerNet::conn_t{});
             });
         }
     }
 }
 
-void OptiBRB::handle_timeout(const std::string& broadcast_id) {
-    Payload p;
-    p.broadcast_id = broadcast_id;
+void OptiBRB::send_recovery_q_echoes(const std::string& broadcast_id) {
+    if (!sent_q_echo.count(broadcast_id) || sent_q_echoes_in_recovery.count(broadcast_id)) {
+        return;
+    }
+    sent_q_echoes_in_recovery.insert(broadcast_id);
 
-    // If delivered already, don't process anything.
+    const Payload* q_echo_payload_ptr = nullptr;
+    auto sent_q_echo_it = sent_q_echo_per_bid.find(broadcast_id);
+    if (sent_q_echo_it != sent_q_echo_per_bid.end()) {
+        q_echo_payload_ptr = &sent_q_echo_it->second;
+    }
+
+    if (q_echo_payload_ptr != nullptr) {
+        const Payload& q_echo_current_payload = *q_echo_payload_ptr;
+        MsgQEcho q_echo_message(this->id, q_echo_current_payload);
+        const uint64_t s_q_echo_opt = q_echo_current_payload.committees.s_q_echo_opt;
+        const uint64_t s_q_echo_rec = q_echo_current_payload.committees.s_q_echo_rec;
+        const uint64_t q_echo_peers_recovery_minus_optimistic = committeeDifference(s_q_echo_rec, s_q_echo_opt);
+        const bool self_in_q_echo_recovery_minus_optimistic = isProcessInCommittee(q_echo_peers_recovery_minus_optimistic, this->id_int);
+        broadcast_to(q_echo_peers_recovery_minus_optimistic, self_in_q_echo_recovery_minus_optimistic, q_echo_message, [this](MsgQEcho m) {
+            log_send_self(constants::msg_type::Q_ECHO_TYPE,
+                m.payload,
+                this->id);
+            handle_q_echo(std::move(m), PeerNet::conn_t{});
+        });
+    }
+}
+
+void OptiBRB::handle_timeout(const std::string& broadcast_id) {
+    // If delivered already, don't process anything. (A delivered process only
+    // joins recovery on f+1 RECOVERs — see handle_recover / handle_ready —
+    // so fewer than f+1 complaining processes can't drag the network into a
+    // full recovery.)
     const bool bid_was_delivered = this->delivered_payload_by_bid.find(broadcast_id) != this->delivered_payload_by_bid.end();
     if (bid_was_delivered) {
         return;
     }
 
     // If another node's RECOVER cascade already flipped us into recovery, our
-    // local 10s timeout would otherwise re-broadcast a full duplicate set of
+    // local timeout would otherwise re-broadcast a full duplicate set of
     // RECOVER to the whole network. Pure waste during a storm — exactly when
-    // we can least afford it. The state initialization below (recovery_enabled,
-    // queue drain, ready amplification) was already done by handle_recover.
+    // we can least afford it. All recovery duties were already performed by
+    // enter_recovery at that point.
     if (this->recovery_enabled.count(broadcast_id)) {
         return;
     }
 
-    this->recovery_enabled.insert(broadcast_id);
-
-    // Process any echo messages that were queued before recovery was
-    // enabled. Without this, ECHOs arriving between another process'
-    // recovery and this process' timeout are silently dropped (or at least
-    // added to te queue and never processed).
-    this->process_messages_received_prior_recovery(broadcast_id);
-
-    // Ready amplification during recovery protocol.
-    this->try_amplify_ready(broadcast_id);
-
-    // Send RECOVER messages to all peers.
-    MsgRecover recover_msg_to_recovery_committee(this->id, p, RecoverTag::RECOVERY);
-    uint64_t all_processes = ((uint64_t{1} << this->n) - 1) << (64 - this->n);
-    broadcast_to(all_processes, true, recover_msg_to_recovery_committee, [this](MsgRecover m) {
-        log_send_self(constants::msg_type::RECOVER_TYPE,
-            m.payload,
-            this->id);
-        handle_recover(std::move(m), PeerNet::conn_t{});
-    });
-    sent_recover.insert(broadcast_id);
+    enter_recovery(broadcast_id);
 }
 
 void OptiBRB::process_messages_received_prior_recovery(const std::string& broadcast_id) {
