@@ -820,15 +820,21 @@ void OptiBRB::handle_timeout(const std::string& broadcast_id) {
 }
 
 void OptiBRB::process_messages_received_prior_recovery(const std::string& broadcast_id) {
-    auto it = messages_received_prior_recovery.find(broadcast_id);
-    if (it == messages_received_prior_recovery.end()) return;
-    auto& q = it->second;
-    while (!q.empty()) {
+    // Re-find the queue on every iteration: handle_echo can synchronously
+    // cascade (self Q-ECHO -> self READY -> DELIVER, broadcast_to's self
+    // callback is inline) and release_bid_protocol_state then erases this
+    // bid's entry — freeing the queue mid-drain. Holding a reference across
+    // the handle_echo call is a use-after-free / double free.
+    while (true) {
+        auto it = messages_received_prior_recovery.find(broadcast_id);
+        if (it == messages_received_prior_recovery.end()) return;
+        auto& q = it->second;
+        if (q.empty()) break;
         MsgEcho echo = std::move(q.front());
         q.pop();
         handle_echo(std::move(echo), PeerNet::conn_t{});
     }
-    messages_received_prior_recovery.erase(it);
+    messages_received_prior_recovery.erase(broadcast_id);
 }
 
 std::string doubleToString(double val, int precision = 3) {
