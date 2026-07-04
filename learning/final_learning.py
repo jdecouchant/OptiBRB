@@ -113,8 +113,20 @@ def computeLatencyScore(obs: dict, latency_refs: dict[str, float | None]) -> flo
         if v <= ref:
             sub_scores.append(1.0)
         else:
-            tau = ref * LATENCY_TAU_FACTOR
-            sub_scores.append(float(np.exp(-(v - ref) / tau)))
+            # Two-regime (epsilon-insensitive-style) decay: gentle within the
+            # tolerance band around ref (absorbs ordinary jitter for honest,
+            # fast processes), then a steeper drop-off beyond it so a
+            # persistently slow process (e.g. byzantine-induced delay) gets
+            # driven toward 0 instead of settling at a middling score that's
+            # still frequently selected.
+            tau_gentle = ref * LATENCY_TAU_GENTLE_FACTOR
+            breakpoint_v = ref * (1.0 + LATENCY_TOLERANCE_FACTOR)
+            if v <= breakpoint_v:
+                sub_scores.append(float(np.exp(-(v - ref) / tau_gentle)))
+            else:
+                tau_aggressive = ref * LATENCY_TAU_AGGRESSIVE_FACTOR
+                score_at_breakpoint = np.exp(-(breakpoint_v - ref) / tau_gentle)
+                sub_scores.append(float(score_at_breakpoint * np.exp(-(v - breakpoint_v) / tau_aggressive)))
 
     if not sub_scores:
         return None

@@ -60,7 +60,7 @@ namespace constants {
 
     constexpr double COMMITTEE_POLL_INTERVAL_S = 0.5;
 
-    constexpr int NUM_PHASE_COMMITTEES = 200;
+    constexpr int NUM_PHASE_COMMITTEES = 10;
 }
 
 #endif // CONSTANTS_H

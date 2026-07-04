@@ -37,11 +37,13 @@ TOP_CANDIDATE_TEMP_FLOOR = 1e-6
 
 COMMITTEE_ROLES = ["s_send_opt", "s_send_rec", "s_echo_opt", "s_echo_rec", "s_q_echo_opt", "s_q_echo_rec"]
 
-LATENCY_TAU_FACTOR = 0.5
+LATENCY_TOLERANCE_FACTOR = 0.15
+LATENCY_TAU_GENTLE_FACTOR = 1.0
+LATENCY_TAU_AGGRESSIVE_FACTOR = 0.2
 
 REPUTATION_EXCLUSION_THRESHOLD = 0.3
 REPUTATION_REENTRY_THRESHOLD = 0.4
-NUM_PHASE_COMMITTEES = 200
+NUM_PHASE_COMMITTEES = 10
 
 # Seed offset for the epsilon-exploration coin, so its rng stream is independent
 # of the committee-sampling rng (which uses the raw seed).
