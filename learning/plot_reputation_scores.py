@@ -23,7 +23,7 @@ Usage:
     learning/.env/bin/python3 learning/plot_reputation_scores.py \\
         run1_optibrb.out run2_optibrb.out run3_optibrb.out \\
         --byz 1,2,3 --labels "Static silent,Static equivocate,Adaptive" \\
-        --out reputation_scores.png
+        --attack-epoch 10 --out reputation_scores.png
 """
 import argparse
 import re
@@ -85,6 +85,8 @@ def main(argv):
     ap.add_argument("files", nargs=3, help="three OptiBRB log files, one per experiment")
     ap.add_argument("--byz", required=True, help="comma-separated byzantine process indices, e.g. 1,2,3")
     ap.add_argument("--labels", default=None, help="comma-separated subplot titles (default: file names)")
+    ap.add_argument("--attack-epoch", type=int, default=None,
+                    help="epoch at which byzantine behavior switches on")
     ap.add_argument("--out", default="reputation_scores.pdf", help="output image path")
     args = ap.parse_args(argv)
 
@@ -109,27 +111,35 @@ def main(argv):
                 sorted_epochs, data[:, node],
                 color=colors[node % len(colors)],
                 linestyle="--" if is_byz else "-",
-                linewidth=2.0,
+                linewidth=3.0,
                 label=f"p{node}",
             )
             if node not in seen_nodes:
                 seen_nodes.add(node)
                 (byz_handles if is_byz else honest_handles).append(line)
                 (byz_labels if is_byz else honest_labels).append(f"p{node}")
-        ax.set_title(label, fontsize=12)
-        ax.set_xlabel("Epoch", fontsize=12)
-        ax.tick_params(labelsize=12)
+        ax.set_title(label, fontsize=14)
+        ax.set_xlabel("Epoch", fontsize=14)
+        ax.tick_params(labelsize=14)
         ax.grid(True, alpha=0.3)
+        if args.attack_epoch is not None:
+            ax.axvline(args.attack_epoch, color="#52514e", ls="--", lw=1)
 
-    axes[0].set_ylabel("Reputation score", fontsize=12)
+    axes[0].set_ylabel("Reputation score", fontsize=14)
+
+    if args.attack_epoch is not None:
+        ylo, _ = axes[0].get_ylim()
+        axes[0].annotate("attack starts", xy=(args.attack_epoch, ylo + 0.05),
+                         xytext=(args.attack_epoch + 0.6, ylo + 0.05),
+                         fontsize=12, color="#52514e")
 
     blank = Line2D([], [], linestyle="None", marker="None")
     fig.legend([blank] + byz_handles, ["Byzantine Processes:"] + byz_labels,
                loc="upper center", ncol=len(byz_handles) + 1,
-               bbox_to_anchor=(0.5, 0.99), fontsize=9, frameon=True, handlelength=1.5)
+               bbox_to_anchor=(0.5, 0.99), fontsize=14, frameon=True, handlelength=1.5)
     fig.legend([blank] + honest_handles, ["Honest Processes:"] + honest_labels,
                loc="upper center", ncol=len(honest_handles) + 1,
-               bbox_to_anchor=(0.5, 0.93), fontsize=9, frameon=True, handlelength=1.5)
+               bbox_to_anchor=(0.5, 0.91), fontsize=14, frameon=True, handlelength=1.5)
     fig.tight_layout(rect=(0, 0, 1, 0.83))
     fig.savefig(args.out, dpi=150, bbox_inches="tight")
     print(f"Wrote {args.out}")
