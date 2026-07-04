@@ -169,6 +169,8 @@ OptiBRB::OptiBRB(std::string &id,
 }
 
 void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
+    count_recv(RECV_SEND, conn);
+
     if (msg.sender != msg.payload.sender) {
         LOG_WARNING(this->logger, "[DROP] SEND message: the sender and original sender of the message do not match.");
         return;
@@ -239,6 +241,11 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
 }
 
 void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
+    // Counted on arrival, before the deferred-queue diversion below; the
+    // re-drain in process_messages_received_prior_recovery passes a null
+    // conn, so a deferred ECHO is not counted twice.
+    count_recv(RECV_ECHO, conn);
+
     const std::string& broadcast_id = msg.payload.broadcast_id;
 
     // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
@@ -375,6 +382,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 }
 
 void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
+    count_recv(RECV_Q_ECHO, conn);
     log_recv(constants::msg_type::Q_ECHO_TYPE, msg.payload, msg.sender);
 
     // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
@@ -465,6 +473,7 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
 }
 
 void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
+    count_recv(RECV_READY, conn);
     log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
 
     // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
@@ -587,6 +596,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 
         if (delivered_messages.size() % this->trigger_threshold == 0) {
             print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency, this->trigger_threshold);
+            print_msg_load(epoch);
 
             if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
                 schedule_observation_print(epoch);
@@ -621,6 +631,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 }
 
 void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
+    count_recv(RECV_RECOVER, conn);
     log_recv(constants::msg_type::RECOVER_TYPE,
              RecoverTagToString(msg.tag),
              msg.payload,

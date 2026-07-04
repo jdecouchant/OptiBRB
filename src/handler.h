@@ -172,6 +172,21 @@ class Handler {
 	std::mt19937 gen{std::random_device{}()};
     std::bernoulli_distribution dist{0.5};
 	const std::string malicious_message = constants::MALICIOUS_MESSAGE;
+
+	// Per-type counters of protocol messages received over the network.
+	// Self-callbacks from broadcast_to pass a null conn and are excluded:
+	// the counters measure network load, not processing load.
+	enum RecvMsgIdx { RECV_SEND = 0, RECV_ECHO, RECV_Q_ECHO, RECV_READY, RECV_RECOVER, RECV_MSG_TYPES };
+	uint64_t recv_msg_counts[RECV_MSG_TYPES] = {0};
+
+	void count_recv(RecvMsgIdx idx, const PeerNet::conn_t& conn) {
+		if (conn) recv_msg_counts[idx]++;
+	}
+
+	// One INFO line with the cumulative counts, emitted at epoch boundaries.
+	// Cumulative (not per-epoch deltas) so a truncated log line costs one
+	// data point instead of corrupting the rest of the series.
+	void print_msg_load(int epoch);
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
             std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f,

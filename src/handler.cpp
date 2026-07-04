@@ -109,6 +109,17 @@ void Handler::log_send_self_recover(const std::string& tag, const std::string& b
     LOG_DEBUG(logger, "{} <{}, {}, bid={}> to {}", constants::log::SEND_LOG, constants::msg_type::RECOVER_TYPE, tag, bid, to);
 }
 
+void Handler::print_msg_load(int epoch) {
+	LOG_INFO(logger, "[MSG_LOAD] {} epoch {} send={} echo={} q_echo={} ready={} recover={} total={}",
+	         id, epoch,
+	         recv_msg_counts[RECV_SEND], recv_msg_counts[RECV_ECHO],
+	         recv_msg_counts[RECV_Q_ECHO], recv_msg_counts[RECV_READY],
+	         recv_msg_counts[RECV_RECOVER],
+	         recv_msg_counts[RECV_SEND] + recv_msg_counts[RECV_ECHO] +
+	         recv_msg_counts[RECV_Q_ECHO] + recv_msg_counts[RECV_READY] +
+	         recv_msg_counts[RECV_RECOVER]);
+}
+
 void Handler::log_deliver(const Payload& p) {
     LOG_INFO(logger, "Message <{}, \"{}\", bid={}> was delivered.", p.sender, p.message, p.broadcast_id);
 }

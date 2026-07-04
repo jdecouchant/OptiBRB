@@ -31,6 +31,9 @@ void BrachaHandler::handle_send_with_tag(MsgSendWithTag &&msg, const PeerNet::co
 }
 
 void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
+    // handle_send_with_tag forwards its conn here, so a client SEND is
+    // counted exactly once.
+    count_recv(RECV_SEND, conn);
     log_recv(constants::msg_type::SEND_TYPE, msg.payload, msg.sender);
 
     const std::string& broadcast_id = msg.payload.broadcast_id;
@@ -73,6 +76,7 @@ void BrachaHandler::handle_send(MsgSend &&msg, const PeerNet::conn_t &conn) {
 }
 
 void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
+    count_recv(RECV_ECHO, conn);
     log_recv(constants::msg_type::ECHO_TYPE, msg.payload, msg.sender);
 
     // Already-delivered guard: see handle_send. Stops a post-GC ECHO flood
@@ -100,6 +104,7 @@ void BrachaHandler::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 }
 
 void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
+    count_recv(RECV_READY, conn);
     log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
 
     BrachaMsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
@@ -137,6 +142,7 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 
         if (delivered_messages.size() % this->trigger_threshold == 0) {
             print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency, this->trigger_threshold);
+            print_msg_load(epoch);
 
             // Per-epoch GC: drop per-bid state to keep maps from growing
             // unboundedly under sustained load. Mirrors OptiBRB::gc_epoch.
