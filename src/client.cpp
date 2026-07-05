@@ -4,6 +4,7 @@
 
 #include <unistd.h>
 #include <math.h>
+#include <chrono>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -82,9 +83,9 @@ Client::Client(std::string &id, std::string addr, int port, PeerNet::Config pcon
 
 void Client::startBroacast(const CommitteeInfo& committee_info) {
     if (this->params.throughput_test) {
-        const int broadcast_interval_ms = this->params.throughput_test->broadcast_interval_ms;
+        const double broadcast_interval_ms = this->params.throughput_test->broadcast_interval_ms;
         const int duration_s = this->params.throughput_test->duration_s;
-        const int number_of_messages = duration_s * (1.0 / (broadcast_interval_ms / 1000.0));
+        const int number_of_messages = (int)(duration_s * (1.0 / (broadcast_interval_ms / 1000.0)));
         LOG_INFO(logger, "Send message rate: {} msg/s", 1.0 / (broadcast_interval_ms / 1000.0));
         this->broadcast_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, broadcast_interval_ms, number_of_messages, committee_info](salticidae::TimerEvent &) {
             if (this->broadcast_counter < number_of_messages) {
@@ -206,14 +207,27 @@ void Client::startContinuousSend() {
     const double interval_s = this->params.broadcast_interval_ms / 1000.0;
     const bool is_throughput = (this->params.broadcast_interval_ms != 1000);
     const int max_messages = is_throughput ? (int)(60.0 / interval_s) : -1;
-    send_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, interval_s, max_messages](salticidae::TimerEvent&) {
-        if (max_messages >= 0 && (int)this->broadcast_counter > max_messages) {
+    // Pace by absolute schedule, not by timer period: salticidae's
+    // TimerEvent::add truncates to whole libuv milliseconds, so re-arming at
+    // interval_s turns e.g. 2.6 ms into 2 ms and overshoots the configured
+    // rate by ~25%. Each tick sends however many messages the wall clock says
+    // are due (elapsed/interval); timer granularity and event-loop drift then
+    // only add jitter, never rate error.
+    const double tick_s = interval_s > 0.001 ? interval_s : 0.001;
+    const auto start = std::chrono::steady_clock::now();
+    send_timer = std::make_unique<salticidae::TimerEvent>(pec, [this, interval_s, tick_s, max_messages, start](salticidae::TimerEvent&) {
+        const double elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        long due = (long)(elapsed_s / interval_s);
+        if (max_messages >= 0 && due > max_messages) due = max_messages;
+        while ((long)this->broadcast_counter < due) {
+            this->broadcastMessage(this->current_committee);
+        }
+        if (max_messages >= 0 && (long)this->broadcast_counter >= max_messages) {
             return;
         }
-        this->broadcastMessage(this->current_committee);
-        this->send_timer->add(interval_s);
+        this->send_timer->add(tick_s);
     });
-    send_timer->add(interval_s);
+    send_timer->add(tick_s);
 }
 
 bool Client::parsePhaseFile(const std::string& path, int m,

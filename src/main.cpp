@@ -67,7 +67,7 @@ int main(int argc, char *argv[]) {
         committee_info.s_q_echo_rec = sets[5];
     }
     bool run_consensus = atoi(argv[9]) != 0;
-    int broadcast_interval_ms = std::atoi(argv[10]);
+    double broadcast_interval_ms = std::atof(argv[10]);
     if (broadcast_interval_ms <= 0) broadcast_interval_ms = 1000;
     int trigger_threshold = std::atoi(argv[11]);
     if (trigger_threshold <= 0) trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD;

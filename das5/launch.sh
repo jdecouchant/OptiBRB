@@ -39,11 +39,13 @@ RUN_CONSENSUS=0
 
 # Compute per-client broadcast interval from desired total rate M (msgs/s).
 # Each of the N clients sends M/N msgs/s → interval = N*1000/M ms.
+# Fractional ms (client parses with atof): integer division used to quantize
+# the actual rate to N*1000/floor(N*1000/M), e.g. n=13 --desired-rate 5000
+# really injected 6500 msg/s and 10000/12500 both collapsed to 13000.
 # If DESIRED_RATE is 0 or unset, fall back to 1 msg/s per client (1000 ms).
 DESIRED_RATE="${OPTIBRB_DESIRED_RATE:-0}"
 if (( DESIRED_RATE > 0 )); then
-    BROADCAST_INTERVAL_MS=$(( N * 1000 / DESIRED_RATE ))
-    if (( BROADCAST_INTERVAL_MS < 1 )); then BROADCAST_INTERVAL_MS=1; fi
+    BROADCAST_INTERVAL_MS=$(awk -v n="$N" -v m="$DESIRED_RATE" 'BEGIN { printf "%.4f", n * 1000 / m }')
 else
     BROADCAST_INTERVAL_MS=1000
 fi

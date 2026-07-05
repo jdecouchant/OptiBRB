@@ -5,7 +5,10 @@
 #include <string>
 
 struct ThroughputTest {
-    int broadcast_interval_ms;
+    // Fractional ms so aggregate rates that don't divide N*1000 evenly are
+    // representable (integer ms quantized e.g. n=13 --desired-rate 5000 to 2 ms
+    // = 6500 msg/s actual).
+    double broadcast_interval_ms;
     int duration_s;
 };
 
@@ -18,14 +21,14 @@ struct ClientConstructor {
     std::optional<NormalTest> normal_test;
     CommitteeInfo committee_info;
     std::string committee_dir;  // non-empty => DAS5 epoch-polling mode
-    int broadcast_interval_ms = 1000;
+    double broadcast_interval_ms = 1000;
 
     ClientConstructor(
         std::optional<ThroughputTest> throughput = std::nullopt,
         std::optional<NormalTest> normal = std::nullopt,
         CommitteeInfo comm = {},
         std::string comm_dir = "",
-        int bcast_ms = 1000
+        double bcast_ms = 1000
     ) : throughput_test(throughput),
         normal_test(normal),
         committee_info(std::move(comm)),
