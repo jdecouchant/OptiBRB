@@ -33,14 +33,16 @@ struct MsgKeyHash {
 };
 
 struct PhaseObs {
-    bool was_expected = false;
-    bool was_received = false;
-    std::chrono::steady_clock::time_point t_recv;
-    int messages_received = 0;
-    std::string first_content;
-    bool saw_multiple_contents = false;
+    // 64-bit hash of the first content seen from this (node, phase); 0 means
+    // no content recorded yet (obs_content_hash never returns 0). Contents are
+    // only ever compared for equality, never printed, so a hash suffices and
+    // keeps this struct allocation-free (24 B instead of 80 B with the string).
+    uint64_t content_hash = 0;
     // Duration from receiving SEND to receiving this phase message, in ms. -1 = not set.
     double duration_since_send = -1.0;
+    bool was_expected = false;
+    bool was_received = false;
+    bool saw_multiple_contents = false;
     bool sent_wrong_content = false;
 };
 
@@ -49,6 +51,17 @@ struct PhaseObs {
 struct BroadcastIdObservation {
     std::vector<std::array<PhaseObs, 4>> per_node_phase;
     CommitteeInfo commitee_info;
+    // Time the first SEND for this bid arrived, cached here so the per-message
+    // observation updates don't pay a send_receive_time lookup. t_send_valid
+    // mirrors the send_receive_time entry's lifetime (cleared at delivery by
+    // release_bid_protocol_state) so late post-delivery messages keep
+    // duration_since_send unset, exactly like before.
+    std::chrono::steady_clock::time_point t_send;
+    bool t_send_valid = false;
+    // Hash of the payload this process delivered (0 until delivery); set in
+    // prepareObservations. Replaces the per-message delivered_payload_by_bid
+    // lookup + string compare in the wrong-content checks.
+    uint64_t delivered_content_hash = 0;
     bool recovery_triggered = false;
 };
 

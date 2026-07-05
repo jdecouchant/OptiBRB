@@ -14,6 +14,13 @@
 #include <charconv>
 #include <unistd.h>
 
+// Content hash used by the observation structs. Never returns 0: PhaseObs and
+// BroadcastIdObservation use 0 as the "no content recorded" sentinel.
+static uint64_t obs_content_hash(const std::string& s) {
+    const uint64_t h = std::hash<std::string>{}(s);
+    return h == 0 ? 1 : h;
+}
+
 void OptiBRB::register_handlers() {
     this->pnet.reg_handler(
         salticidae::generic_bind(&OptiBRB::handle_send, this, _1, _2));
@@ -203,13 +210,16 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     }
 
     // Record the time when the first SEND for this broadcast_id is received.
-    send_receive_time[broadcast_id] = std::chrono::steady_clock::now();
+    const auto send_recv_time = std::chrono::steady_clock::now();
+    send_receive_time[broadcast_id] = send_recv_time;
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         // Initialize the flat per_node_phase array for this bid.
         // SEND sender is a client ID (not in nodes_names_to_int), so no SEND obs recorded.
         auto& obs = bid_to_observation[broadcast_id];
         if (obs.per_node_phase.empty()) obs.per_node_phase.resize(this->n);
+        obs.t_send = send_recv_time;
+        obs.t_send_valid = true;
     }
 
     this->recovery_enabled.erase(broadcast_id);
@@ -276,18 +286,17 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         auto obs_it = bid_to_observation.find(bid);
-        if (obs_it != bid_to_observation.end() && nodes_names_to_int.count(msg.sender)) {
-            auto& echo_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(msg.sender)][int(ObsPhase::OBS_ECHO)];
+        auto sender_it = obs_it != bid_to_observation.end()
+            ? nodes_names_to_int.find(msg.sender) : nodes_names_to_int.end();
+        if (obs_it != bid_to_observation.end() && sender_it != nodes_names_to_int.end()) {
+            auto& echo_obs = obs_it->second.per_node_phase[sender_it->second][int(ObsPhase::OBS_ECHO)];
             echo_obs.was_received = true;
-            echo_obs.messages_received++;
-            const std::string& content = std::get<2>(echos_it->first);
-            if (echo_obs.first_content.empty()) echo_obs.first_content = content;
-            else if (echo_obs.first_content != content) echo_obs.saw_multiple_contents = true;
-            echo_obs.t_recv = std::chrono::steady_clock::now();
+            const uint64_t content_hash = obs_content_hash(std::get<2>(echos_it->first));
+            if (echo_obs.content_hash == 0) echo_obs.content_hash = content_hash;
+            else if (echo_obs.content_hash != content_hash) echo_obs.saw_multiple_contents = true;
 
-            auto it = send_receive_time.find(bid);
-            if (it != send_receive_time.end()) {
-                auto elapsed = echo_obs.t_recv - it->second;
+            if (obs_it->second.t_send_valid) {
+                const auto elapsed = std::chrono::steady_clock::now() - obs_it->second.t_send;
                 double echo_duration = std::chrono::duration<double, std::milli>(elapsed).count();
                 if (!sender_is_in_S_SEND) {
                     echo_duration -= (this->recovery_timeout_s_ * 1000);
@@ -404,29 +413,25 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         auto obs_it = bid_to_observation.find(bid);
-        if (obs_it != bid_to_observation.end() && nodes_names_to_int.count(msg.sender)) {
-            auto& q_echo_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(msg.sender)][int(ObsPhase::OBS_Q_ECHO)];
+        auto sender_it = obs_it != bid_to_observation.end()
+            ? nodes_names_to_int.find(msg.sender) : nodes_names_to_int.end();
+        if (obs_it != bid_to_observation.end() && sender_it != nodes_names_to_int.end()) {
+            auto& q_echo_obs = obs_it->second.per_node_phase[sender_it->second][int(ObsPhase::OBS_Q_ECHO)];
             q_echo_obs.was_received = true;
-            q_echo_obs.messages_received++;
-            const std::string& content = std::get<2>(q_echos_it->first);
-            if (q_echo_obs.first_content.empty()) q_echo_obs.first_content = content;
-            else if (q_echo_obs.first_content != content) q_echo_obs.saw_multiple_contents = true;
-            q_echo_obs.t_recv = std::chrono::steady_clock::now();
+            const uint64_t content_hash = obs_content_hash(std::get<2>(q_echos_it->first));
+            if (q_echo_obs.content_hash == 0) q_echo_obs.content_hash = content_hash;
+            else if (q_echo_obs.content_hash != content_hash) q_echo_obs.saw_multiple_contents = true;
 
-            auto it = send_receive_time.find(bid);
-            if (it != send_receive_time.end()) {
-                auto elapsed = q_echo_obs.t_recv - it->second;
+            if (obs_it->second.t_send_valid) {
+                const auto elapsed = std::chrono::steady_clock::now() - obs_it->second.t_send;
                 q_echo_obs.duration_since_send = std::chrono::duration<double, std::milli>(elapsed).count();
             }
 
-            const bool self_delivered_message_for_current_broadcast_id =
-                (delivered_payload_by_bid.find(bid) != delivered_payload_by_bid.end());
-            if (self_delivered_message_for_current_broadcast_id) {
-                const std::string& delivered_message = delivered_payload_by_bid[bid].message;
-                const std::string& received_message = std::get<2>(q_echos_it->first);
-                if (received_message != delivered_message) {
-                    q_echo_obs.sent_wrong_content = true;
-                }
+            // delivered_content_hash != 0 <=> this process already delivered
+            // for this bid (set in prepareObservations at delivery time).
+            const uint64_t delivered_hash = obs_it->second.delivered_content_hash;
+            if (delivered_hash != 0 && content_hash != delivered_hash) {
+                q_echo_obs.sent_wrong_content = true;
             }
         }
     }
@@ -501,29 +506,25 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         auto obs_it = bid_to_observation.find(broadcast_id);
-        if (obs_it != bid_to_observation.end() && nodes_names_to_int.count(msg.sender)) {
-            auto& ready_obs = obs_it->second.per_node_phase[nodes_names_to_int.at(msg.sender)][int(ObsPhase::OBS_READY)];
+        auto sender_it = obs_it != bid_to_observation.end()
+            ? nodes_names_to_int.find(msg.sender) : nodes_names_to_int.end();
+        if (obs_it != bid_to_observation.end() && sender_it != nodes_names_to_int.end()) {
+            auto& ready_obs = obs_it->second.per_node_phase[sender_it->second][int(ObsPhase::OBS_READY)];
             ready_obs.was_received = true;
-            ready_obs.messages_received++;
-            const std::string& content = std::get<2>(readies_it->first);
-            if (ready_obs.first_content.empty()) ready_obs.first_content = content;
-            else if (ready_obs.first_content != content) ready_obs.saw_multiple_contents = true;
-            ready_obs.t_recv = std::chrono::steady_clock::now();
+            const uint64_t content_hash = obs_content_hash(std::get<2>(readies_it->first));
+            if (ready_obs.content_hash == 0) ready_obs.content_hash = content_hash;
+            else if (ready_obs.content_hash != content_hash) ready_obs.saw_multiple_contents = true;
 
-            auto it = send_receive_time.find(broadcast_id);
-            if (it != send_receive_time.end()) {
-                const auto elapsed = ready_obs.t_recv - it->second;
+            if (obs_it->second.t_send_valid) {
+                const auto elapsed = std::chrono::steady_clock::now() - obs_it->second.t_send;
                 ready_obs.duration_since_send = std::chrono::duration<double, std::milli>(elapsed).count();
             }
 
-            const bool self_delivered_message_for_current_broadcast_id =
-                (delivered_payload_by_bid.find(broadcast_id) != delivered_payload_by_bid.end());
-            if (self_delivered_message_for_current_broadcast_id) {
-                const std::string& delivered_message = delivered_payload_by_bid[broadcast_id].message;
-                const std::string& received_message = std::get<2>(readies_it->first);
-                if (received_message != delivered_message) {
-                    ready_obs.sent_wrong_content = true;
-                }
+            // delivered_content_hash != 0 <=> this process already delivered
+            // for this bid (set in prepareObservations at delivery time).
+            const uint64_t delivered_hash = obs_it->second.delivered_content_hash;
+            if (delivered_hash != 0 && content_hash != delivered_hash) {
+                ready_obs.sent_wrong_content = true;
             }
         }
     }
@@ -592,7 +593,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             prepareObservations(readies_it->first);
         }
 
-        // release_bid_protocol_state(broadcast_id);
+        release_bid_protocol_state(broadcast_id);
 
         if (delivered_messages.size() % this->trigger_threshold == 0) {
             print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency, this->trigger_threshold);
@@ -1058,11 +1059,11 @@ void OptiBRB::print_epoch_observations(
             // SEND obs: check equivocation (was_expected never set for SEND, so
             // target_is_broadcaster stays false; kept for future use).
             const auto& send_obs = per_phase[int(ObsPhase::OBS_SEND)];
-            std::string payload_from_send = "";
+            uint64_t payload_hash_from_send = 0;
             bool target_is_broadcaster = send_obs.was_expected;
             if (send_obs.saw_multiple_contents) equiv_count = 1;
-            if (!send_obs.first_content.empty() && !send_obs.saw_multiple_contents) {
-                payload_from_send = send_obs.first_content;
+            if (send_obs.content_hash != 0 && !send_obs.saw_multiple_contents) {
+                payload_hash_from_send = send_obs.content_hash;
             }
 
             const uint64_t s_send_opt = obs_it->second.commitee_info.s_send_opt;
@@ -1082,8 +1083,8 @@ void OptiBRB::print_epoch_observations(
                 if (report.saw_multiple_contents) equiv_count = 1;
 
                 // Equivocation Rule 1: broadcaster sent different content in later phase.
-                if (!report.first_content.empty() && !report.saw_multiple_contents) {
-                    if (target_is_broadcaster && payload_from_send != report.first_content) {
+                if (report.content_hash != 0 && !report.saw_multiple_contents) {
+                    if (target_is_broadcaster && payload_hash_from_send != report.content_hash) {
                         equiv_count = 1;
                     }
                 }
@@ -1288,6 +1289,13 @@ void OptiBRB::release_bid_protocol_state(const std::string& bid) {
     sent_q_echoes_in_recovery.erase(bid);
     sent_ready.erase(bid);
     send_receive_time.erase(bid);
+    if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+        // Mirror the send_receive_time erasure in the cached copy so messages
+        // arriving after delivery keep duration_since_send unset, exactly as
+        // when the handlers looked the time up in send_receive_time.
+        auto obs_it = bid_to_observation.find(bid);
+        if (obs_it != bid_to_observation.end()) obs_it->second.t_send_valid = false;
+    }
     messages_received_prior_recovery.erase(bid);
 }
 
@@ -1473,9 +1481,15 @@ void OptiBRB::prepareObservations(const MsgKey& msg_key) {
     }
     obs_it->second.commitee_info = std::get<3>(msg_key);
 
+    const std::string& correct_msg = std::get<2>(msg_key);
+    // Marks this process as having delivered for this bid; the Q-ECHO/READY
+    // handlers compare incoming content hashes against it (wrong-content check).
+    obs_it->second.delivered_content_hash = obs_content_hash(correct_msg);
+
     const bool self_in_s_q_echo_opt = isProcessInCommittee(committee_info.s_q_echo_opt, this->id_int);
-    for (const auto& peer : nodes_names) {
-        const int pidx = nodes_names_to_int.at(peer);
+    // nodes_names is sorted so that nodes_names_to_int[nodes_names[i]] == i
+    // (see Handler ctor) — iterate by index to skip n map lookups per delivery.
+    for (int pidx = 0; pidx < this->n; ++pidx) {
         const bool peer_in_s_echo_opt = isProcessInCommittee(committee_info.s_echo_opt, pidx);
         if (peer_in_s_echo_opt && self_in_s_q_echo_opt) {
             obs_it->second.per_node_phase[pidx][int(ObsPhase::OBS_Q_ECHO)].was_expected = true;
@@ -1486,8 +1500,6 @@ void OptiBRB::prepareObservations(const MsgKey& msg_key) {
             obs_it->second.per_node_phase[pidx][int(ObsPhase::OBS_READY)].was_expected = true;
         }
     }
-
-    const std::string& correct_msg = std::get<2>(msg_key);
 
     auto q_key_it = bid_to_q_echo_keys.find(broadcast_id);
     if (q_key_it != bid_to_q_echo_keys.end()) {
