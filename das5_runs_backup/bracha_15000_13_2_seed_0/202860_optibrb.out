@@ -1,0 +1,47 @@
+=== DAS5 launch (protocol=bracha) ===
+Job ID      : 202860
+Run dir     : /var/scratch/dcciacu/OptiBRB/das5_runs/202860
+N           : 13  F=2
+Byz nodes   : [1 2]  type=none
+Rate        : desired=15000 msg/s total → 0.8667 ms/msg per client
+Replicas    : node008 node009 node010 node011 node012 node013 node014 node015 node016 node017 node018 node019 node020
+Clients     : node021 node030 node031 node032 node034 node035 node036 node037 node059 node060 node061 node062 node063
+
+[Timing] Script completed in 2.660s
+
+  [replica] node-0 (none) → node008 (srun_pid=3551347)
+  [replica] node-1 (none) → node009 (srun_pid=3551350)
+  [replica] node-2 (none) → node010 (srun_pid=3551353)
+  [replica] node-3 (none) → node011 (srun_pid=3551363)
+  [replica] node-4 (none) → node012 (srun_pid=3551373)
+  [replica] node-5 (none) → node013 (srun_pid=3551383)
+  [replica] node-6 (none) → node014 (srun_pid=3551391)
+  [replica] node-7 (none) → node015 (srun_pid=3551399)
+  [replica] node-8 (none) → node016 (srun_pid=3551407)
+  [replica] node-9 (none) → node017 (srun_pid=3551415)
+  [replica] node-10 (none) → node018 (srun_pid=3551423)
+  [replica] node-11 (none) → node019 (srun_pid=3551431)
+  [replica] node-12 (none) → node020 (srun_pid=3551439)
+  [client]  client-0 → node021
+  [client]  client-1 → node030
+  [client]  client-2 → node031
+  [client]  client-3 → node032
+  [client]  client-4 → node034
+  [client]  client-5 → node035
+  [client]  client-6 → node036
+  [client]  client-7 → node037
+  [client]  client-8 → node059
+  [client]  client-9 → node060
+  [client]  client-10 → node061
+  [client]  client-11 → node062
+  [client]  client-12 → node063
+
+All 26 processes launched (13 replicas + 13 clients).
+Run dir          : /var/scratch/dcciacu/OptiBRB/das5_runs/202860
+Tail replica logs: tail -f /var/scratch/dcciacu/OptiBRB/das5_runs/202860/logs/node-0.log
+Tail client logs : tail -f /var/scratch/dcciacu/OptiBRB/das5_runs/202860/logs/client-0.log
+Cancel job: scancel 202860
+
+Bracha: no epoch controller. SLURM wall-clock will terminate the job.
+Logs: /var/scratch/dcciacu/OptiBRB/das5_runs/202860/logs
+slurmstepd-node008: error: *** JOB 202860 ON node008 CANCELLED AT 2026-07-05T21:29:37 DUE TO TIME LIMIT ***
