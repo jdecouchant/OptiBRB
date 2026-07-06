@@ -19,11 +19,15 @@ Why parse logs instead of measuring on the client node?
 
 Metrics
 -------
-Throughput: BRB-deliveries per second at a correct process, measured over a
-  steady-state window (warmup/cooldown trimmed). Each correct process delivers
-  the full stream, so the per-process delivery rate *is* the system throughput;
-  we report the median across honest replicas plus a per-second time series so
-  the plateau is visible.
+THROUGHPUT: deliveries that happened while the client was still sending,
+  divided by the send-window duration; median across honest replicas. One
+  number, two regimes, no case-splitting:
+    * below saturation it equals the offered load (the system keeps up);
+    * at saturation it is the sustained capacity (the post-send drain, which
+      runs unrealistically fast once clients stop competing for CPU/network,
+      is excluded).
+  A "message loss" line separately reports in-window sends that were NEVER
+  delivered (protocol failure, not slowness).
 
 Latency (end-to-end): for every (replica, message) pair,
   deliver_time(replica, bid) - send_time(bid), where send_time comes from the
@@ -319,24 +323,31 @@ def main():
 
     print("\n## Throughput")
     if offered_rate is not None:
-        # Robust metric: every message sent in the window is delivered exactly
-        # once, so the sustained delivery rate is (messages sent in window that
-        # were delivered) / window. Counting by SEND time (not delivery time)
-        # makes it immune to delivery bursts (e.g. recovery-timeout clumps) and
-        # to the post-send drain tail. It equals the offered load when the
-        # system keeps up; a shortfall means messages went undelivered.
-        print(f"  steady-state window: {window_dur:.1f}s  (first {warmup_s:.0f}s of "
-              f"broadcasting dropped as warmup)")
-        print(f"  offered load (client [BROADCAST]): {offered_rate:8.1f} msg/s"
-              f"   ({len(bids_in_window)} msgs sent in window)")
-        sustained = {idx: sum(1 for bid in bids_in_window if bid in replicas[idx][0])
+        # THE throughput: deliveries that happened while the client was still
+        # sending, divided by the send window. Below saturation this equals
+        # the offered load (system keeps up); at saturation it is the
+        # sustained capacity. The post-send drain is excluded on purpose —
+        # once clients stop, replicas burn down the backlog at a rate they
+        # could never sustain under load, which would inflate the number.
+        tput = {idx: sum(1 for t in replicas[idx][1] if win_lo <= t <= win_hi)
                      / window_dur for idx in honest}
-        svals = list(sustained.values())
-        print(f"  sustained delivered throughput:    {statistics.median(svals):8.1f} msg/s"
-              f"   (median across honest; in-window msgs delivered / window)")
-        print(f"    per-replica min/max:             {min(svals):8.1f} / {max(svals):.1f} msg/s")
-        print("  (sustained == offered load means the system kept up; see the")
-        print("   saturation check below for whether this is offered load or capacity.)")
+        tvals = list(tput.values())
+        print(f"  offered load: {offered_rate:8.1f} msg/s   ({len(bids_in_window)} msgs "
+              f"sent in {window_dur:.1f}s window, first {warmup_s:.0f}s trimmed)")
+        print(f"  THROUGHPUT:   {statistics.median(tvals):8.1f} msg/s   (median across honest "
+              f"replicas: deliveries while the client was sending / send window)")
+        print(f"    per-replica min/max: {min(tvals):.1f} / {max(tvals):.1f} msg/s")
+
+        # Loss check: in-window sends that never got delivered anywhere/anytime.
+        min_delivered = min(sum(1 for bid in bids_in_window if bid in replicas[idx][0])
+                            for idx in honest)
+        lost = len(bids_in_window) - min_delivered
+        if lost:
+            print(f"  message loss: {lost} of {len(bids_in_window)} in-window sends were "
+                  f"NEVER delivered on some replica — protocol failure, investigate")
+        else:
+            print(f"  message loss: 0  (every in-window send was eventually delivered "
+                  f"on every honest replica)")
     else:
         # No client send timestamps -> fall back to a windowed steady-state
         # estimate. This is sensitive to delivery bursts and can read ABOVE the
@@ -383,18 +394,13 @@ def main():
               f"  (~{sat['backlog_at_last_send'] / offered_rate:.1f}s of offered load)")
         print(f"  backlog growth while sending:     {sat['slope']:+6.2f} msgs/s")
         if saturated:
-            # While sending, delivered_rate = offered_rate - backlog_growth_rate,
-            # so the sustained capacity is offered minus the backlog slope.
-            capacity = offered_rate - sat["slope"]
-            print("  verdict: SATURATED — backlog grows while the client is still")
-            print("           sending, so the delivery rate is the system's CAPACITY,")
-            print("           below the offered load. Latency grows the longer you run.")
-            print(f"  estimated capacity (offered - backlog growth): {capacity:.1f} msg/s")
+            print("  verdict: SATURATED — the THROUGHPUT above is the system's sustained")
+            print("           capacity, below the offered load. Latency grows the longer")
+            print("           the run sends.")
         else:
-            print("  verdict: not saturated — backlog stays bounded, so the system")
-            print("           keeps up and throughput reflects the OFFERED load, not")
-            print("           capacity. To find capacity, raise --desired-rate until")
-            print("           this saturates (backlog grows, latency climbs).")
+            print("  verdict: not saturated — the system kept up, so the THROUGHPUT")
+            print("           above equals the offered load (it says nothing about")
+            print("           capacity; raise --desired-rate until this saturates).")
 
     print("\n## Latency")
     e2e = []

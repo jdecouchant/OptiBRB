@@ -77,8 +77,12 @@ bash das5/submit_analysis.sh das5_runs/<id> --csv
 
 - **`analyze_results.py`** — Stdlib-only **post-processing** over a run's logs
   (works during or after a run, since logs persist on NFS). Computes:
-  - **Throughput** — sustained BRB-deliveries/s at a correct replica, counted by
-    client send time over a steady-state window (warmup trimmed).
+  - **THROUGHPUT** — one number: a replica's deliveries *while the client was
+    still sending*, divided by the send window (median across honest replicas).
+    Equals the offered load below saturation; equals the sustained capacity at
+    saturation (the post-send drain is excluded — it runs unrealistically fast
+    once clients stop competing for CPU/network). A separate "message loss"
+    line reports in-window sends that were never delivered at all.
   - **Saturation check** — sent-minus-delivered backlog over time; tells you
     whether the measured rate is offered load or the system's capacity.
   - **End-to-end latency** — client `[BROADCAST]` → replica deliver, as
