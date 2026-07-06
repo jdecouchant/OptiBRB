@@ -3,7 +3,6 @@
 #include "hotstuff/liveness.h"
 #include "quill/LogMacros.h"
 #include <algorithm>
-#include <bitset>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -39,12 +38,14 @@ void OptiBRB::register_handlers() {
 }
 
 OptiBRB::~OptiBRB() {
-    for (auto& t : obs_print_threads_) {
-        if (t.joinable()) t.join();
+    // The worker drains its queue before exiting, so every enqueued epoch's
+    // observation rows are appended before the CSV flush below.
+    {
+        std::lock_guard<std::mutex> lk(worker_mtx_);
+        worker_stop_ = true;
     }
-    for (auto& t : gc_threads_) {
-        if (t.joinable()) t.join();
-    }
+    worker_cv_.notify_one();
+    if (epoch_worker_.joinable()) epoch_worker_.join();
     csv_writer.flush();
 }
 
@@ -72,11 +73,26 @@ OptiBRB::OptiBRB(std::string &id,
     // common path). Correctness no longer depends on this: bid_to_*_keys
     // stores pointers to elements, which unordered_map guarantees stay valid
     // across a rehash (only erasing the element invalidates them).
-    // Two epochs worth: epoch N entries + epoch N+1 early-arrivals that may accumulate
-    // before gc_epoch clears epoch N.
+    // Entries are erased per-bid at delivery (release_bid_protocol_state);
+    // two epochs worth of headroom covers any straggler accumulation.
     received_echos.reserve(2 * trigger_threshold);
     received_q_echos.reserve(2 * trigger_threshold);
     received_readies.reserve(2 * trigger_threshold);
+
+    // Per-epoch containers: sized once so they never rehash/realloc while an
+    // epoch is running (they hold up to one epoch's bids plus the in-flight
+    // backlog). After the first epoch they are recycled through the worker's
+    // spare snapshots, which preserves this capacity.
+    current_epoch_bids_.reserve(trigger_threshold);
+    sent_echo.reserve(trigger_threshold + trigger_threshold / 4);
+    sent_q_echo.reserve(trigger_threshold + trigger_threshold / 4);
+    if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+        bid_to_observation.reserve(trigger_threshold + trigger_threshold / 4);
+    }
+
+    // Persistent epoch worker (started before pec.dispatch() blocks below;
+    // joined in the destructor before the CSV flush).
+    epoch_worker_ = std::thread([this] { epoch_worker_loop(); });
 
     this->run_consensus = run_consensus;
     this->register_handlers();
@@ -190,10 +206,11 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
 
     const std::string& broadcast_id = msg.payload.broadcast_id;
 
-    // Already-delivered guard: after gc_epoch's grace pass clears first_received_send_per_bid
-    // and sent_echo for old bids, an attacker (or a delayed legitimate retransmit) could
-    // otherwise re-ignite the optimistic cascade by sending a fresh SEND for a delivered bid.
-    // delivered_payload_by_bid is retained for exactly this purpose.
+    // Already-delivered guard: first_received_send_per_bid is erased at
+    // delivery and sent_echo is retired at the epoch boundary (finish_epoch),
+    // so an attacker (or a delayed legitimate retransmit) could otherwise
+    // re-ignite the optimistic cascade by sending a fresh SEND for a
+    // delivered bid. delivered_payload_by_bid is retained for exactly this purpose.
     if (delivered_payload_by_bid.count(broadcast_id)) {
         return;
     }
@@ -583,9 +600,9 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         delivered_payload_by_bid[broadcast_id] = std::move(delivered_payload);
 
         const int epoch = static_cast<int>(delivered_messages.size() - 1) / this->trigger_threshold;
-        epoch_to_bids[epoch].push_back(broadcast_id);
+        current_epoch_bids_.push_back(broadcast_id);
 
-        // Compute and store the latency for this payload.
+        // Compute and log the latency for this payload.
         this->print_latency_for_bid(broadcast_id, epoch, std::get<3>(readies_it->first));
 
         // Prepare observations for this broadcast id.
@@ -596,13 +613,12 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         release_bid_protocol_state(broadcast_id);
 
         if (delivered_messages.size() % this->trigger_threshold == 0) {
-            print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency, this->trigger_threshold);
+            LOG_INFO(this->logger, "[LATENCY] {} epoch {}: avg delivery latency = {:.2f} ms ({} messages)",
+                     this->id, epoch, epoch_latency_sum_ / this->trigger_threshold, this->trigger_threshold);
+            epoch_latency_sum_ = 0.0;
             print_msg_load(epoch);
 
-            if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
-                schedule_observation_print(epoch);
-            }
-            gc_epoch(epoch);
+            finish_epoch(epoch);
             try_trigger_consensus();
         }
 
@@ -797,9 +813,9 @@ void OptiBRB::send_recovery_echoes(const std::string& broadcast_id) {
     auto first_send_it = first_received_send_per_bid.find(broadcast_id);
 
     // If no SEND was previously received, then this process MUST not send
-    // any echoes.  first_received_send_per_bid is moved to a GC thread at
-    // each epoch boundary, so fall back to delivered_payload_by_bid for
-    // bids that were delivered before recovery fired.
+    // any echoes.  first_received_send_per_bid is erased at delivery
+    // (release_bid_protocol_state), so fall back to delivered_payload_by_bid
+    // for bids that were delivered before recovery fired.
     const Payload* payload_ptr = nullptr;
     if (first_send_it != first_received_send_per_bid.end()) {
         payload_ptr = &first_send_it->second;
@@ -1217,51 +1233,113 @@ void OptiBRB::print_epoch_observations(
     }
 }
 
-void OptiBRB::schedule_observation_print(int epoch) {
-    auto snapshot = std::make_shared<EpochObsSnapshot>();
+void OptiBRB::finish_epoch(int epoch) {
+    // Grab a recycled snapshot (containers emptied by the worker with their
+    // bucket arrays / capacity intact) or start a fresh one.
+    std::unique_ptr<EpochObsSnapshot> snapshot;
+    {
+        std::lock_guard<std::mutex> lk(worker_mtx_);
+        if (!spare_snapshots_.empty()) {
+            snapshot = std::move(spare_snapshots_.back());
+            spare_snapshots_.pop_back();
+        }
+    }
+    if (!snapshot) {
+        snapshot = std::make_unique<EpochObsSnapshot>();
+    }
     snapshot->epoch = epoch;
 
-    // Copy the bid list — epoch_to_bids[epoch] must remain intact for gc_epoch
-    // which iterates it immediately after this call.
-    auto epoch_bids_it = epoch_to_bids.find(epoch);
-    if (epoch_bids_it != epoch_to_bids.end()) {
-        snapshot->bids = epoch_bids_it->second;
+    // Retire the completed epoch's per-bid state with O(1) whole-container
+    // swaps (the old design's per-bid move/erase over K entries was a
+    // 60-95 ms event-loop stall at 10k msg/s, K=50000 — measured job 203096).
+    snapshot->bids.swap(current_epoch_bids_);
+    snapshot->retired_sent_echo.swap(sent_echo);
+    snapshot->retired_sent_q_echo.swap(sent_q_echo);
+    if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+        snapshot->observations.swap(bid_to_observation);
+        snapshot->recovery_triggered.swap(bid_to_recovery_triggered);
     }
 
-    // Only report on the first OBSERVATION_BID_KEEP_FRACTION of the epoch's
-    // bids (by delivery order). The trailing bids are snapshotted only
-    // microseconds/milliseconds after delivery, so slower-but-honest
-    // committee members' ECHO/Q-ECHO/READY for them may not have arrived
-    // yet — reporting on them would misclassify a slow honest process as
-    // one that failed to send the expected message.
-    const size_t bids_to_report = static_cast<size_t>(
-        snapshot->bids.size() * constants::OBSERVATION_BID_KEEP_FRACTION);
+    // The swapped-in containers are pre-sized once snapshots start recycling
+    // (clear() keeps their bucket arrays); until then they are fresh, so
+    // re-assert capacity to keep mid-epoch rehash/realloc off the event loop.
+    // No-ops when the capacity is already there.
+    current_epoch_bids_.reserve(this->trigger_threshold);
+    sent_echo.reserve(this->trigger_threshold + this->trigger_threshold / 4);
+    sent_q_echo.reserve(this->trigger_threshold + this->trigger_threshold / 4);
+    if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+        bid_to_observation.reserve(this->trigger_threshold + this->trigger_threshold / 4);
+    }
 
-    // Move observation data out of the live maps so gc_epoch doesn't need to
-    // find and re-erase them. bid_to_observation.erase(bid) in gc_epoch is
-    // then a no-op for these entries. All bids are erased here regardless of
-    // whether they're reported on, so bid_to_observation doesn't leak the
-    // dropped tail.
-    for (size_t i = 0; i < snapshot->bids.size(); i++) {
-        const auto& bid = snapshot->bids[i];
-        auto obs_it = bid_to_observation.find(bid);
-        if (obs_it != bid_to_observation.end()) {
-            if (i < bids_to_report) {
-                snapshot->observations.emplace(bid, std::move(obs_it->second));
+    // Restore the in-flight bids' entries. Every undelivered bid still has
+    // its first_received_send_per_bid entry (the client sends SEND to every
+    // replica and release_bid_protocol_state erases the entry at delivery),
+    // so these keys are exactly the bids whose state must survive the
+    // boundary — the delivery backlog (hundreds), not O(K).
+    for (const auto& [bid, _] : first_received_send_per_bid) {
+        if (auto nh = snapshot->retired_sent_echo.extract(bid); !nh.empty()) {
+            sent_echo.insert(std::move(nh));
+        }
+        if (auto nh = snapshot->retired_sent_q_echo.extract(bid); !nh.empty()) {
+            sent_q_echo.insert(std::move(nh));
+        }
+        if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+            if (auto nh = snapshot->observations.extract(bid); !nh.empty()) {
+                bid_to_observation.insert(std::move(nh));
             }
-            bid_to_observation.erase(obs_it);
-        }
-        if (i < bids_to_report && bid_to_recovery_triggered.count(bid)) {
-            snapshot->recovery_triggered.insert(bid);
+            if (auto nh = snapshot->recovery_triggered.extract(bid); !nh.empty()) {
+                bid_to_recovery_triggered.insert(std::move(nh));
+            }
         }
     }
-    snapshot->bids.resize(bids_to_report);
 
-    obs_print_threads_.emplace_back([this, snapshot]() {
-        const auto obs_t0 = std::chrono::steady_clock::now();
-        print_epoch_observations(snapshot->epoch, snapshot->bids,
-                                 snapshot->observations, snapshot->recovery_triggered);
-    });
+    {
+        std::lock_guard<std::mutex> lk(worker_mtx_);
+        worker_queue_.push_back(std::move(snapshot));
+    }
+    worker_cv_.notify_one();
+}
+
+void OptiBRB::epoch_worker_loop() {
+    std::unique_lock<std::mutex> lk(worker_mtx_);
+    while (true) {
+        worker_cv_.wait(lk, [this] { return worker_stop_ || !worker_queue_.empty(); });
+        if (worker_queue_.empty()) {
+            break; // worker_stop_ set and queue drained
+        }
+        auto snapshot = std::move(worker_queue_.front());
+        worker_queue_.pop_front();
+        lk.unlock();
+
+        if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+            // Only report on the first OBSERVATION_BID_KEEP_FRACTION of the
+            // epoch's bids (by delivery order). The trailing bids were
+            // snapshotted only microseconds/milliseconds after delivery, so
+            // slower-but-honest committee members' ECHO/Q-ECHO/READY for them
+            // may not have arrived yet — reporting on them would misclassify
+            // a slow honest process as one that failed to send the expected
+            // message.
+            const size_t bids_to_report = static_cast<size_t>(
+                snapshot->bids.size() * constants::OBSERVATION_BID_KEEP_FRACTION);
+            snapshot->bids.resize(bids_to_report);
+            print_epoch_observations(snapshot->epoch, snapshot->bids,
+                                     snapshot->observations, snapshot->recovery_triggered);
+        }
+
+        // Destroy the epoch's per-bid state here, off the event loop. clear()
+        // keeps the bucket arrays / vector capacity, so recycling the
+        // snapshot below hands pre-sized containers back to finish_epoch.
+        snapshot->bids.clear();
+        snapshot->observations.clear();
+        snapshot->recovery_triggered.clear();
+        snapshot->retired_sent_echo.clear();
+        snapshot->retired_sent_q_echo.clear();
+
+        lk.lock();
+        if (spare_snapshots_.size() < 2) {
+            spare_snapshots_.push_back(std::move(snapshot));
+        }
+    }
 }
 
 void OptiBRB::release_bid_protocol_state(const std::string& bid) {
@@ -1297,28 +1375,6 @@ void OptiBRB::release_bid_protocol_state(const std::string& bid) {
         if (obs_it != bid_to_observation.end()) obs_it->second.t_send_valid = false;
     }
     messages_received_prior_recovery.erase(bid);
-}
-
-void OptiBRB::gc_epoch(int epoch) {
-    auto epoch_bids_it = epoch_to_bids.find(epoch);
-    if (epoch_bids_it == epoch_to_bids.end()) return;
-
-    auto old_latency = std::move(bid_to_latency);
-    bid_to_latency.clear();
-    bid_to_latency.reserve(this->trigger_threshold);
-
-    for (const auto& bid : epoch_bids_it->second) {
-        bid_to_recovery_triggered.erase(bid);
-        sent_echo.erase(bid);
-        sent_q_echo.erase(bid);
-    }
-
-    epoch_to_bids.erase(epoch_bids_it);
-
-    gc_threads_.emplace_back([this, epoch, lm = std::move(old_latency)]() mutable {
-        const auto t0 = std::chrono::steady_clock::now();
-        lm.clear();
-    });
 }
 
 void OptiBRB::handle_report(MsgReport &&msg, const PeerNet::conn_t &conn) {
@@ -1411,16 +1467,19 @@ void OptiBRB::print_latency_for_bid(const std::string& broadcast_id, const int e
     if (it != send_receive_time.end()) {
         auto elapsed = std::chrono::steady_clock::now() - it->second;
         const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
-        bid_to_latency[broadcast_id] = latency_ms;
+        epoch_latency_sum_ += latency_ms;
+        // {:064b} renders the same 64-char MSB-first bitstring as the old
+        // std::bitset<64>::to_string(), but on the quill backend thread —
+        // the event loop only copies six uint64_t into the log queue.
         LOG_INFO(this->logger,
-            "[LATENCY] {} epoch {} bid={} latency={:.2f} ms committees={},{},{},{},{},{}",
+            "[LATENCY] {} epoch {} bid={} latency={:.2f} ms committees={:064b},{:064b},{:064b},{:064b},{:064b},{:064b}",
             id, epoch, broadcast_id, latency_ms,
-            std::bitset<64>(committees.s_send_opt).to_string(),
-            std::bitset<64>(committees.s_send_rec).to_string(),
-            std::bitset<64>(committees.s_echo_opt).to_string(),
-            std::bitset<64>(committees.s_echo_rec).to_string(),
-            std::bitset<64>(committees.s_q_echo_opt).to_string(),
-            std::bitset<64>(committees.s_q_echo_rec).to_string());
+            committees.s_send_opt,
+            committees.s_send_rec,
+            committees.s_echo_opt,
+            committees.s_echo_rec,
+            committees.s_q_echo_opt,
+            committees.s_q_echo_rec);
     }
 }
 

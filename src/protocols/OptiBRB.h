@@ -1,9 +1,11 @@
 #include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <deque>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <queue>
 #include <string>
 #include <unordered_map>
@@ -73,11 +75,22 @@ struct ObservationCsvSchema
 
 class OptiBRB: public Handler {
 private:
+    // One epoch's retired per-bid state, handed to the epoch worker thread at
+    // the boundary via O(1) whole-container swaps. The worker prints the
+    // observation report, destroys the containers' contents off the event
+    // loop, and recycles the emptied snapshot (clear() keeps bucket arrays /
+    // vector capacity, so the next boundary starts with pre-sized containers).
     struct EpochObsSnapshot {
         int epoch = 0;
+        // All bids delivered in this epoch, in delivery order. The worker
+        // trims it to OBSERVATION_BID_KEEP_FRACTION before reporting.
         std::vector<std::string> bids;
         std::unordered_map<std::string, BroadcastIdObservation> observations;
         std::unordered_set<std::string> recovery_triggered;
+        // Retired dedup sets — nothing to report; queued only so their ~K
+        // string nodes are freed on the worker instead of the event loop.
+        std::unordered_set<std::string> retired_sent_echo;
+        std::unordered_set<std::string> retired_sent_q_echo;
     };
 
     std::unordered_map<std::string, Payload> first_received_send_per_bid;
@@ -133,19 +146,35 @@ private:
     std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> pending_timeouts;
     std::unique_ptr<salticidae::TimerEvent> timeout_sweeper;
     std::vector<std::unique_ptr<salticidae::TimerEvent>> flush_timers;
-    std::vector<std::thread> obs_print_threads_;
-    std::vector<std::thread> gc_threads_;
+
+    // Single persistent epoch worker: finish_epoch() enqueues a snapshot at
+    // each boundary; the worker prints the observation CSV rows and destroys
+    // the epoch's per-bid state off the event loop. Emptied snapshots are
+    // recycled through spare_snapshots_ (bounded) to reuse their capacity.
+    std::thread epoch_worker_;
+    std::mutex worker_mtx_;
+    std::condition_variable worker_cv_;
+    std::deque<std::unique_ptr<EpochObsSnapshot>> worker_queue_;
+    std::vector<std::unique_ptr<EpochObsSnapshot>> spare_snapshots_;
+    bool worker_stop_ = false;
 
     quill::CsvWriter<ObservationCsvSchema, quill::FrontendOptions> csv_writer;
 
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> send_receive_time;
-    std::unordered_map<std::string, double> bid_to_latency;
+
+    // Running per-epoch latency accumulator; print_latency_for_bid adds each
+    // delivered bid's latency, the boundary logs sum/threshold and resets it.
+    // (Per-bid latencies live only in the [LATENCY] log lines.)
+    double epoch_latency_sum_ = 0.0;
 
     // Observation tracking: per broadcast_id -> BroadcastIdObservation.
     // BroadcastIdObservation::per_node_phase is a flat [n][4] array (no heap allocs in hot path).
     std::unordered_map<std::string, BroadcastIdObservation> bid_to_observation;
     std::unordered_set<std::string> bid_to_recovery_triggered;
-    std::unordered_map<int, std::vector<std::string>> epoch_to_bids; // store the bids that happened during the epoch.
+    // Bids delivered in the current epoch, in delivery order. Swapped into
+    // the epoch snapshot at the boundary (exactly one epoch is ever active:
+    // the boundary fires when delivered count % trigger_threshold == 0).
+    std::vector<std::string> current_epoch_bids_;
 
     void handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn);
     void handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn);
@@ -168,8 +197,11 @@ private:
         const std::unordered_map<std::string, BroadcastIdObservation>& observations,
         const std::unordered_set<std::string>& recovery_triggered);
     void print_epoch_observations_byzantine_lies(const int epoch);
-    void schedule_observation_print(int epoch);
-    void gc_epoch(int epoch);
+    // Epoch boundary: swaps the completed epoch's per-bid state (whole
+    // containers, O(1)) into a snapshot, restores the ~backlog in-flight
+    // bids' entries, and enqueues the snapshot to the epoch worker.
+    void finish_epoch(int epoch);
+    void epoch_worker_loop();
     void print_latency_for_bid(const std::string& broadcast_id, const int epoch, const CommitteeInfo& committees);
 
     HotStuffApp *consensus = nullptr;
@@ -185,9 +217,10 @@ private:
     void prepareObservations(const MsgKey& msg_key);
 
     // Erases all per-bid protocol state immediately after delivery.
-    // Does NOT erase bid_to_latency, bid_to_observation, or bid_to_recovery_triggered
-    // (those are read at the epoch boundary by print_epoch_latency /
-    // schedule_observation_print and cleaned up in gc_epoch).
+    // Does NOT erase bid_to_observation or bid_to_recovery_triggered (those
+    // keep receiving straggler updates until finish_epoch retires them at the
+    // epoch boundary), nor sent_echo / sent_q_echo (read by the recovery
+    // resend paths post-delivery; also retired in finish_epoch).
     void release_bid_protocol_state(const std::string& bid);
 
 public:
