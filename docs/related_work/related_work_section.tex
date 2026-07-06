@@ -1,0 +1,205 @@
+% Related Work section for the OptiBRB paper.
+% Dependencies:
+%   - bibliography: docs/related_work/related_work.bib (all keys verified; §B revised 2026-07-05
+%     after screening the user-provided Zotero corpus + arXiv 2606.16740)
+%   - macro \optibrb (already used by the comparison table)
+%   - table label tab:protocol-comparison (the existing comparison table)
+% chen2016xgboost and efraimidis2006weighted are deliberately not cited here; cite them in the
+% design/learning section (latency model; weighted committee sampling).
+
+\section{Related Work}
+\label{sec:related-work}
+
+Our contribution is twofold: a BRB protocol that reduces message complexity
+through optimistic, minimally sized committees, and a reputation mechanism that
+selects those committees from behavior observed during the protocol itself. We
+discuss prior work along these two axes.
+
+\subsection{Byzantine Reliable Broadcast and Its Cost}
+\label{sec:rw-brb}
+
+Bracha's protocol~\cite{bracha1987asynchronous} remains the canonical
+signature-free BRB for asynchronous systems with $f < N/3$ Byzantine processes:
+the broadcaster sends its message, and two all-to-all phases (\textsc{echo}
+and \textsc{ready}) ensure that no two correct processes deliver different
+messages. The two all-to-all phases are also its main cost, $2N^2 - N - 1$
+messages per broadcast, most of which arrive after the receiving process has
+already made the corresponding phase transition.
+
+One line of work lowers this message count while preserving deterministic
+guarantees. Imbs and Raynal~\cite{imbs2016trading} deliver in two steps with
+$N^2 - 1$ messages, but weaken resilience to $f < N/5$. Bonomi et
+al.~\cite{bonomi2021practical} instead keep Bracha's structure and resilience
+and suppress messages that are provably redundant, reporting about $25\%$ less
+transmitted data. Both retain the pattern in which every process talks to
+every other process in each phase; \optibrb{} departs from this pattern by
+addressing each phase message only to the committee responsible for the next
+phase.
+
+A complementary line reduces the number of transmitted \emph{bits} rather than
+messages. Cryptographic digests and signatures shrink per-message
+payloads~\cite{cachin2001secure}, and erasure coding spreads a long payload
+across the system, from verifiable information
+dispersal~\cite{cachin2005asynchronous} to modern schemes with near-optimal
+communication~\cite{das2021asynchronous,alhaddad2022balanced} or a
+constant-factor overhead~\cite{locher2024byzantine}. These techniques are
+orthogonal to ours: they lower the cost of each message but still generate
+$\Theta(N^2)$ of them, whereas \optibrb{} reduces how many messages exist in
+the first place. The two approaches compose naturally for large payloads.
+
+A third line optimizes the failure-free executions that dominate in practice.
+Abraham et al.~\cite{abraham2021goodcase} formalize this view through
+good-case latency and give tight bounds when the broadcaster is honest.
+Shrestha et al.~\cite{shrestha2025optimistic} exploit it constructively: their
+signature-free protocol terminates in two steps when all processes are timely
+and well-behaved, falling back to Bracha-like behavior otherwise. Their
+optimism buys latency and pays for it in messages ($3N^2 - 2N - 1$).
+\optibrb{} makes the opposite trade: it spends its optimism on the
+communication pattern, accepting one additional phase (\textsc{q-echo}) in exchange
+for a message complexity that is linear in $N$ for fixed $f$.
+
+Finally, several protocols shrink the set of receivers, as we do, but obtain
+only probabilistic guarantees. Guerraoui et al.~\cite{guerraoui2019scalable}
+replace quorums with random samples of logarithmic size, allowing each BRB
+property to fail with a tunable probability~$\varepsilon$. Anikina et
+al.~\cite{anikina2023dynamic} are architecturally the closest work to ours:
+messages are validated by a small witness set in an optimistic path of
+$O(N \log N)$ messages, with a quadratic recovery path behind it. Their
+witnesses, however, are drawn at random, the protocol relies on signatures,
+and its guarantees remain probabilistic. The same relaxation appears beyond
+broadcast, in probabilistic quorums for consensus~\cite{avelas2024probabilistic}
+and in committee-based blockchains, where sortition~\cite{gilad2017algorand}
+and shard reconfiguration~\cite{zamani2018rapidchain} deliberately select
+committees at random so that they are honest-majority with high probability.
+We also note that ``dynamic'' BRB~\cite{guerraoui2020dynamic} refers to
+membership churn, which is a different concern from the epoch-wise adaptation
+we study; \optibrb{} assumes a fixed membership.
+
+\optibrb{} occupies a point in this design space that, to our knowledge, is
+unexplored (Table~\ref{tab:protocol-comparison}): it is deterministic,
+signature-free, and optimally resilient, yet its optimistic path sends each
+phase message only to the smallest committee that can complete the next phase.
+A recovery protocol restores Bracha-style redundancy for the affected
+broadcasts when a committee misbehaves, so optimism costs correctness nothing.
+Unlike all of the above, the committees themselves are not fixed or random but
+chosen from observed behavior, which we discuss next.
+
+\subsection{Adaptive and Reputation-Driven Byzantine Protocols}
+\label{sec:rw-adaptive}
+
+Reasoning about the behavior of individual processes in a Byzantine setting
+has a long history. Kihlstrom et al.~\cite{kihlstrom2003byzantine} extend
+unreliable failure detectors to Byzantine faults, distinguishing detectable
+omission and commission faults; the observations \optibrb{} records (expected
+phase messages that never arrived, and messages carrying wrong content) map
+directly onto these classes. PeerReview~\cite{haeberlen2007peerreview} makes
+such detection practical through tamper-evident signed logs audited by
+witnesses, producing irrefutable evidence against faulty nodes. Its goal is
+accountability: evidence strong enough to expose and evict. \optibrb{} needs
+something weaker and cheaper. Observations are local, unsigned counters over
+the messages a process would have received anyway, and rather than proving any
+single observation correct, the learning layer tolerates lying observers
+statistically.
+
+The reputation systems literature supplies the models for doing so. Bayesian
+reputation systems, starting with the beta reputation system of J{\o}sang and
+Ismail~\cite{josang2002beta}, accumulate positive and negative evidence in the
+parameters of a Beta distribution and discount stale evidence with a
+forgetting factor; the per-process trust state \optibrb{} maintains is exactly
+such a decayed Beta accumulator. Reputation has long decided whom a process
+interacts with next. In peer-to-peer file sharing, peers bias their choice
+of download sources toward peers with high trust
+values~\cite{kamvar2003eigentrust} and decide whether to transact with a
+partner at all~\cite{xiong2004peertrust}; in ad-hoc and sensor networks,
+nodes observe whether their neighbors forward the packets expected of them,
+route around and isolate those that do not~\cite{buchegger2002confidant},
+and discount data reported by low-reputation
+neighbors~\cite{ganeriwal2008reputation}. J{\o}sang et
+al.~\cite{josang2007survey} survey this space. Its classic
+weakness, false reports, was recognized early:
+EigenTrust~\cite{kamvar2003eigentrust} weights each report by the reporter's
+own reputation; PeerTrust~\cite{xiong2004peertrust} observes that honest
+actors can still lie about others, and instead rates reporters by the
+similarity of their feedback to the evaluator's own; and
+\citeauthor*{buchegger2004robust}~\cite{buchegger2004robust} likewise
+separate witness trust from behavior reputation, admitting a second-hand
+report (observations published by another node) only when it passes a
+deviation test against first-hand evidence (the node's own direct
+observations). \optibrb{} faces the same adversary
+under stronger assumptions and can therefore use stronger tools: since at
+most $f$ of any $2f{+}1$ observers lie, $f$-trimmed medians bound their
+influence, with robustness guarantees known from Byzantine-tolerant
+distributed learning~\cite{yin2018byzantine}, including against attacks
+coupled across rounds~\cite{karimireddy2021learning}. Windowing against
+concept drift~\cite{gama2014survey} handles processes whose behavior changes
+mid-run.
+
+Byzantine fault-tolerant \emph{systems} increasingly adapt to such measured
+behavior. One line switches among entire protocols at runtime. In the Abstract
+framework~\cite{aublin2015next}, each protocol runs only while its own
+progress conditions hold and otherwise aborts, passing an unforgeable history
+of committed requests to the next protocol in a statically fixed sequence;
+the observation that triggers a switch is thus the current protocol's own
+failure to make progress. ADAPT~\cite{bahsoun2015making} instead switches on
+performance: an event system monitors workload factors such as request size
+and the number of clients, support-vector regression trained on profiling
+runs predicts every candidate protocol's throughput and latency under the
+observed conditions, and a controller (itself replicated with PBFT) aborts
+the running protocol when a candidate's predicted score exceeds the current
+one by a set threshold. BFTBrain~\cite{wu2025bftbrain} learns the choice
+online: each epoch, replicas agree through consensus on a quorum of locally
+measured workload and fault metrics and median-filter it, so that at most $f$
+lying reporters cannot poison the training data, and identical
+reinforcement-learning agents at every replica, trained on this shared data,
+deterministically select the same protocol for the next epoch. A second line keeps the protocol
+and adapts its configuration. Carousel~\cite{cohen2022beaware} and
+Shoal~\cite{spiegelman2024shoal} skip crashed or slow leaders using
+reputations derived from votes already committed on-chain.
+Jehl~\cite{jehl2019quorum} selects quorums, rather than leaders, so that
+processes showing omission or timing faults stop being waited on.
+AWARE~\cite{berger2022aware} times its own \textsc{propose} and
+\textsc{write} exchanges, disseminates the resulting latency vectors with
+total order, and takes the pairwise maximum of the two endpoints' reports for
+every link, so that a lying replica can make itself appear slower but never
+faster; each replica then runs the same deterministic search over a latency
+prediction model of the protocol and reassigns the two-valued voting weights
+and the leader accordingly. OptiLog~\cite{gogada2026optilog} generalizes this
+design into a framework: sensors append latency, suspicion, and misbehavior
+measurements to the consensus log itself, monitors at every replica derive
+identical latency matrices and suspicion graphs from the ordered entries, and
+role assignments (leaders, tree overlays, voting weights) follow
+deterministically, with provably misbehaving replicas excluded from such
+roles. Beware~\cite{chotkan2026robust} shows that Byzantine replicas can
+steer this kind of reconfiguration by inflating or deflating their reported
+latencies, and counters the attack by re-deriving link latencies from a
+virtual coordinate system built with a clustering step that the minority of
+poisoned reports cannot dominate, before reoptimizing fine-grained weight
+distributions and leader placement. At the blockchain level,
+reputation serves as accumulated voting power~\cite{yu2019repucoin}, and a
+recent series of PBFT variants elects primaries or builds consensus
+hierarchies from node reputation
+scores~\cite{qin2026practical,he2023improved,wang2022hierarchy,xu2023optimized}.
+Outside message-passing BFT, Huang et al.~\cite{huang2026byzantine} embed
+active reputation learning into a multi-agent consensus loop, so that better
+agreement improves adversary identification and vice versa.
+
+This body of work establishes both halves of our premise: protocol-endogenous
+measurements are a sound basis for reconfiguration, and the measurement
+channel itself must be defended, whether by agreement on metering
+data~\cite{wu2025bftbrain}, accountable measurement
+logs~\cite{gogada2026optilog}, or robust filtering~\cite{chotkan2026robust}.
+What all of these systems reconfigure, however, is consensus: the selected
+object is a leader, a quorum or weight vector, a tree overlay, or the protocol
+itself, and the optimization target is consensus latency or throughput.
+\optibrb{} applies the idea one layer below, to the broadcast primitive, where
+the selected object is richer (the per-phase committees of every process) and
+the target is message complexity together with the exclusion of Byzantine
+processes from the optimistic path. Committee selection is a combinatorial
+decision under uncertainty, and we treat it as such: each process samples
+committees by Thompson sampling~\cite{russo2018tutorial} over its Beta
+posteriors, a strategy with known guarantees for combinatorial
+semi-bandits~\cite{wang2018thompson} and non-stationary
+rewards~\cite{auer2019adaptively}. To our knowledge, \optibrb{} is the first
+BRB protocol in which the processes that carry each phase are chosen, per
+epoch, from Byzantine-robust aggregates of the protocol's own execution
+history.
