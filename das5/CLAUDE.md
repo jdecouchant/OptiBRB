@@ -34,8 +34,8 @@ bash das5/submit_analysis.sh das5_runs/<id> --csv
 
 - **`submit.sh`** — User-facing entry point. Parses `--`flags, validates them
   (`n >= 3f+1`, valid byz types, switch-epoch sanity), exports them as
-  `OPTIBRB_*` env vars, and `sbatch`es `launch.sh` with `--nodes=2*N`
-  (N replicas + N clients). **This is the only script you normally invoke for a
+  `OPTIBRB_*` env vars, and `sbatch`es `launch.sh` with `--nodes=2*N+1`
+  (1 controller + N replicas + N clients). **This is the only script you normally invoke for a
   run.** Run `bash das5/submit.sh --help` for the full flag list. Key flags:
   - `--n` / `--f` — replicas / max Byzantine faults.
   - `--byz-nodes i,j,...` `--byz-type none|silent|equivocate|slow:NNN` — which
@@ -54,7 +54,11 @@ bash das5/submit_analysis.sh das5_runs/<id> --csv
   does). Runs on the first allocated node. It:
   1. Reads config from `OPTIBRB_*` env (with hardcoded fallbacks for a bare
      `sbatch das5/launch.sh`).
-  2. Resolves hostnames from `$SLURM_NODELIST`; first N = replicas, next N = clients.
+  2. Resolves hostnames from `$SLURM_NODELIST`; the first node (where SLURM
+     runs the batch script) is dedicated to the epoch controller/learner, the
+     next N = replicas, the last N = clients. Keeping the controller off the
+     replica hosts matters at high rates: its per-epoch log scraping and
+     python learner otherwise steal CPU from replica node-0.
   3. Generates the epoch-0 committee and writes one growing
      `committees_p_<i>.txt` per process (line index == epoch). Clients poll
      these always-existing files to learn each epoch's committee — the
@@ -118,8 +122,8 @@ analysis/                        analyze_results.py output (if run)
 
 - `build.sh` runs on the **login node**; `submit.sh` schedules the actual job —
   never run the binary on the login node.
-- Allocation is always `2*N` nodes (replicas + one client each); `submit.sh`
-  enforces `n >= 3f+1`.
+- Allocation is always `2*N+1` nodes (1 controller + replicas + one client
+  each); `submit.sh` enforces `n >= 3f+1`.
 - The `learning/.env/bin/python3` venv (Python 3.10) is used for the learner;
   `final_learning.py` lives in `learning/`, not here.
 - Throughput numbers are only trustworthy from the **client-send-time** path —

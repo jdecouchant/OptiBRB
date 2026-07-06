@@ -1,7 +1,7 @@
 #!/bin/bash
 # Submit with: bash das5/submit.sh [options]
 # Or directly (uses all defaults): sbatch das5/launch.sh
-# Or for a quick interactive test: srun -N 26 --ntasks-per-node=1 --pty bash
+# Or for a quick interactive test: srun -N 27 --ntasks-per-node=1 --pty bash
 # then run this script directly (SLURM_NODELIST will be set).
 #
 # SLURM will kill everything when the job ends — no separate kill step needed.
@@ -10,8 +10,9 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH --output=%j_optibrb.out
 # -N and --time are overridden by submit.sh; these are fallback defaults for
-# direct sbatch invocation (n=13 -> 2*13=26 nodes).
-#SBATCH -N 26
+# direct sbatch invocation (n=13 -> 2*13+1=27 nodes: 1 controller + 13 replicas
+# + 13 clients).
+#SBATCH -N 27
 #SBATCH --time=00:30:00
 # Default resource limits (per node). Replica srun steps use 3 CPU / 8 GB;
 # client srun steps use 1 CPU / 1 GB.  Job-level alloc must be >= replica max.
@@ -121,20 +122,25 @@ if [ -z "${SLURM_NODELIST:-}" ]; then
     echo "ERROR: SLURM_NODELIST is not set."
     echo "  Submit with:  bash das5/submit.sh [options]"
     echo "  Or get an interactive allocation first:"
-    echo "    srun -N $((N * 2)) --ntasks-per-node=1 --pty bash"
+    echo "    srun -N $((N * 2 + 1)) --ntasks-per-node=1 --pty bash"
     echo "  then run this script."
     exit 1
 fi
 
 mapfile -t HOSTS < <(scontrol show hostnames "$SLURM_NODELIST")
 
-if [ "${#HOSTS[@]}" -lt $((N * 2)) ]; then
-    echo "ERROR: need $((N * 2)) nodes (${N} replicas + ${N} clients), SLURM gave ${#HOSTS[@]}: ${HOSTS[*]}"
+if [ "${#HOSTS[@]}" -lt $((N * 2 + 1)) ]; then
+    echo "ERROR: need $((N * 2 + 1)) nodes (1 controller + ${N} replicas + ${N} clients), SLURM gave ${#HOSTS[@]}: ${HOSTS[*]}"
     exit 1
 fi
 
-REPLICA_HOSTS=("${HOSTS[@]:0:$N}")
-CLIENT_HOSTS=("${HOSTS[@]:$N:$N}")
+# SLURM runs this batch script on the FIRST allocated node, so HOSTS[0] is
+# dedicated to the controller (epoch loop, log scraping, learner) and no
+# replica or client is placed on it — otherwise the controller competes with
+# replica node-0 for its 3 CPUs and page cache.
+CONTROLLER_HOST="${HOSTS[0]}"
+REPLICA_HOSTS=("${HOSTS[@]:1:$N}")
+CLIENT_HOSTS=("${HOSTS[@]:$((N + 1)):$N}")
 
 # ---------------------------------------------------------------------------
 # Sanity checks
@@ -170,6 +176,7 @@ echo "Rate        : desired=${DESIRED_RATE} msg/s total → ${BROADCAST_INTERVAL
 if (( SWITCH_EPOCH >= 0 )); then
     echo "Adaptive    : switch at epoch $SWITCH_EPOCH → $SWITCHED_BYZ_TYPE"
 fi
+echo "Controller  : $CONTROLLER_HOST (batch host, no replica/client)"
 echo "Replicas    : ${REPLICA_HOSTS[*]}"
 echo "Clients     : ${CLIENT_HOSTS[*]}"
 echo ""
@@ -302,7 +309,7 @@ for i in $(seq 0 $((N-1))); do
 done
 
 echo ""
-echo "All $((N * 2)) processes launched (${N} replicas + ${N} clients)."
+echo "All $((N * 2)) processes launched (${N} replicas + ${N} clients); controller on $CONTROLLER_HOST."
 echo "Run dir          : $RUN_DIR"
 echo "Tail replica logs: tail -f $LOG_DIR/node-0.log"
 echo "Tail client logs : tail -f $LOG_DIR/client-0.log"

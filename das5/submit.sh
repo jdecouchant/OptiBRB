@@ -136,7 +136,8 @@ if (( SWITCH_EPOCH >= 0 )) && (( SWITCH_EPOCH >= MAX_EPOCHS )) && (( MAX_EPOCHS 
     exit 1
 fi
 
-NODES_NEEDED=$(( N * 2 ))
+# 2N+1 nodes: 1 dedicated controller (batch host) + N replicas + N clients.
+NODES_NEEDED=$(( N * 2 + 1 ))
 
 # ── Export to the batch script ────────────────────────────────────────────────
 export OPTIBRB_PROTOCOL="$PROTOCOL"

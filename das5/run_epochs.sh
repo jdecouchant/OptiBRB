@@ -2,7 +2,9 @@
 # Controller: after each BRB epoch completes, extract data, run the learner,
 # and write the next committee file so clients can advance.
 #
-# Run on the login node (NFS access) while the SLURM job is active:
+# Normally run inline by launch.sh on the dedicated controller node (the
+# job's batch host — it holds the replica srun parent PIDs needed for the
+# SIGUSR1 byz switch). Can also be run manually from the login node:
 #   bash das5/run_epochs.sh <log_dir> <committee_dir> <learning_dir> [n] [f]
 #       [max_epochs] [seed] [window_size] [drift_detection]
 #       [switch_epoch] [switched_byz_type] [byz_node_indices]
