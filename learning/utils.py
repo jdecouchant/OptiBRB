@@ -211,19 +211,23 @@ def parse_performance_observations(observations: list[tuple[int, str, str, str]]
     return performance_observations
 
 
-def parse_behavior_observations(observations: list[tuple[int, str, str, str]], selected_map: dict[int, list[int]], learning_args: LearningArguments) -> dict[int, dict[int, dict[int, dict[str, float]]]]:
+def parse_behavior_observations(observations: list[tuple[int, str, str, str]], selected_map: dict[int, dict[int, list[int]]], learning_args: LearningArguments) -> dict[int, dict[int, dict[int, dict[str, float]]]]:
     """
     Output: epoch -> observer -> target -> metric -> value
+
+    selected_map is epoch -> target -> observer indices; a row is kept only if
+    its observer was selected for its target (rows for targets absent from the
+    map are kept unfiltered). The filter is per-row rather than per-file
+    because each target now has its own observer set.
     """
     raw = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(float))))
     for epoch, _, _, obs_dir in observations:
-        selected = set(selected_map.get(epoch, range(learning_args.n)))
+        selected_for_epoch = {t: set(obs) for t, obs in selected_map.get(epoch, {}).items()}
         for fname in sorted(os.listdir(obs_dir)):
             if not fname.endswith(".csv"):
                 continue
-            # Keep only the "reporting" processes' files (node-<id>.csv).
             file_node = parse_node_idx(fname[:-len(".csv")])
-            if file_node is None or file_node not in selected:
+            if file_node is None:
                 continue
             path = os.path.join(obs_dir, fname)
             try:
@@ -233,6 +237,9 @@ def parse_behavior_observations(observations: list[tuple[int, str, str, str]], s
                         observer = parse_node_idx(row.get("id", ""))
                         target = parse_node_idx(row.get("target", ""))
                         if observer is None or target is None or observer == target:
+                            continue
+                        allowed = selected_for_epoch.get(target)
+                        if allowed is not None and observer not in allowed:
                             continue
                         for col in ALL_METRICS:
                             # TODO: Think how to handle these None.
@@ -265,9 +272,9 @@ def _selected_processes_path(learning_dir: str, process_id: int) -> str:
     return os.path.join(learning_dir, SELECTED_PROCESSES_FILE.format(process_id=process_id))
 
 
-def _read_selected_processes(learning_dir: str, process_id: int) -> dict[int, list[int]]:
+def _read_selected_processes(learning_dir: str, process_id: int) -> dict[int, dict[int, list[int]]]:
     path = _selected_processes_path(learning_dir, process_id)
-    out: dict[int, list[int]] = {}
+    out: dict[int, dict[int, list[int]]] = {}
     if not os.path.exists(path):
         return out
     with open(path, newline="") as fh:
@@ -275,28 +282,43 @@ def _read_selected_processes(learning_dir: str, process_id: int) -> dict[int, li
         for row in reader:
             try:
                 epoch = int(row["epoch"])
+                target = int(row["target"])
             except (KeyError, TypeError, ValueError):
+                # Old-format rows (epoch,selected — no target column) are
+                # skipped; the whole file is deterministically regenerated
+                # in the new format by selectProcesses.
                 continue
             sel = [int(x) for x in str(row.get("selected", "")).split(";") if x.strip() != ""]
-            out[epoch] = sorted(sel)
+            out.setdefault(epoch, {})[target] = sorted(sel)
     return out
 
 
-def _write_selected_processes(learning_dir: str, process_id: int, mapping: dict[int, list[int]]) -> None:
+def _write_selected_processes(learning_dir: str, process_id: int, mapping: dict[int, dict[int, list[int]]]) -> None:
     path = _selected_processes_path(learning_dir, process_id)
     tmp = path + ".tmp"
     with open(tmp, "w", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["epoch", "selected"])
+        w.writerow(["epoch", "target", "selected"])
         for epoch in sorted(mapping):
-            w.writerow([epoch, ";".join(str(p) for p in sorted(mapping[epoch]))])
+            for target in sorted(mapping[epoch]):
+                w.writerow([epoch, target, ";".join(str(p) for p in sorted(mapping[epoch][target]))])
     os.replace(tmp, path)  # atomic on POSIX
 
 
-def _select_processes_for_epoch(epoch: int, process_id: int, learning_args: LearningArguments) -> list[int]:
-    """Deterministically pick N-F process indices in [0, N-1] for this epoch, seeded by process_id."""
-    rng = np.random.default_rng(hash_seed(learning_args.seed, process_id, epoch, "selected_processes"))
-    chosen = rng.choice(learning_args.n, size=learning_args.n - learning_args.f, replace=False)
+def _select_processes_for_epoch(epoch: int, process_id: int, target: int, learning_args: LearningArguments) -> list[int]:
+    """Deterministically pick N-F observer indices for this (epoch, target), seeded by process_id.
+
+    The target is excluded from the candidate pool: a target never scores
+    itself (observer == target rows are discarded downstream), so drawing the
+    N-F observers from the other N-1 processes guarantees N-F usable scores
+    per target even in the tight n == 3f+1 configuration, where a target
+    inside its own observer set would otherwise be left with only 2f scores —
+    below the 2f+1 aggregation quorum.
+    """
+    rng = np.random.default_rng(hash_seed(learning_args.seed, process_id, epoch, target, "selected_processes"))
+    candidates = np.array([p for p in range(learning_args.n) if p != target])
+    size = min(learning_args.n - learning_args.f, len(candidates))
+    chosen = rng.choice(candidates, size=size, replace=False)
     return sorted(int(x) for x in chosen)
 
 
@@ -324,17 +346,21 @@ def get_epoch_files(learning_dir: str, min_epoch: int = 0) -> list[tuple[int, st
     return out
 
 
-def selectProcesses(learning_args: LearningArguments, latest_epoch: int, process_id: int) -> dict[int, list[int]]:
-    """Return epoch -> selected observer indices for the given process_id.
+def selectProcesses(learning_args: LearningArguments, latest_epoch: int, process_id: int) -> dict[int, dict[int, list[int]]]:
+    """Return epoch -> target -> selected observer indices for the given process_id.
 
-    Each process deterministically picks its own N-F observers, seeded by its
-    own ID so different processes observe different subsets.
+    Each process deterministically picks, per target, N-F observers from the
+    other N-1 processes, seeded by its own ID so different processes observe
+    different subsets.
     """
     previously_selected_processes_per_epoch = _read_selected_processes(learning_args.learning_dir, process_id)
     last_known = max(previously_selected_processes_per_epoch.keys(), default=-1)
     changed = False
     for epoch in range(last_known + 1, latest_epoch + 1):
-        previously_selected_processes_per_epoch[epoch] = _select_processes_for_epoch(epoch, process_id, learning_args)
+        previously_selected_processes_per_epoch[epoch] = {
+            target: _select_processes_for_epoch(epoch, process_id, target, learning_args)
+            for target in range(learning_args.n)
+        }
         changed = True
 
     if changed:
@@ -363,11 +389,12 @@ def getBehaviorObservationsForProcess(
     learning_args: LearningArguments,
     process_id: int,
     current_epoch: int,
-) -> tuple[dict[int, dict[int, dict[int, dict[str, float]]]], dict[int, list[int]]]:
-    """Parse behavior observations using process_id's own selected observer set.
+) -> tuple[dict[int, dict[int, dict[int, dict[str, float]]]], dict[int, dict[int, list[int]]]]:
+    """Parse behavior observations using process_id's own per-target observer sets.
 
     Returns (behavior_observations, selected_map) so callers can log the
-    selection without triggering a second call to selectProcesses.
+    selection without triggering a second call to selectProcesses;
+    selected_map is epoch -> target -> observer indices.
     """
     selected_map = selectProcesses(learning_args, current_epoch, process_id)
     return parse_behavior_observations(observations, selected_map, learning_args), selected_map

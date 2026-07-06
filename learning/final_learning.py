@@ -571,8 +571,11 @@ def main(argv: list[str]) -> int:
             epoch_files, learning_args, process_id, current_epoch,
         )
 
-        selected_for_current = selected_map_i.get(current_epoch, [])
-        print(f"[per-process] process-{process_id}: observers for epoch {current_epoch}: {selected_for_current}")
+        selected_for_current = selected_map_i.get(current_epoch, {})
+        selected_str = " ".join(
+            f"t{t}:[{','.join(str(o) for o in obs)}]" for t, obs in sorted(selected_for_current.items())
+        )
+        print(f"[per-process] process-{process_id}: observers per target for epoch {current_epoch}: {selected_str}")
 
         init_alpha_i   = saved_alpha[process_id]         if saved_alpha         is not None else None
         init_beta_i    = saved_beta[process_id]          if saved_beta          is not None else None
