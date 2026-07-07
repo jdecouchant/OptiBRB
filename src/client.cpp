@@ -23,6 +23,22 @@ Client::Client(std::string &id, std::string addr, int port, PeerNet::Config pcon
     this->f = f;
     this->n = peers.size();
 
+    // Bonomi mode: the SEND committee is static — the first Q + f processes on
+    // the id ring after this client's index (client-k is co-located with
+    // process k). Replicas outside the ring get nothing (no recovery fallback).
+    if (this->params.bonomi_mode) {
+        const size_t dash = this->id.rfind('-');
+        const std::string idx_str = (dash != std::string::npos) ? this->id.substr(dash + 1) : "0";
+        const int self_idx = std::stoi(idx_str) % this->n;
+        const int Q = (int)ceil((this->n + this->f + 1) / 2.0);
+        const int num_targets = std::min(Q + this->f, this->n);
+        uint64_t ring = 0;
+        for (int k = 1; k <= num_targets; ++k) {
+            ring |= uint64_t{1} << (63 - ((self_idx + k) % this->n));
+        }
+        this->params.committee_info.s_send_opt = ring;
+    }
+
     usage_s_send_opt.assign(this->n, 0);
     usage_s_send_rec.assign(this->n, 0);
     usage_s_echo_opt.assign(this->n, 0);
@@ -165,42 +181,78 @@ bool Client::tryLoadNewestCommittee(const std::string& path, int min_epoch, Comm
 }
 
 void Client::startEpochLoop() {
+    // All committee-file I/O runs on this thread; see the comment on
+    // committee_poll_thread_ in client.h for why it must never run on the
+    // event loop. The thread parses each new epoch's pool into a local
+    // object and hands it over under pool_mtx_.
+    committee_poll_thread_ = std::thread([this] {
+        const size_t dash = this->id.rfind('-');
+        const std::string idx_str = (dash != std::string::npos) ? this->id.substr(dash + 1) : "0";
+        const std::string path = this->params.committee_dir + "/committees_p_" + idx_str + ".txt";
+        int next_epoch = 0;
+        while (!poll_stop_.load(std::memory_order_relaxed)) {
+            int newest_epoch = -1;
+            CommitteeInfo rep;
+            if (tryLoadNewestCommittee(path, next_epoch, rep, newest_epoch)) {
+                PhasePool pool;
+                if (tryLoadCommitteePool(this->params.committee_dir, idx_str,
+                                         constants::NUM_PHASE_COMMITTEES, pool)) {
+                    {
+                        std::lock_guard<std::mutex> lk(pool_mtx_);
+                        pending_pool_ = std::make_unique<PhasePool>(std::move(pool));
+                        pending_epoch_ = newest_epoch;
+                    }
+                    next_epoch = newest_epoch + 1;
+                }
+            }
+            // Sleep in short slices so shutdown joins promptly.
+            for (int i = 0; i < 5 && !poll_stop_.load(std::memory_order_relaxed); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(
+                    static_cast<int>(constants::COMMITTEE_POLL_INTERVAL_S * 1000 / 5)));
+            }
+        }
+    });
+
+    // Event-loop side: adopt a parsed pool if one is pending. Pointer moves
+    // only — no file I/O on this thread.
     poll_timer = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent&) {
-        size_t dash = this->id.rfind('-');
-        std::string idx_str = (dash != std::string::npos) ? this->id.substr(dash + 1) : "0";
-        std::string path = this->params.committee_dir + "/committees_p_" + idx_str + ".txt";
-        int newest_epoch = -1;
-        CommitteeInfo rep;
-        if (!tryLoadNewestCommittee(path, this->current_epoch, rep, newest_epoch)) {
-            this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
-            return;
+        std::unique_ptr<PhasePool> adopted;
+        int adopted_epoch = -1;
+        {
+            std::lock_guard<std::mutex> lk(pool_mtx_);
+            if (pending_pool_) {
+                adopted = std::move(pending_pool_);
+                adopted_epoch = pending_epoch_;
+            }
         }
+        if (adopted) {
+            this->committee_pool = std::move(*adopted);
 
-        PhasePool pool;
-        if (!tryLoadCommitteePool(this->params.committee_dir, idx_str,
-                                   constants::NUM_PHASE_COMMITTEES, pool)) {
-            this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
-            return;
-        }
-        this->committee_pool = std::move(pool);
+            if (adopted_epoch > 0) {
+                this->logAndResetCommitteeUsage(adopted_epoch - 1);
+            }
 
-        if (newest_epoch > 0) {
-            this->logAndResetCommitteeUsage(newest_epoch - 1);
+            if (adopted_epoch == this->current_epoch) {
+                LOG_INFO(this->logger, "[EPOCH] Loaded committee pool for epoch {}", adopted_epoch);
+            } else {
+                LOG_INFO(this->logger, "[EPOCH] Jumped to newest committee pool epoch {} (skipped {}..{})",
+                         adopted_epoch, this->current_epoch, adopted_epoch - 1);
+            }
+            if (!this->send_timer) {
+                this->startContinuousSend();
+            }
+            this->current_epoch = adopted_epoch + 1;
         }
-
-        if (newest_epoch == this->current_epoch) {
-            LOG_INFO(this->logger, "[EPOCH] Loaded committee pool for epoch {}", newest_epoch);
-        } else {
-            LOG_INFO(this->logger, "[EPOCH] Jumped to newest committee pool epoch {} (skipped {}..{})",
-                     newest_epoch, this->current_epoch, newest_epoch - 1);
-        }
-        if (!this->send_timer) {
-            this->startContinuousSend();
-        }
-        this->current_epoch = newest_epoch + 1;
         this->poll_timer->add(constants::COMMITTEE_POLL_INTERVAL_S);
     });
     poll_timer->add(10.0);
+}
+
+Client::~Client() {
+    poll_stop_.store(true, std::memory_order_relaxed);
+    if (committee_poll_thread_.joinable()) {
+        committee_poll_thread_.join();
+    }
 }
 
 void Client::startContinuousSend() {
@@ -343,7 +395,7 @@ void Client::broadcastMessage(const CommitteeInfo& committee_info) {
 
         if (isProcessInCommittee(effective.s_send_opt, i)) {
             this->pnet.send_msg(send_optimistic, it->second);
-        } else if (isProcessInCommittee(pi_minus_send_peers_optimistic, i)) {
+        } else if (!params.bonomi_mode && isProcessInCommittee(pi_minus_send_peers_optimistic, i)) {
             this->pnet.send_msg(send_recovery, it->second);
         }
     }

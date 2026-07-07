@@ -3,7 +3,11 @@
 #include "utils.h"
 
 #include "salticidae/network.h"
+#include <atomic>
 #include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <string>
 #include <vector>
@@ -62,6 +66,20 @@ class Client {
         std::unique_ptr<salticidae::TimerEvent> poll_timer;
         std::unique_ptr<salticidae::TimerEvent> send_timer;
 
+        // Committee files live on the shared FS. Reading them ever runs on a
+        // dedicated poller thread, NEVER on the event loop: an NFS hiccup
+        // inside the old on-loop poll blocked the send timer for its full
+        // duration (measured 300-600ms send gaps landing exactly on the 0.5s
+        // poll ticks, job 203526), which the zero-slack committees then turn
+        // into a global delivery stall. The thread parses a candidate pool
+        // and parks it in pending_pool_; the event-loop timer only swaps it
+        // in under the mutex (pointer moves, no I/O).
+        std::thread committee_poll_thread_;
+        std::mutex pool_mtx_;
+        std::unique_ptr<PhasePool> pending_pool_;
+        int pending_epoch_ = -1;
+        std::atomic<bool> poll_stop_{false};
+
         std::vector<int> usage_s_send_opt;
         std::vector<int> usage_s_send_rec;
         std::vector<int> usage_s_echo_opt;
@@ -71,6 +89,7 @@ class Client {
 
     public:
         Client(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, int f, ClientConstructor params);
+        ~Client();
         void startBroacast(const CommitteeInfo& committee_info);
         void broadcastMessage(const CommitteeInfo& committee_info);
         void startEpochLoop();

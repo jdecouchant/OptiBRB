@@ -91,13 +91,24 @@ private:
         // string nodes are freed on the worker instead of the event loop.
         std::unordered_set<std::string> retired_sent_echo;
         std::unordered_set<std::string> retired_sent_q_echo;
+        // Retired alongside sent_q_echo (same lifecycle): once the sent_q_echo
+        // entry for a bid is retired, send_recovery_q_echoes early-returns for
+        // that bid, so keeping its payload past the boundary is dead weight
+        // that would otherwise grow (and rehash) for the process's lifetime.
+        std::unordered_map<std::string, Payload> retired_sent_q_echo_per_bid;
     };
 
     std::unordered_map<std::string, Payload> first_received_send_per_bid;
     std::unordered_map<std::string, bool> first_received_message_per_bid;
     std::unordered_map<std::string, Payload> sent_q_echo_per_bid;
 
-    std::unordered_set<MsgKey, MsgKeyHash> delivered_messages;
+    // Count of delivered bids. This must NOT be an ever-growing container:
+    // every replica delivers the same bids in near-lockstep, so a growing
+    // unordered container here crosses its rehash threshold on all replicas
+    // at the same instant — a synchronized O(size) event-loop stall that the
+    // zero-slack committees turn into a global delivery outage (measured
+    // 100-600ms at libstdc++'s 351k/712k/1447k bucket primes, job 203521).
+    uint64_t delivered_count_ = 0;
     std::unordered_map<std::string, Payload> delivered_payload_by_bid;
     // Per-bid signer sets: small (≤ n) — vector + insert_if_absent is faster
     // than std::set's red-black tree (no per-node allocations, cache-friendly).

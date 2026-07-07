@@ -79,6 +79,24 @@ OptiBRB::OptiBRB(std::string &id,
     received_q_echos.reserve(2 * trigger_threshold);
     received_readies.reserve(2 * trigger_threshold);
 
+    // delivered_payload_by_bid is retained for the whole run (delivered-bid
+    // guard + recovery replies), growing by one entry per delivered bid on
+    // every replica in lockstep. Growing it organically makes all replicas
+    // rehash it at the same wall-clock instant (same delivered count), which
+    // the zero-slack committees amplify into a global delivery stall — so
+    // pre-size it for the run. trigger_threshold is 5s of offered load in
+    // throughput runs, so 16 epochs of headroom covers a 60s run entirely
+    // (12 epochs) with margin; the bucket array costs 8 bytes per slot.
+    delivered_payload_by_bid.reserve(static_cast<size_t>(16) * trigger_threshold);
+
+    // Backlog-sized maps (erased at delivery): pre-size to one epoch so a
+    // growing delivery backlog never rehashes them on the event loop.
+    first_received_send_per_bid.reserve(trigger_threshold);
+    first_received_message_per_bid.reserve(trigger_threshold);
+    send_receive_time.reserve(trigger_threshold);
+    sent_ready.reserve(trigger_threshold);
+    sent_q_echo_per_bid.reserve(trigger_threshold + trigger_threshold / 4);
+
     // Per-epoch containers: sized once so they never rehash/realloc while an
     // epoch is running (they hold up to one epoch's bids plus the in-flight
     // backlog). After the first epoch they are recycled through the worker's
@@ -472,9 +490,14 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
         // Do not send READY to processes that sent RECOVER and this process
         // replied with a READY message.
         // To achieve that, we "exclude" those processes from the `all_processes` committee.
-        for (const auto& p : sent_delivered[std::get<0>(q_echos_it->first)]) {
-            const int p_as_int = nodes_names_to_int[p];
-            all_processes &= ~(uint64_t{1} << (63 - p_as_int));
+        // find(), not operator[]: this runs for every delivered bid, and
+        // operator[] would permanently insert an empty set per bid into a map
+        // that is only ever populated on the (rare) RECOVER reply path.
+        if (auto sd_it = sent_delivered.find(std::get<0>(q_echos_it->first)); sd_it != sent_delivered.end()) {
+            for (const auto& p : sd_it->second) {
+                const int p_as_int = nodes_names_to_int[p];
+                all_processes &= ~(uint64_t{1} << (63 - p_as_int));
+            }
         }
 
         broadcast_to(all_processes, true, ready_message, [this](MsgReady m) {
@@ -563,9 +586,12 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         // Do not send READY to processes that sent RECOVER and this process
         // replied with a READY message.
         // To achieve that, we "exclude" those processes from the `all_processes` committee.
-        for (const auto& p : sent_delivered[std::get<0>(readies_it->first)]) {
-            const int p_as_int = nodes_names_to_int[p];
-            all_processes &= ~(uint64_t{1} << (63 - p_as_int));
+        // find(), not operator[] — see the matching site in handle_q_echo.
+        if (auto sd_it = sent_delivered.find(std::get<0>(readies_it->first)); sd_it != sent_delivered.end()) {
+            for (const auto& p : sd_it->second) {
+                const int p_as_int = nodes_names_to_int[p];
+                all_processes &= ~(uint64_t{1} << (63 - p_as_int));
+            }
         }
 
         broadcast_to(all_processes, true, ready_message, [this](MsgReady m) {
@@ -596,10 +622,10 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             std::get<0>(readies_it->first),
             std::get<3>(readies_it->first));
         log_deliver(delivered_payload);
-        delivered_messages.insert(readies_it->first);
+        ++delivered_count_;
         delivered_payload_by_bid[broadcast_id] = std::move(delivered_payload);
 
-        const int epoch = static_cast<int>(delivered_messages.size() - 1) / this->trigger_threshold;
+        const int epoch = static_cast<int>((delivered_count_ - 1) / this->trigger_threshold);
         current_epoch_bids_.push_back(broadcast_id);
 
         // Compute and log the latency for this payload.
@@ -612,11 +638,11 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
 
         release_bid_protocol_state(broadcast_id);
 
-        if (delivered_messages.size() % this->trigger_threshold == 0) {
+        if (delivered_count_ % this->trigger_threshold == 0) {
             LOG_INFO(this->logger, "[LATENCY] {} epoch {}: avg delivery latency = {:.2f} ms ({} messages)",
                      this->id, epoch, epoch_latency_sum_ / this->trigger_threshold, this->trigger_threshold);
             epoch_latency_sum_ = 0.0;
-            print_msg_load(epoch);
+            // print_msg_load(epoch);
 
             finish_epoch(epoch);
             try_trigger_consensus();
@@ -668,7 +694,8 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
     if (msg.sender != this->id) {
         const std::string& bid_pre_move = msg.payload.broadcast_id;
         const bool delivered_message_for_current_broadcast_id = (delivered_payload_by_bid.find(bid_pre_move) != delivered_payload_by_bid.end());
-        const bool sent_delivered_to_sender_process = sent_delivered[bid_pre_move].count(msg.sender) > 0;
+        const auto sd_it = sent_delivered.find(bid_pre_move);
+        const bool sent_delivered_to_sender_process = sd_it != sent_delivered.end() && sd_it->second.count(msg.sender) > 0;
         const bool sent_readies_for_bid = sent_ready.count(bid_pre_move);
 
         if (!sent_readies_for_bid && delivered_message_for_current_broadcast_id && !sent_delivered_to_sender_process) {
@@ -1255,6 +1282,7 @@ void OptiBRB::finish_epoch(int epoch) {
     snapshot->bids.swap(current_epoch_bids_);
     snapshot->retired_sent_echo.swap(sent_echo);
     snapshot->retired_sent_q_echo.swap(sent_q_echo);
+    snapshot->retired_sent_q_echo_per_bid.swap(sent_q_echo_per_bid);
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         snapshot->observations.swap(bid_to_observation);
         snapshot->recovery_triggered.swap(bid_to_recovery_triggered);
@@ -1267,6 +1295,7 @@ void OptiBRB::finish_epoch(int epoch) {
     current_epoch_bids_.reserve(this->trigger_threshold);
     sent_echo.reserve(this->trigger_threshold + this->trigger_threshold / 4);
     sent_q_echo.reserve(this->trigger_threshold + this->trigger_threshold / 4);
+    sent_q_echo_per_bid.reserve(this->trigger_threshold + this->trigger_threshold / 4);
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         bid_to_observation.reserve(this->trigger_threshold + this->trigger_threshold / 4);
     }
@@ -1282,6 +1311,9 @@ void OptiBRB::finish_epoch(int epoch) {
         }
         if (auto nh = snapshot->retired_sent_q_echo.extract(bid); !nh.empty()) {
             sent_q_echo.insert(std::move(nh));
+        }
+        if (auto nh = snapshot->retired_sent_q_echo_per_bid.extract(bid); !nh.empty()) {
+            sent_q_echo_per_bid.insert(std::move(nh));
         }
         if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
             if (auto nh = snapshot->observations.extract(bid); !nh.empty()) {
@@ -1334,6 +1366,7 @@ void OptiBRB::epoch_worker_loop() {
         snapshot->recovery_triggered.clear();
         snapshot->retired_sent_echo.clear();
         snapshot->retired_sent_q_echo.clear();
+        snapshot->retired_sent_q_echo_per_bid.clear();
 
         lk.lock();
         if (spare_snapshots_.size() < 2) {
@@ -1395,7 +1428,7 @@ void OptiBRB::try_trigger_consensus() {
     if (!run_consensus) {
         return;
     }
-    std::string hello = "Epoch: " + std::to_string(delivered_messages.size() / this->trigger_threshold) + ", message: " + "Hello:" + this->id;
+    std::string hello = "Epoch: " + std::to_string(delivered_count_ / this->trigger_threshold) + ", message: " + "Hello:" + this->id;
     LOG_DEBUG(this->logger, "[REPORT] broadcasting \"{}\"", hello);
     MsgReport msg(this->id, hello);
     for (const auto &name : this->nodes_names) {
@@ -1468,18 +1501,29 @@ void OptiBRB::print_latency_for_bid(const std::string& broadcast_id, const int e
         auto elapsed = std::chrono::steady_clock::now() - it->second;
         const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
         epoch_latency_sum_ += latency_ms;
-        // {:064b} renders the same 64-char MSB-first bitstring as the old
-        // std::bitset<64>::to_string(), but on the quill backend thread —
-        // the event loop only copies six uint64_t into the log queue.
-        LOG_INFO(this->logger,
-            "[LATENCY] {} epoch {} bid={} latency={:.2f} ms committees={:064b},{:064b},{:064b},{:064b},{:064b},{:064b}",
-            id, epoch, broadcast_id, latency_ms,
-            committees.s_send_opt,
-            committees.s_send_rec,
-            committees.s_echo_opt,
-            committees.s_echo_rec,
-            committees.s_q_echo_opt,
-            committees.s_q_echo_rec);
+        if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+            // The committees suffix is consumed only by the learning pipeline
+            // (run_epochs.sh -> latency_<epoch>.csv), which is inert when
+            // observations are off. It is ~600 bytes per delivery: at tens of
+            // thousands of deliveries per second that multiplies the log
+            // volume every replica pushes through srun to the shared FS by
+            // ~8x, so emit it only when the learning pipeline can use it.
+            // {:064b} renders the same 64-char MSB-first bitstring as the old
+            // std::bitset<64>::to_string(), but on the quill backend thread —
+            // the event loop only copies six uint64_t into the log queue.
+            LOG_INFO(this->logger,
+                "[LATENCY] {} epoch {} bid={} latency={:.2f} ms committees={:064b},{:064b},{:064b},{:064b},{:064b},{:064b}",
+                id, epoch, broadcast_id, latency_ms,
+                committees.s_send_opt,
+                committees.s_send_rec,
+                committees.s_echo_opt,
+                committees.s_echo_rec,
+                committees.s_q_echo_opt,
+                committees.s_q_echo_rec);
+        } else {
+            LOG_INFO(this->logger, "[LATENCY] {} epoch {} bid={} latency={:.2f} ms",
+                     id, epoch, broadcast_id, latency_ms);
+        }
     }
 }
 
@@ -1519,9 +1563,12 @@ void OptiBRB::try_amplify_ready(const std::string& target_broadcast_id) {
     // Do not send READY to processes that sent RECOVER and this process
     // replied with a READY message.
     // To achieve that, we "exclude" those processes from the `all_processes` committee.
-    for (const auto& p : sent_delivered[std::get<0>(key)]) {
-        const int p_as_int = nodes_names_to_int[p];
-        all_processes &= ~(uint64_t{1} << (63 - p_as_int));
+    // find(), not operator[] — see the matching site in handle_q_echo.
+    if (auto sd_it = sent_delivered.find(std::get<0>(key)); sd_it != sent_delivered.end()) {
+        for (const auto& p : sd_it->second) {
+            const int p_as_int = nodes_names_to_int[p];
+            all_processes &= ~(uint64_t{1} << (63 - p_as_int));
+        }
     }
 
     broadcast_to(all_processes, true, ready_message, [this](MsgReady m) {
