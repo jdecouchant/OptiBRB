@@ -1,0 +1,50 @@
+[analysis] host=node023 job=203214
+[analysis] running: /var/scratch/dcciacu/OptiBRB/learning/.env/bin/python3 /var/scratch/dcciacu/OptiBRB/das5/analyze_results.py das5_runs/203213 --warmup-s 0
+
+========================================================================
+Run: das5_runs/203213
+Logs: das5_runs/203213/logs
+Replicas: 13  honest: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  excluded (faulty): []
+========================================================================
+
+## Delivery counts per replica
+  node-0  delivered 1349946
+  node-1  delivered 1349946
+  node-2  delivered 1349946
+  node-3  delivered 1349946
+  node-4  delivered 1349946
+  node-5  delivered 1349946
+  node-6  delivered 1349946
+  node-7  delivered 1349946
+  node-8  delivered 1349946
+  node-9  delivered 1349946
+  node-10 delivered 1349946
+  node-11 delivered 1349946
+  node-12 delivered 1349946
+
+## Throughput
+  offered load:  22489.0 msg/s   (1349946 msgs sent in 60.0s window, first 0s trimmed)
+  THROUGHPUT:     7351.0 msg/s   (median across honest replicas: deliveries while the client was sending / send window)
+    per-replica min/max: 6890.0 / 8210.3 msg/s
+  message loss: 0  (every in-window send was eventually delivered on every honest replica)
+
+## Saturation check (sent - delivered backlog over time)
+  representative replica: node-0
+  peak backlog (max undelivered):   917766 msgs
+  backlog at last send:             917766 msgs  (~40.8s of offered load)
+  backlog growth while sending:     +16483.37 msgs/s
+  verdict: SATURATED — the THROUGHPUT above is the system's sustained
+           capacity, below the offered load. Latency grows the longer
+           the run sends.
+
+## Latency
+  mode: end-to-end (client broadcast -> replica deliver)
+  client send timestamps found: 1349946
+  samples : 17549298
+  mean    :   45091.30 ms
+  p50     :   57690.84 ms
+  p90     :   76061.28 ms
+  p95     :   79983.44 ms
+  p99     :   87357.42 ms
+  min/max : 0.05 / 96207.07 ms
+

@@ -1,0 +1,48 @@
+=== DAS5 launch (protocol=bonomi) ===
+Job ID      : 203502
+Run dir     : /var/scratch/dcciacu/OptiBRB/das5_runs/203502
+N           : 13  F=2
+Byz nodes   : [1 2]  type=none
+Rate        : desired=40000 msg/s total → 0.3250 ms/msg per client
+Controller  : node023 (batch host, no replica/client)
+Replicas    : node027 node030 node031 node032 node034 node035 node036 node037 node043 node044 node045 node046 node047
+Clients     : node048 node049 node050 node051 node056 node057 node059 node060 node061 node062 node063 node067 node068
+
+[Timing] Script completed in 2.535s
+
+  [replica] node-0 (none) → node027 (srun_pid=986438)
+  [replica] node-1 (none) → node030 (srun_pid=986441)
+  [replica] node-2 (none) → node031 (srun_pid=986449)
+  [replica] node-3 (none) → node032 (srun_pid=986452)
+  [replica] node-4 (none) → node034 (srun_pid=986462)
+  [replica] node-5 (none) → node035 (srun_pid=986469)
+  [replica] node-6 (none) → node036 (srun_pid=986477)
+  [replica] node-7 (none) → node037 (srun_pid=986485)
+  [replica] node-8 (none) → node043 (srun_pid=986494)
+  [replica] node-9 (none) → node044 (srun_pid=986500)
+  [replica] node-10 (none) → node045 (srun_pid=986509)
+  [replica] node-11 (none) → node046 (srun_pid=986516)
+  [replica] node-12 (none) → node047 (srun_pid=986525)
+  [client]  client-0 → node048
+  [client]  client-1 → node049
+  [client]  client-2 → node050
+  [client]  client-3 → node051
+  [client]  client-4 → node056
+  [client]  client-5 → node057
+  [client]  client-6 → node059
+  [client]  client-7 → node060
+  [client]  client-8 → node061
+  [client]  client-9 → node062
+  [client]  client-10 → node063
+  [client]  client-11 → node067
+  [client]  client-12 → node068
+
+All 26 processes launched (13 replicas + 13 clients); controller on node023.
+Run dir          : /var/scratch/dcciacu/OptiBRB/das5_runs/203502
+Tail replica logs: tail -f /var/scratch/dcciacu/OptiBRB/das5_runs/203502/logs/node-0.log
+Tail client logs : tail -f /var/scratch/dcciacu/OptiBRB/das5_runs/203502/logs/client-0.log
+Cancel job: scancel 203502
+
+bonomi: no epoch controller. SLURM wall-clock will terminate the job.
+Logs: /var/scratch/dcciacu/OptiBRB/das5_runs/203502/logs
+slurmstepd-node023: error: *** JOB 203502 ON node023 CANCELLED AT 2026-07-07T17:56:14 DUE TO TIME LIMIT ***
