@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 
 N=13
 F_VALUES=(1 2 4)
-RATES=(5000 10000 15000 17500 20000 22500)
+RATES=(5000 10000 15000 17500 22500 25000 30000)
 SEEDS=(0 42 123)
 INITIAL_REPUTATION="1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0"
 
@@ -110,7 +110,7 @@ for SEED in "${SEEDS[@]}"; do
             run_one optibrb "$F" "$RATE" "$SEED" \
                 --initial-reputation "$INITIAL_REPUTATION" \
                 --bootstrapping-threshold 0 \
-                --recovery-timeout-s 20
+                --recovery-timeout-s 500
             run_one bracha "$F" "$RATE" "$SEED"
         done
     done

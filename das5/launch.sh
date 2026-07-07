@@ -14,10 +14,10 @@
 # + 13 clients).
 #SBATCH -N 27
 #SBATCH --time=00:30:00
-# Default resource limits (per node). Replica srun steps use 3 CPU / 8 GB;
+# Default resource limits (per node). Replica srun steps use 3 CPU / 12 GB;
 # client srun steps use 1 CPU / 1 GB.  Job-level alloc must be >= replica max.
 #SBATCH --cpus-per-task=3
-#SBATCH --mem=8G
+#SBATCH --mem=12G
 
 set -euo pipefail
 
@@ -33,6 +33,7 @@ PROTOCOL="${OPTIBRB_PROTOCOL:-optibrb}"
 case "$PROTOCOL" in
     optibrb) MODE=3 ;;
     bracha)  MODE=1 ;;
+    bonomi)  MODE=5 ;;
     *) echo "ERROR: unknown protocol '$PROTOCOL'"; exit 1 ;;
 esac
 NUM_MESSAGES=3                     # messages each client sends per epoch (optibrb) / normal test (bracha)
@@ -252,7 +253,7 @@ for i in $(seq 0 $((N-1))); do
 
     srun \
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
-        --cpus-per-task=3 --mem=8G \
+        --cpus-per-task=3 --mem=12G \
         --chdir="$LOG_DIR" \
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
         "$BINARY" "$NAME" "$MODE" "$NODE_BYZ_TYPE" "$HOST" "$PORT" \
@@ -276,6 +277,8 @@ done
 # argv[8] (committee arg):
 #   optibrb → directory path for epoch-polling mode
 #   bracha  → all-processes committee string (fixed, no epoch polling)
+#   bonomi  → "bonomi" sentinel: the client derives the Q+f ring committee
+#             from its own id (no epoch polling, no recovery sends)
 #
 # argv[9] (send_duration_s, repurposed for mode=4):
 #   -1 → continuous throughput send (SLURM wall-clock terminates)
@@ -283,6 +286,8 @@ done
 # ---------------------------------------------------------------------------
 if [ "$PROTOCOL" = "optibrb" ]; then
     CLIENT_COMMITTEE_ARG="$COMMITTEE_DIR"
+elif [ "$PROTOCOL" = "bonomi" ]; then
+    CLIENT_COMMITTEE_ARG="bonomi"
 else
     CLIENT_COMMITTEE_ARG="$BRACHA_COMMITTEE"
 fi
@@ -336,7 +341,7 @@ if [ "$PROTOCOL" = "optibrb" ]; then
     kill $(jobs -p) 2>/dev/null || true
     wait
 else
-    echo "Bracha: no epoch controller. SLURM wall-clock will terminate the job."
+    echo "$PROTOCOL: no epoch controller. SLURM wall-clock will terminate the job."
     echo "Logs: $LOG_DIR"
     wait
 fi

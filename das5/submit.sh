@@ -15,7 +15,7 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [options]
 
-  --protocol        PROTO      Protocol to run: optibrb|bracha (default: optibrb)
+  --protocol        PROTO      Protocol to run: optibrb|bracha|bonomi (default: optibrb)
   --n               N          Number of replicas (default: 13)
   --f               F          Max Byzantine faults (default: 3; need n >= 3f+1)
   --byz-nodes       i,j,...    Comma-separated faulty replica indices (default: 1,2,3)
@@ -102,8 +102,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ── Validate ──────────────────────────────────────────────────────────────────
-if [[ "$PROTOCOL" != "optibrb" && "$PROTOCOL" != "bracha" ]]; then
-    echo "ERROR: invalid --protocol '$PROTOCOL' (valid: optibrb, bracha)"
+if [[ "$PROTOCOL" != "optibrb" && "$PROTOCOL" != "bracha" && "$PROTOCOL" != "bonomi" ]]; then
+    echo "ERROR: invalid --protocol '$PROTOCOL' (valid: optibrb, bracha, bonomi)"
     exit 1
 fi
 if (( N < 3 * F + 1 )); then

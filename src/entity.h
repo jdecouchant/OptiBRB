@@ -22,6 +22,9 @@ struct ClientConstructor {
     CommitteeInfo committee_info;
     std::string committee_dir;  // non-empty => DAS5 epoch-polling mode
     double broadcast_interval_ms = 1000;
+    // Replicas run Bonomi: SEND goes only to the first Q + f processes on the
+    // id ring after this client's index, with no recovery fallback sends.
+    bool bonomi_mode = false;
 
     ClientConstructor(
         std::optional<ThroughputTest> throughput = std::nullopt,

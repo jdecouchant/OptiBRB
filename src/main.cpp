@@ -4,6 +4,7 @@
 
 #include "byzantine_type.h"
 #include "constants.h"
+#include "protocols/BonomiHandler.h"
 #include "protocols/BrachaHandler.h"
 #include "protocols/OptiBRB.h"
 #include "client.h"
@@ -20,7 +21,7 @@
 using Net = salticidae::PeerNetwork<uint8_t>;
 
 namespace mode {
-enum Mode { Bracha = 1, StreamlinedBracha = 2, OptiBRB = 3, Client = 4 };
+enum Mode { Bracha = 1, StreamlinedBracha = 2, OptiBRB = 3, Client = 4, Bonomi = 5 };
 }
 
 int main(int argc, char *argv[]) {
@@ -44,10 +45,13 @@ int main(int argc, char *argv[]) {
     int num_messages = std::atoi(argv[7]);
     std::string committee_str = argv[8];
     // A path has no commas; a binary committee always has exactly 5 commas (6 fields).
+    // "bonomi" is a sentinel: the client derives the SEND committee itself from
+    // its id ring position (see ClientConstructor::bonomi_mode).
+    const bool committee_is_bonomi = (committee_str == "bonomi");
     const bool committee_is_path =
-        (committee_str != "none" && committee_str.find(',') == std::string::npos);
+        (committee_str != "none" && !committee_is_bonomi && committee_str.find(',') == std::string::npos);
     CommitteeInfo committee_info;
-    if (!committee_is_path && committee_str != "none") {
+    if (!committee_is_path && !committee_is_bonomi && committee_str != "none") {
         std::vector<uint64_t> sets;
         std::stringstream ss(committee_str);
         std::string token;
@@ -117,6 +121,12 @@ int main(int argc, char *argv[]) {
                                 send_delay_ms, slow_delay_ms);
             break;
         }
+        case mode::Bonomi: {
+            BonomiHandler bonomi(my_name, addr, port, pconfig, peers,
+                                 byzantine_type, f, clients, trigger_threshold,
+                                 send_delay_ms, slow_delay_ms);
+            break;
+        }
         case mode::OptiBRB: {
             OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, run_consensus, clients, trigger_threshold, send_delay_ms, slow_delay_ms, recovery_timeout_s);
             break;
@@ -132,7 +142,9 @@ int main(int argc, char *argv[]) {
                 params.normal_test = NormalTest{num_messages};
             }
             params.broadcast_interval_ms = broadcast_interval_ms;
-            if (committee_is_path) {
+            if (committee_is_bonomi) {
+                params.bonomi_mode = true;
+            } else if (committee_is_path) {
                 params.committee_dir = committee_str;
             } else {
                 params.committee_info = committee_info;

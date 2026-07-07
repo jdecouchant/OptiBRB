@@ -18,6 +18,7 @@ add_executable(main
     src/client.cpp
     src/main.cpp
     src/handler.cpp
+    src/protocols/BonomiHandler.cpp
     src/protocols/BrachaHandler.cpp
     src/protocols/OptiBRB.cpp
 )
