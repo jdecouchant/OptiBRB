@@ -1,0 +1,50 @@
+[analysis] host=node023 job=203909
+[analysis] running: /var/scratch/dcciacu/OptiBRB/learning/.env/bin/python3 /var/scratch/dcciacu/OptiBRB/das5/analyze_results.py das5_runs/203906 --warmup-s 0
+
+========================================================================
+Run: das5_runs/203906
+Logs: das5_runs/203906/logs
+Replicas: 13  honest: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  excluded (faulty): []
+========================================================================
+
+## Delivery counts per replica
+  node-0  delivered 2100150
+  node-1  delivered 2100150
+  node-2  delivered 2100150
+  node-3  delivered 2084896
+  node-4  delivered 2100150
+  node-5  delivered 2100150
+  node-6  delivered 2100150
+  node-7  delivered 2024916
+  node-8  delivered 2093022
+  node-9  delivered 2100150
+  node-10 delivered 2064795
+  node-11 delivered 2100150
+  node-12 delivered 1864952
+
+## Throughput
+  offered load:  34982.9 msg/s   (2100150 msgs sent in 60.0s window, first 0s trimmed)
+  THROUGHPUT:      425.9 msg/s   (median across honest replicas: deliveries while the client was sending / send window)
+    per-replica min/max: 298.4 / 825.3 msg/s
+  message loss: 235198 of 2100150 in-window sends were NEVER delivered on some replica — protocol failure, investigate
+
+## Saturation check (sent - delivered backlog over time)
+  representative replica: node-0
+  peak backlog (max undelivered):   2082233 msgs
+  backlog at last send:             2081570 msgs  (~59.5s of offered load)
+  backlog growth while sending:     +34964.66 msgs/s
+  verdict: SATURATED — the THROUGHPUT above is the system's sustained
+           capacity, below the offered load. Latency grows the longer
+           the run sends.
+
+## Latency
+  mode: end-to-end (client broadcast -> replica deliver)
+  client send timestamps found: 2100150
+  samples : 26933781
+  mean    :  111064.57 ms
+  p50     :  119788.60 ms
+  p90     :  132425.71 ms
+  p95     :  134757.26 ms
+  p99     :  139801.82 ms
+  min/max : 0.61 / 143038.63 ms
+
