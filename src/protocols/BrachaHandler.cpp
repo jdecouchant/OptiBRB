@@ -14,6 +14,11 @@ BrachaHandler::BrachaHandler(std::string &id, std::string addr, int port, PeerNe
 
     this->Q = ceil((n + f + 1) / 2.0);
 
+    // delivered_bids grows by one entry per delivered bid on every replica in
+    // lockstep; pre-size it for the run so all replicas don't rehash it at
+    // the same instant (16 epochs of headroom, same sizing as OptiBRB).
+    delivered_bids.reserve(static_cast<size_t>(16) * trigger_threshold);
+
     usleep(constants::STARTUP_DELAY_US);
 
     auto shutdown = [&](int) { pec.stop(); };
@@ -107,6 +112,15 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     count_recv(RECV_READY, conn);
     log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
 
+    // Already-delivered guard (mirrors handle_send/handle_echo). Required for
+    // the per-bid GC at delivery below: without it, the READYs still in
+    // flight after delivery would re-create the just-erased received_readys
+    // entry and, with sent_ready erased, could re-trigger the amplification
+    // broadcast for a bid that is already done.
+    if (delivered_bids.count(msg.payload.broadcast_id)) {
+        return;
+    }
+
     BrachaMsgKey key = std::make_tuple(msg.payload.broadcast_id, msg.payload.sender, msg.payload.message);
     received_readys[key].insert(msg.sender);
 
@@ -125,40 +139,36 @@ void BrachaHandler::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     }
 
     const bool ready_quorum_was_met_for_bid = received_readys[key].size() >= 2 * f + 1;
-    // Per-bid dedup (not per-key): once we've delivered any payload for this bid,
-    // do not deliver a different one. delivered_bids is retained across gc_epoch.
-    const bool NOT_delivered_bid = delivered_bids.find(msg.payload.broadcast_id) == delivered_bids.end();
-    if (ready_quorum_was_met_for_bid && NOT_delivered_bid) {
+    // The early delivered_bids guard above makes re-delivery impossible here;
+    // delivered_bids is retained for the process's lifetime for that purpose.
+    if (ready_quorum_was_met_for_bid) {
         log_deliver(msg.payload);
-        delivered_messages.insert(key);
+        ++delivered_count_;
         delivered_bids.insert(msg.payload.broadcast_id);
 
-        const int epoch = static_cast<int>(delivered_messages.size() - 1) / this->trigger_threshold;
+        const int epoch = static_cast<int>((delivered_count_ - 1) / this->trigger_threshold);
         const std::string& broadcast_id = msg.payload.broadcast_id;
-        epoch_to_bids[epoch].push_back(broadcast_id);
 
-        // Compute and store the latency for this payload.
+        // Reads send_receive_time, so it must run before the GC below.
         this->print_latency_for_bid(broadcast_id, epoch);
 
-        if (delivered_messages.size() % this->trigger_threshold == 0) {
-            print_epoch_latency(this->logger, this->id, epoch, epoch_to_bids, bid_to_latency, this->trigger_threshold);
-            print_msg_load(epoch);
+        // Per-bid GC: this bid is done — drop its protocol state so these
+        // maps stay backlog-sized instead of growing for the run's lifetime
+        // (tree lookups against millions of tuple-of-strings keys on every
+        // received message). Mirrors OptiBRB::release_bid_protocol_state.
+        // Under equivocation a different-content key could survive; the
+        // delivered_bids guard drops all late traffic for the bid anyway.
+        received_echos.erase(key);
+        received_readys.erase(key);
+        first_received_send_per_bid.erase(broadcast_id);
+        send_receive_time.erase(broadcast_id);
+        sent_ready.erase(broadcast_id);
 
-            // Per-epoch GC: drop per-bid state to keep maps from growing
-            // unboundedly under sustained load. Mirrors OptiBRB::gc_epoch.
-            // for (const auto& bid : epoch_to_bids[epoch]) {
-            //     auto fs_it = first_received_send_per_bid.find(bid);
-            //     if (fs_it != first_received_send_per_bid.end()) {
-            //         const BrachaMsgKey& k = fs_it->second;
-            //         received_echos.erase(k);
-            //         received_readys.erase(k);
-            //         first_received_send_per_bid.erase(fs_it);
-            //     }
-            //     sent_ready.erase(bid);
-            //     send_receive_time.erase(bid);
-            //     bid_to_latency.erase(bid);
-            // }
-            // epoch_to_bids.erase(epoch);
+        if (delivered_count_ % this->trigger_threshold == 0) {
+            LOG_INFO(this->logger, "[LATENCY] {} epoch {}: avg delivery latency = {:.2f} ms ({} messages)",
+                     this->id, epoch, epoch_latency_sum_ / this->trigger_threshold, this->trigger_threshold);
+            epoch_latency_sum_ = 0.0;
+            print_msg_load(epoch);
         }
     }
 }
@@ -168,7 +178,7 @@ void BrachaHandler::print_latency_for_bid(const std::string& broadcast_id, const
     if (it != send_receive_time.end()) {
         auto elapsed = std::chrono::steady_clock::now() - it->second;
         const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
-        bid_to_latency[broadcast_id] = latency_ms;
+        epoch_latency_sum_ += latency_ms;
         LOG_INFO(this->logger, "[LATENCY] {} epoch {} bid={} latency={:.2f} ms", id, epoch, broadcast_id, latency_ms);
     }
 }
