@@ -17,10 +17,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 N=13
-MAX_PARALLEL=2
+MAX_PARALLEL=3
 F_VALUES=(1 2 4)
-RATES=(30000 35000 40000)
-SEEDS=(0 42)
+RATES=(10000 20000 30000 35000 40000)
+SEEDS=(0 42 123)
 INITIAL_REPUTATION="1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0"
 
 # Extract the job id from sbatch's "Submitted batch job <id>" line.
@@ -145,7 +145,13 @@ drain() {
 
 for SEED in "${SEEDS[@]}"; do
     for F in "${F_VALUES[@]}"; do
-        for RATE in "${RATES[@]}"; do
+        RATES_FOR_F=("${RATES[@]}")
+        if [[ "$F" == "1" ]]; then
+            RATES_FOR_F+=(45000 50000 60000 70000)
+        elif [[ "$F" == "2" ]]; then
+            RATES_FOR_F+=(45000 50000)
+        fi
+        for RATE in "${RATES_FOR_F[@]}"; do
             throttle
             if (( FAILED )); then break 3; fi
             launch_one optibrb "$F" "$RATE" "$SEED" \
@@ -153,13 +159,13 @@ for SEED in "${SEEDS[@]}"; do
                 --bootstrapping-threshold 0 \
                 --recovery-timeout-s 500
 
-            # throttle
-            # if (( FAILED )); then break 3; fi
-            # launch_one bracha "$F" "$RATE" "$SEED"
+            throttle
+            if (( FAILED )); then break 3; fi
+            launch_one bracha "$F" "$RATE" "$SEED"
 
-            # throttle
-            # if (( FAILED )); then break 3; fi
-            # launch_one bonomi "$F" "$RATE" "$SEED"
+            throttle
+            if (( FAILED )); then break 3; fi
+            launch_one bonomi "$F" "$RATE" "$SEED"
         done
     done
 done
