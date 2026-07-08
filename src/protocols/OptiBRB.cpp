@@ -1072,6 +1072,22 @@ void OptiBRB::print_epoch_observations(
         return;
     }
 
+    // Resolve each bid's observation entry (and its recovery flag) ONCE.
+    // The per-target loop below used to call observations.find(bid) and
+    // recovery_triggered.count(bid) per (target, bid) pair — n-1 string-hash
+    // lookups per bid, ~6.5M finds for a 900k-bid epoch at n=13. That made
+    // the post-boundary worker crunch long enough to contend with the event
+    // loop (measured jobs 204054/204057). One resolution pass leaves the
+    // target loop with pointer-chasing only.
+    std::vector<std::pair<const BroadcastIdObservation*, bool>> resolved;
+    resolved.reserve(bids.size());
+    for (const auto& bid : bids) {
+        auto obs_it = observations.find(bid);
+        if (obs_it == observations.end()) continue;
+        if (obs_it->second.per_node_phase.empty()) continue;
+        resolved.emplace_back(&obs_it->second, recovery_triggered.count(bid) > 0);
+    }
+
     for (const auto& target : nodes_names) {
         if (target == this->id) continue;
 
@@ -1092,12 +1108,8 @@ void OptiBRB::print_epoch_observations(
         ready_latencies.reserve(this->trigger_threshold);
 
         const int tidx = nodes_names_to_int.at(target);
-        for (const auto& bid : bids) {
-            auto obs_it = observations.find(bid);
-            if (obs_it == observations.end()) continue;
-            if (obs_it->second.per_node_phase.empty()) continue;
-
-            const auto& per_phase = obs_it->second.per_node_phase[tidx];
+        for (const auto& [obs_ptr, bid_recovery_triggered] : resolved) {
+            const auto& per_phase = obs_ptr->per_node_phase[tidx];
 
             // SEND obs: check equivocation (was_expected never set for SEND, so
             // target_is_broadcaster stays false; kept for future use).
@@ -1109,9 +1121,9 @@ void OptiBRB::print_epoch_observations(
                 payload_hash_from_send = send_obs.content_hash;
             }
 
-            const uint64_t s_send_opt = obs_it->second.commitee_info.s_send_opt;
-            const uint64_t s_echo_opt = obs_it->second.commitee_info.s_echo_opt;
-            const uint64_t s_q_echo_opt = obs_it->second.commitee_info.s_q_echo_opt;
+            const uint64_t s_send_opt = obs_ptr->commitee_info.s_send_opt;
+            const uint64_t s_echo_opt = obs_ptr->commitee_info.s_echo_opt;
+            const uint64_t s_q_echo_opt = obs_ptr->commitee_info.s_q_echo_opt;
             const bool target_in_s_send_opt = isProcessInCommittee(s_send_opt, tidx);
             const bool target_in_s_echo_opt = isProcessInCommittee(s_echo_opt, tidx);
             const bool target_in_s_q_echo_opt = isProcessInCommittee(s_q_echo_opt, tidx);
@@ -1171,7 +1183,7 @@ void OptiBRB::print_epoch_observations(
 
             if (in_committee) {
                 target_in_committee++;
-                if (recovery_triggered.count(bid)) {
+                if (bid_recovery_triggered) {
                     recovery_count++;
                 }
             }
@@ -1496,34 +1508,14 @@ void OptiBRB::build_phase_observation_for_recovery(const MsgKey& key) {
 }
 
 void OptiBRB::print_latency_for_bid(const std::string& broadcast_id, const int epoch, const CommitteeInfo& committees) {
+    (void)committees;
     auto it = send_receive_time.find(broadcast_id);
     if (it != send_receive_time.end()) {
         auto elapsed = std::chrono::steady_clock::now() - it->second;
         const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
         epoch_latency_sum_ += latency_ms;
-        if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
-            // The committees suffix is consumed only by the learning pipeline
-            // (run_epochs.sh -> latency_<epoch>.csv), which is inert when
-            // observations are off. It is ~600 bytes per delivery: at tens of
-            // thousands of deliveries per second that multiplies the log
-            // volume every replica pushes through srun to the shared FS by
-            // ~8x, so emit it only when the learning pipeline can use it.
-            // {:064b} renders the same 64-char MSB-first bitstring as the old
-            // std::bitset<64>::to_string(), but on the quill backend thread —
-            // the event loop only copies six uint64_t into the log queue.
-            LOG_INFO(this->logger,
-                "[LATENCY] {} epoch {} bid={} latency={:.2f} ms committees={:064b},{:064b},{:064b},{:064b},{:064b},{:064b}",
-                id, epoch, broadcast_id, latency_ms,
-                committees.s_send_opt,
-                committees.s_send_rec,
-                committees.s_echo_opt,
-                committees.s_echo_rec,
-                committees.s_q_echo_opt,
-                committees.s_q_echo_rec);
-        } else {
-            LOG_INFO(this->logger, "[LATENCY] {} epoch {} bid={} latency={:.2f} ms",
-                     id, epoch, broadcast_id, latency_ms);
-        }
+        LOG_INFO(this->logger, "[LATENCY] {} epoch {} bid={} latency={:.2f} ms",
+                 id, epoch, broadcast_id, latency_ms);
     }
 }
 

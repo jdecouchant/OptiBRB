@@ -97,14 +97,17 @@ extract_observations() {
 extract_latency() {
     local epoch=$1
     local dest=$2
+    # Header-only. The per-bid committee-annotated rows fed only the XGBoost
+    # performance model (disabled in final_learning.py) and drift detection
+    # (off by default); OptiBRB no longer emits the committees= suffix, so
+    # there is nothing to extract. The file itself must still exist: it is
+    # the epoch-discovery key in learning/utils.py get_epoch_files().
+    # Crucially, the old implementation grepped every replica's full log
+    # (gigabytes, on the shared NFS) at every epoch boundary while replicas
+    # were writing those logs — measured as a ~30x delivery-latency
+    # degradation in the epoch after the first boundary (job 204052:
+    # epoch 0 avg 1.46 ms, epoch 1 avg 41.91 ms).
     echo "process,broadcast_id,latency_ms,s_send_opt,s_send_rec,s_echo_opt,s_echo_rec,s_q_echo_opt,s_q_echo_rec" > "$dest"
-    for i in $(seq 0 $((N-1))); do
-        local log="$LOG_DIR/node-${i}.log"
-        if [ ! -f "$log" ]; then continue; fi
-        grep "\[LATENCY\]" "$log" | grep " epoch $epoch " | \
-            sed -n "s/.*\[LATENCY\] \([^ ]*\) epoch [0-9]* bid=\([^ ]*\) latency=\([0-9.]*\) ms committees=\([01]*\),\([01]*\),\([01]*\),\([01]*\),\([01]*\),\([01]*\).*/\1,\2,\3,\4,\5,\6,\7,\8,\9/p" \
-            >> "$dest"
-    done
 }
 
 # ---------------------------------------------------------------------------
