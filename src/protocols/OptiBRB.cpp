@@ -61,10 +61,10 @@ OptiBRB::OptiBRB(std::string &id,
                  int trigger_threshold,
                  int send_delay_ms,
                  int slow_delay_ms,
-                 int recovery_timeout_s)
+                 int recovery_timeout_ms)
     : Handler(id, addr, port, pconf, peers, byzantine_type, f, clients, trigger_threshold, send_delay_ms, slow_delay_ms),
-      recovery_timeout_s_(recovery_timeout_s),
-      recovery_timeout_sweep_s_(recovery_timeout_s * 0.1),
+      recovery_timeout_ms_(recovery_timeout_ms),
+      recovery_timeout_sweep_s_(recovery_timeout_ms * 0.1 / 1000.0),
       csv_writer(id + "_obs.csv") {
 
     Q_ = static_cast<int>(std::ceil((n + f + 1) / 2.0));
@@ -96,6 +96,13 @@ OptiBRB::OptiBRB(std::string &id,
     send_receive_time.reserve(trigger_threshold);
     sent_ready.reserve(trigger_threshold);
     sent_q_echo_per_bid.reserve(trigger_threshold + trigger_threshold / 4);
+
+    // Recovery bookkeeping (retired at the epoch boundary, see finish_epoch):
+    // under a silent-committee attack every bid in the epoch gets an entry,
+    // so size them like the per-epoch containers.
+    received_recoveries.reserve(trigger_threshold + trigger_threshold / 4);
+    sent_recover.reserve(trigger_threshold + trigger_threshold / 4);
+    recovery_enabled.reserve(trigger_threshold + trigger_threshold / 4);
 
     // Per-epoch containers: sized once so they never rehash/realloc while an
     // epoch is running (they hold up to one epoch's bids plus the in-flight
@@ -158,10 +165,10 @@ OptiBRB::OptiBRB(std::string &id,
         }
         this->timeout_sweeper->add(this->recovery_timeout_sweep_s_);
     });
-    // Only start checking the timeouts RECOVERY_TIMEOUT_SWEEP_S seconds after
-    // the start. It's guaranteed that in the first RECOVERY_TIMEOUT_SWEEP_S
-    // there are not going to be any timeouts.
-    this->timeout_sweeper->add(this->recovery_timeout_s_);
+    // Only start checking the timeouts one full recovery timeout after the
+    // start. It's guaranteed that in that first period there are not going to
+    // be any timeouts.
+    this->timeout_sweeper->add(this->recovery_timeout_ms_ / 1000.0);
 
     auto shutdown = [&](int) { pec.stop(); };
     salticidae::SigEvent ev_sigint(pec, shutdown);
@@ -287,7 +294,7 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     auto [first_received_message_it, was_first_message] = this->first_received_message_per_bid.try_emplace(broadcast_id, true);
     if (was_first_message) {
         pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::seconds(this->recovery_timeout_s_),
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(this->recovery_timeout_ms_),
             std::move(msg.payload.broadcast_id));
     }
 }
@@ -341,7 +348,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
                 const auto elapsed = std::chrono::steady_clock::now() - obs_it->second.t_send;
                 double echo_duration = std::chrono::duration<double, std::milli>(elapsed).count();
                 if (!sender_is_in_S_SEND) {
-                    echo_duration -= (this->recovery_timeout_s_ * 1000);
+                    echo_duration -= this->recovery_timeout_ms_;
                 }
                 echo_obs.duration_since_send = echo_duration;
             }
@@ -427,7 +434,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     // the timer for that broadcast id.
     if (was_first_message) {
         pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::seconds(this->recovery_timeout_s_),
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(this->recovery_timeout_ms_),
             bid);
     }
 }
@@ -519,7 +526,7 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     // the timer for that broadcast id.
     if (was_first_message) {
         pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::seconds(this->recovery_timeout_s_),
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(this->recovery_timeout_ms_),
             bid);
     }
 }
@@ -675,7 +682,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     // the timer for that broadcast id.
     if (was_first_message) {
         pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::seconds(this->recovery_timeout_s_),
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(this->recovery_timeout_ms_),
             broadcast_id);
     }
 }
@@ -1302,6 +1309,10 @@ void OptiBRB::finish_epoch(int epoch) {
     snapshot->retired_sent_echo.swap(sent_echo);
     snapshot->retired_sent_q_echo.swap(sent_q_echo);
     snapshot->retired_sent_q_echo_per_bid.swap(sent_q_echo_per_bid);
+    snapshot->retired_received_recoveries.swap(received_recoveries);
+    snapshot->retired_sent_recover.swap(sent_recover);
+    snapshot->retired_sent_delivered.swap(sent_delivered);
+    snapshot->retired_recovery_enabled.swap(recovery_enabled);
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         snapshot->observations.swap(bid_to_observation);
         snapshot->recovery_triggered.swap(bid_to_recovery_triggered);
@@ -1315,6 +1326,9 @@ void OptiBRB::finish_epoch(int epoch) {
     sent_echo.reserve(this->trigger_threshold + this->trigger_threshold / 4);
     sent_q_echo.reserve(this->trigger_threshold + this->trigger_threshold / 4);
     sent_q_echo_per_bid.reserve(this->trigger_threshold + this->trigger_threshold / 4);
+    received_recoveries.reserve(this->trigger_threshold + this->trigger_threshold / 4);
+    sent_recover.reserve(this->trigger_threshold + this->trigger_threshold / 4);
+    recovery_enabled.reserve(this->trigger_threshold + this->trigger_threshold / 4);
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
         // Only 1-in-OBS_SAMPLE_STRIDE bids get an entry (see handle_send).
         bid_to_observation.reserve(
@@ -1343,6 +1357,25 @@ void OptiBRB::finish_epoch(int epoch) {
             if (auto nh = snapshot->recovery_triggered.extract(bid); !nh.empty()) {
                 bid_to_recovery_triggered.insert(std::move(nh));
             }
+        }
+    }
+
+    // Same restore for the recovery bookkeeping, but keyed by
+    // first_received_message_per_bid: a RECOVER can arrive (and start
+    // accumulating state) for a bid whose SEND is still queued behind
+    // recovery traffic, so first_received_send_per_bid would miss it.
+    for (const auto& [bid, _] : first_received_message_per_bid) {
+        if (auto nh = snapshot->retired_received_recoveries.extract(bid); !nh.empty()) {
+            received_recoveries.insert(std::move(nh));
+        }
+        if (auto nh = snapshot->retired_sent_recover.extract(bid); !nh.empty()) {
+            sent_recover.insert(std::move(nh));
+        }
+        if (auto nh = snapshot->retired_sent_delivered.extract(bid); !nh.empty()) {
+            sent_delivered.insert(std::move(nh));
+        }
+        if (auto nh = snapshot->retired_recovery_enabled.extract(bid); !nh.empty()) {
+            recovery_enabled.insert(std::move(nh));
         }
     }
 
@@ -1388,6 +1421,10 @@ void OptiBRB::epoch_worker_loop() {
         snapshot->retired_sent_echo.clear();
         snapshot->retired_sent_q_echo.clear();
         snapshot->retired_sent_q_echo_per_bid.clear();
+        snapshot->retired_received_recoveries.clear();
+        snapshot->retired_sent_recover.clear();
+        snapshot->retired_sent_delivered.clear();
+        snapshot->retired_recovery_enabled.clear();
 
         lk.lock();
         if (spare_snapshots_.size() < 2) {

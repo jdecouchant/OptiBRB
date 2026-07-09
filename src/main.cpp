@@ -77,8 +77,8 @@ int main(int argc, char *argv[]) {
     if (trigger_threshold <= 0) trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD;
     int send_delay_ms = std::atoi(argv[12]);
     if (send_delay_ms < 0) send_delay_ms = 0;
-    int recovery_timeout_s = std::atoi(argv[13]);
-    if (recovery_timeout_s <= 0) recovery_timeout_s = 5;
+    int recovery_timeout_ms = std::atoi(argv[13]);
+    if (recovery_timeout_ms <= 0) recovery_timeout_ms = 5000;
     int num_replica_peers = std::atoi(argv[14]);
     const int total_peer_args = argc - constants::ARGUMENT_THRESHOLD;
 
@@ -135,7 +135,7 @@ int main(int argc, char *argv[]) {
             break;
         }
         case mode::OptiBRB: {
-            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, run_consensus, clients, trigger_threshold, send_delay_ms, slow_delay_ms, recovery_timeout_s);
+            OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, run_consensus, clients, trigger_threshold, send_delay_ms, slow_delay_ms, recovery_timeout_ms);
             break;
         }
         case mode::Client: {

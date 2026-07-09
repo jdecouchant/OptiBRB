@@ -96,6 +96,18 @@ private:
         // that bid, so keeping its payload past the boundary is dead weight
         // that would otherwise grow (and rehash) for the process's lifetime.
         std::unordered_map<std::string, Payload> retired_sent_q_echo_per_bid;
+        // Retired recovery bookkeeping. Nothing erases these at delivery, so
+        // in runs where broadcasts routinely recover (e.g. silent-committee
+        // bootstrapping) they grew by one entry per recovered bid for the
+        // process's lifetime — ~1.5 KB/bid for received_recoveries — and
+        // their rehashes progressively stalled the event loop until delivery
+        // collapsed (measured jobs 204341/204345, 10k msg/s, f=3 silent).
+        // Post-boundary RECOVERs for a retired bid simply re-create entries,
+        // which the next boundary retires again (bounded by one epoch).
+        std::unordered_map<std::string, std::vector<std::string>> retired_received_recoveries;
+        std::unordered_set<std::string> retired_sent_recover;
+        std::unordered_map<std::string, std::unordered_set<std::string>> retired_sent_delivered;
+        std::unordered_set<std::string> retired_recovery_enabled;
     };
 
     std::unordered_map<std::string, Payload> first_received_send_per_bid;
@@ -151,7 +163,7 @@ private:
     // Key: Broadcast id.
     std::unordered_set<std::string> recovery_enabled;
 
-    int recovery_timeout_s_;
+    int recovery_timeout_ms_;
     double recovery_timeout_sweep_s_;
 
     std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> pending_timeouts;
@@ -235,6 +247,6 @@ private:
     void release_bid_protocol_state(const std::string& bid);
 
 public:
-    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, bool run_consensus = false, std::vector<optibrb::Peer> clients = {}, int trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD, int send_delay_ms = 0, int slow_delay_ms = 0, int recovery_timeout_s = 5);
+    OptiBRB(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, bool run_consensus = false, std::vector<optibrb::Peer> clients = {}, int trigger_threshold = constants::TRIGGER_CONSENSUS_THRESHOLD, int send_delay_ms = 0, int slow_delay_ms = 0, int recovery_timeout_ms = 5000);
     ~OptiBRB();
 };
