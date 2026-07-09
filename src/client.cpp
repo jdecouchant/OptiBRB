@@ -257,8 +257,12 @@ Client::~Client() {
 
 void Client::startContinuousSend() {
     const double interval_s = this->params.broadcast_interval_ms / 1000.0;
-    const bool is_throughput = (this->params.broadcast_interval_ms != 1000);
-    const int max_messages = is_throughput ? (int)(60.0 / interval_s) : -1;
+    // Send for throughput_test->duration_s seconds; <= 0 (or no throughput
+    // params) means continuously until SLURM tears the job down.
+    long max_messages = -1;
+    if (this->params.throughput_test && this->params.throughput_test->duration_s > 0) {
+        max_messages = (long)(this->params.throughput_test->duration_s / interval_s);
+    }
     // Pace by absolute schedule, not by timer period: salticidae's
     // TimerEvent::add truncates to whole libuv milliseconds, so re-arming at
     // interval_s turns e.g. 2.6 ms into 2 ms and overshoots the configured

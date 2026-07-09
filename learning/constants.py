@@ -43,7 +43,7 @@ LATENCY_TAU_AGGRESSIVE_FACTOR = 0.2
 
 REPUTATION_EXCLUSION_THRESHOLD = 0.3
 REPUTATION_REENTRY_THRESHOLD = 0.4
-NUM_PHASE_COMMITTEES = 30
+NUM_PHASE_COMMITTEES = 1000
 
 # Seed offset for the epsilon-exploration coin, so its rng stream is independent
 # of the committee-sampling rng (which uses the raw seed).

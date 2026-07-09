@@ -43,13 +43,20 @@ namespace constants {
     constexpr const char* USAGE_STRING = "Usage: ./main <name> <mode> <byzantine_type> <listen_addr> <listen_port> <f> <num_messages> <committee> <run_consensus> <broadcast_interval_ms> "
                                         "<trigger_threshold> "
                                         "<send_delay_ms> "
-                                        "<recovery_timeout_s> "
+                                        "<recovery_timeout_ms> "
                                         "<num_replica_peers> "
                                         "<peer1_addr> "
                                         "<peer2_addr> ...\n";
 
     constexpr int TRIGGER_CONSENSUS_THRESHOLD = 10; // default; overridden at runtime via argv[11]
     constexpr bool ENABLE_EPOCH_OBSERVATIONS = true;
+    // Observation sampling stride: record observations for 1-in-k broadcast
+    // ids (1 = record every bid). Bids are selected by hashing the broadcast
+    // id, so every replica tracks the same subset. Trust scoring uses
+    // actual/expected ratios, which sampling leaves unbiased. A deployment
+    // would key the hash with per-epoch shared randomness so an adversary
+    // cannot predict which bids are sampled.
+    constexpr unsigned long OBS_SAMPLE_STRIDE = 30;
     // Fraction of an epoch's delivered bids (by delivery order) to include in
     // that epoch's observation report. The trailing bids haven't had enough
     // settling time for slower-but-honest committee members' messages to
@@ -61,12 +68,21 @@ namespace constants {
 
     constexpr const char* PAYLOAD_4BYTES = "AAAA";
     constexpr const char* PAYLOAD_16BYTES = "AAAAAAAAAAAAAAAA";
+    // Transaction-sized payload: HoneyBadgerBFT and the Dumbo line evaluate
+    // with 250 B Bitcoin-like transactions, Narwhal/Tusk with 512 B. 256 B
+    // keeps the 48 B committee bitmap embedded in OptiBRB messages from
+    // dominating byte-level comparisons.
+    constexpr const char* PAYLOAD_256BYTES =
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
     constexpr bool BYZANTINE_OBSERVATION_LIES = false;
 
     constexpr double COMMITTEE_POLL_INTERVAL_S = 0.5;
 
-    constexpr int NUM_PHASE_COMMITTEES = 30;
+    constexpr int NUM_PHASE_COMMITTEES = 1000;
 }
 
 #endif // CONSTANTS_H
