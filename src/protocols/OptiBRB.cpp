@@ -105,7 +105,9 @@ OptiBRB::OptiBRB(std::string &id,
     sent_echo.reserve(trigger_threshold + trigger_threshold / 4);
     sent_q_echo.reserve(trigger_threshold + trigger_threshold / 4);
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
-        bid_to_observation.reserve(trigger_threshold + trigger_threshold / 4);
+        // Only 1-in-OBS_SAMPLE_STRIDE bids get an entry (see handle_send).
+        bid_to_observation.reserve(
+            (trigger_threshold + trigger_threshold / 4) / constants::OBS_SAMPLE_STRIDE + 1);
     }
 
     // Persistent epoch worker (started before pec.dispatch() blocks below;
@@ -249,12 +251,17 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     send_receive_time[broadcast_id] = send_recv_time;
 
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
-        // Initialize the flat per_node_phase array for this bid.
+        // This is the only site that creates a bid's observation entry; every
+        // other observation site find()s and no-ops when the bid is absent,
+        // so skipping creation here excludes the bid from the whole pipeline.
         // SEND sender is a client ID (not in nodes_names_to_int), so no SEND obs recorded.
-        auto& obs = bid_to_observation[broadcast_id];
-        if (obs.per_node_phase.empty()) obs.per_node_phase.resize(this->n);
-        obs.t_send = send_recv_time;
-        obs.t_send_valid = true;
+        if (constants::OBS_SAMPLE_STRIDE <= 1 ||
+            obs_content_hash(broadcast_id) % constants::OBS_SAMPLE_STRIDE == 0) {
+            auto& obs = bid_to_observation[broadcast_id];
+            if (obs.per_node_phase.empty()) obs.per_node_phase.resize(this->n);
+            obs.t_send = send_recv_time;
+            obs.t_send_valid = true;
+        }
     }
 
     this->recovery_enabled.erase(broadcast_id);
@@ -1309,7 +1316,9 @@ void OptiBRB::finish_epoch(int epoch) {
     sent_q_echo.reserve(this->trigger_threshold + this->trigger_threshold / 4);
     sent_q_echo_per_bid.reserve(this->trigger_threshold + this->trigger_threshold / 4);
     if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
-        bid_to_observation.reserve(this->trigger_threshold + this->trigger_threshold / 4);
+        // Only 1-in-OBS_SAMPLE_STRIDE bids get an entry (see handle_send).
+        bid_to_observation.reserve(
+            (this->trigger_threshold + this->trigger_threshold / 4) / constants::OBS_SAMPLE_STRIDE + 1);
     }
 
     // Restore the in-flight bids' entries. Every undelivered bid still has
