@@ -1,0 +1,9 @@
+== bytes analysis: das5_runs/204241 (bracha, f=1, N=13, 10000 msg/s, 256B payload, seed 0) ==
+(full 5-min run; per-node table lost — logs deleted before re-analysis; totals preserved from first analysis)
+
+totals: replicas rx=354,093,565,364 tx=363,068,573,529 | clients rx=1,393,941,024 tx=15,516,954,444
+deliveries per replica: median=3,072,225 min=3,072,220 max=3,072,233
+
+bytes per delivered broadcast (all-node RX / median deliveries): 115,710.1
+  replicas-only RX / deliveries: 115,256.4
+  (TX equivalents, NFS-log-inflated: all=123,228.5, replicas=118,177.7)

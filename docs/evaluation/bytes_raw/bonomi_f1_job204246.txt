@@ -1,0 +1,35 @@
+== bytes analysis: das5_runs/204246 == (bonomi, f=1, N=13, 10000 msg/s, 256B payload, seed 0)
+role     node       iface           rx_bytes        tx_bytes  samples   dur_s
+client   client-0   eth0          68,399,791     792,336,296       61     302
+client   client-10  eth0          72,060,973     798,545,386       61     302
+client   client-11  eth0          70,364,232     798,297,549       61     302
+client   client-12  eth0          70,537,609     798,550,956       61     302
+client   client-1   eth0          69,992,395     792,326,292       61     302
+client   client-2   eth0          71,992,643     792,322,838       61     302
+client   client-3   eth0          73,177,340     792,300,390       61     302
+client   client-4   eth0          69,297,897     792,288,728       61     302
+client   client-5   eth0          72,154,613     792,250,687       61     302
+client   client-6   eth0          74,177,360     792,064,844       61     302
+client   client-7   eth0          70,784,301     792,243,326       61     302
+client   client-8   eth0          70,658,511     791,821,646       61     302
+client   client-9   eth0          72,928,050     792,261,160       61     302
+replica  node-0     eth0       7,840,926,269   8,631,941,719       61     302
+replica  node-10    eth0       7,773,497,396   8,630,924,479       61     302
+replica  node-11    eth0       7,770,968,228   8,646,018,621       61     302
+replica  node-12    eth0       7,771,213,117   8,651,006,098       61     302
+replica  node-1     eth0       7,836,813,768   8,629,497,664       61     302
+replica  node-2     eth0       7,815,079,832   8,628,687,579       61     302
+replica  node-3     eth0       7,810,006,369   8,622,322,598       61     302
+replica  node-4     eth0       7,796,403,920   8,603,423,467       61     302
+replica  node-5     eth0       7,791,182,235   8,612,108,810       61     302
+replica  node-6     eth0       7,792,653,252   8,611,182,430       61     302
+replica  node-7     eth0       7,790,740,018   8,616,345,236       61     302
+replica  node-8     eth0       7,782,428,146   8,606,238,050       61     302
+replica  node-9     eth0       7,769,930,216   8,608,327,015       61     302
+
+totals: replicas rx=101,341,842,766 tx=112,098,023,766 | clients rx=926,525,715 tx=10,317,610,098
+deliveries per replica: median=2,938,315 min=2,938,306 max=2,938,320
+
+bytes per delivered broadcast (all-node RX / median deliveries): 34,805.1
+  replicas-only RX / deliveries: 34,489.8
+  (TX equivalents, NFS-log-inflated: all=41,661.8, replicas=38,150.4)

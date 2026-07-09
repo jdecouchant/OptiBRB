@@ -116,12 +116,19 @@ int main(int argc, char *argv[]) {
 
     switch (mode) {
         case mode::Bracha: {
+            // Bracha never reads committee bitmaps — keep them off the wire so
+            // byte-level comparisons don't charge the baseline for OptiBRB's
+            // overhead (see Payload::include_committees).
+            Payload::include_committees = false;
             BrachaHandler bracha(my_name, addr, port, pconfig, peers,
                                 byzantine_type, f, clients, trigger_threshold,
                                 send_delay_ms, slow_delay_ms);
             break;
         }
         case mode::Bonomi: {
+            // Bonomi derives its ring committees from process ids, never from
+            // the payload — same wire-format rule as Bracha above.
+            Payload::include_committees = false;
             BonomiHandler bonomi(my_name, addr, port, pconfig, peers,
                                  byzantine_type, f, clients, trigger_threshold,
                                  send_delay_ms, slow_delay_ms);
@@ -132,6 +139,12 @@ int main(int argc, char *argv[]) {
             break;
         }
         case mode::Client: {
+            // Clients of Bracha (inline committee string) and Bonomi (sentinel)
+            // must match their replicas' wire format: no committee bytes in
+            // payloads. OptiBRB clients (committee dir path) keep them.
+            if (committee_is_bonomi || (!committee_is_path && committee_str != "none")) {
+                Payload::include_committees = false;
+            }
             ClientConstructor params;
             // argv[9] is repurposed for clients: 0 = normal test, -1 = continuous
             // throughput test (SLURM wall-clock terminates). Replicas ignore this.

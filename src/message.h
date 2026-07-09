@@ -96,6 +96,15 @@ struct Payload {
   std::string broadcast_id;
   CommitteeInfo committees;
 
+  // Committee bitmaps ride in every OptiBRB message (48 bytes on the wire).
+  // Bracha and Bonomi derive their destinations without them, so those modes
+  // clear this flag at startup (see main.cpp) and payloads are serialized
+  // without the committee fields — otherwise the baselines would pay
+  // OptiBRB's wire overhead in byte-level comparisons. Every process in a
+  // run uses the same mode, so the flag stays symmetric across
+  // serialize/deserialize.
+  inline static bool include_committees = true;
+
   Payload() {};
 
   Payload(const std::string &sender, const std::string &message)
@@ -114,7 +123,9 @@ struct Payload {
     s << message;
     s << htole((uint32_t)broadcast_id.length());
     s << broadcast_id;
-    committees.serialize(s);
+    if (include_committees) {
+      committees.serialize(s);
+    }
   }
 
   void deserialize(DataStream &s) {
@@ -131,7 +142,9 @@ struct Payload {
     len = letoh(len);
     broadcast_id = std::string((const char *)s.get_data_inplace(len), len);
 
-    committees.deserialize(s);
+    if (include_committees) {
+      committees.deserialize(s);
+    }
   }
 
   bool operator<(const Payload &other) const {

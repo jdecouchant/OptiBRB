@@ -1,0 +1,46 @@
+== bytes analysis: das5_runs/204247 == (optibrb, f=1, N=13, 10000 msg/s, 256B payload, seed 0)
+role     node       iface           rx_bytes        tx_bytes  samples   dur_s
+client   client-0   eth0         101,957,266   1,271,219,830       61     301
+client   client-10  eth0         101,118,265   1,280,057,205       61     301
+client   client-11  eth0         101,768,467   1,279,840,123       61     301
+client   client-12  eth0         102,308,733   1,280,057,060       61     301
+client   client-1   eth0         102,824,871   1,271,185,554       61     301
+client   client-2   eth0         102,614,769   1,271,182,683       61     301
+client   client-3   eth0         117,598,187   1,271,277,285       61     301
+client   client-4   eth0         102,834,991   1,271,077,827       61     301
+client   client-5   eth0         101,492,830   1,271,170,203       61     301
+client   client-6   eth0         100,871,824   1,270,908,023       61     301
+client   client-7   eth0         100,070,495   1,271,136,597       61     301
+client   client-8   eth0         102,267,263   1,270,725,107       61     301
+client   client-9   eth0         101,660,475   1,271,090,307       61     301
+replica  node-0     eth0       6,867,341,899   7,352,323,672       61     301
+replica  node-10    eth0       6,838,322,110   7,379,513,845       61     301
+replica  node-11    eth0       6,836,593,293   7,381,846,422       61     301
+replica  node-12    eth0       6,829,755,390   7,385,255,890       61     301
+replica  node-1     eth0       6,862,025,399   7,353,448,353       61     301
+replica  node-2     eth0       6,863,162,494   7,367,430,962       61     301
+replica  node-3     eth0       6,861,109,964   7,366,020,592       61     301
+replica  node-4     eth0       6,851,229,909   7,360,921,013       61     301
+replica  node-5     eth0       6,856,015,424   7,359,447,704       61     301
+replica  node-6     eth0       6,847,524,587   7,359,495,562       61     301
+replica  node-7     eth0       6,847,333,299   7,364,064,674       61     301
+replica  node-8     eth0       6,845,794,445   7,361,248,680       61     301
+replica  node-9     eth0       6,843,695,046   7,370,294,049       61     301
+
+totals: replicas rx=89,049,903,259 tx=95,761,311,418 | clients rx=1,339,388,436 tx=16,550,927,804
+deliveries per replica: median=2,915,531 min=2,915,524 max=2,915,532
+
+bytes per delivered broadcast (all-node RX / median deliveries): 31,002.7
+  replicas-only RX / deliveries: 30,543.3
+  (TX equivalents, NFS-log-inflated: all=38,522.1, replicas=32,845.2)
+
+-- correction: per-epoch observation broadcast to clients (paper Sec. V-B) --
+In this deployment observations reach the learner via shared-NFS scraping, not
+the network, so the RX totals above miss the protocol's "each process sends
+its epoch observations to every client" step. Measured from learning/
+observations_*/: 19 completed epochs, 392,130 B of observation payload total
+(~20.6 KB/epoch across 13 processes, ~1.6 KB per process-report).
+Replicated to 13 clients: extra = 392,130 x 13 = 5,097,690 B.
+Corrected all-node RX = 90,389,291,695 + 5,097,690 = 90,394,389,385 B
+Corrected bytes per delivered broadcast = 90,394,389,385 / 2,915,531 = 31,004.4
+(was 31,002.7; +1.7 B/delivery, +0.006%)
