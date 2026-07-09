@@ -1,0 +1,50 @@
+[analysis] host=node014 job=203636
+[analysis] running: /var/scratch/dcciacu/OptiBRB/learning/.env/bin/python3 /var/scratch/dcciacu/OptiBRB/das5/analyze_results.py das5_runs/203633 --warmup-s 0
+
+========================================================================
+Run: das5_runs/203633
+Logs: das5_runs/203633/logs
+Replicas: 13  honest: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  excluded (faulty): []
+========================================================================
+
+## Delivery counts per replica
+  node-0  delivered 2944354
+  node-1  delivered 2756148
+  node-2  delivered 2387958
+  node-3  delivered 2999997
+  node-4  delivered 2767530
+  node-5  delivered 2999997
+  node-6  delivered 2999997
+  node-7  delivered 2847282
+  node-8  delivered 2380092
+  node-9  delivered 2999997
+  node-10 delivered 2923996
+  node-11 delivered 2902988
+  node-12 delivered 2150005
+
+## Throughput
+  offered load:  49957.7 msg/s   (2999997 msgs sent in 60.1s window, first 0s trimmed)
+  THROUGHPUT:      352.8 msg/s   (median across honest replicas: deliveries while the client was sending / send window)
+    per-replica min/max: 352.8 / 2651.8 msg/s
+  message loss: 849992 of 2999997 in-window sends were NEVER delivered on some replica — protocol failure, investigate
+
+## Saturation check (sent - delivered backlog over time)
+  representative replica: node-3
+  peak backlog (max undelivered):   2841708 msgs
+  backlog at last send:             2841708 msgs  (~56.9s of offered load)
+  backlog growth while sending:     +47705.18 msgs/s
+  verdict: SATURATED — the THROUGHPUT above is the system's sustained
+           capacity, below the offered load. Latency grows the longer
+           the run sends.
+
+## Latency
+  mode: end-to-end (client broadcast -> replica deliver)
+  client send timestamps found: 2999997
+  samples : 36060341
+  mean    :  109080.70 ms
+  p50     :  112813.68 ms
+  p90     :  131733.50 ms
+  p95     :  136192.12 ms
+  p99     :  145367.58 ms
+  min/max : 0.26 / 149903.66 ms
+
