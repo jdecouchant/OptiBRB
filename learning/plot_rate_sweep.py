@@ -1,12 +1,13 @@
-"""Plot throughput and P95 latency vs offered input rate for OptiBRB, Bracha and Bonomi.
+"""Plot throughput and latency (P50, P95) vs offered input rate for OptiBRB, Bracha and Bonomi.
 
 Scans das5_runs/{protocol}_{rate}_{n}_{f}_seed_{seed}/analysis/slurm_*.out files
-produced by das5/analyze_results.py, aggregates throughput and p95 across the
-seeds available for each (protocol, rate, f) point, and builds three figures,
+produced by das5/analyze_results.py, aggregates throughput, p50 and p95 across
+the seeds available for each (protocol, rate, f) point, and builds five figures,
 each with one subplot per f value: (1) sustained delivered throughput vs input
-rate, (2) P95 end-to-end latency vs input rate, (3) P95 latency vs delivered
-throughput (the classic latency-throughput curve: flat at low load, vertical at
-capacity).
+rate, (2) P50 end-to-end latency vs input rate, (3) P95 end-to-end latency vs
+input rate, (4) P50 latency vs delivered throughput, (5) P95 latency vs
+delivered throughput (the classic latency-throughput curve: flat at low load,
+vertical at capacity).
 
 Reporting conventions (all three figures):
   - each point is the mean over the seeds available for that (protocol, rate, f);
@@ -30,12 +31,13 @@ import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+from matplotlib.ticker import FuncFormatter
 
 # categorical slots 1 (blue), 8 (orange) and 5 (violet) of the validated
 # reference palette; the trio passes CVD separation and 3:1 surface contrast
 COLORS = {"optibrb": "#2a78d6", "bracha": "#eb6834", "bonomi": "#4a3aa7"}
 MARKERS = {"optibrb": "o", "bracha": "s", "bonomi": "^"}
-LABELS = {"optibrb": "OptiBRB", "bracha": "Bracha", "bonomi": "Bonomi"}
+LABELS = {"optibrb": "OptiBRB", "bracha": "Bracha", "bonomi": "B-BRB"}
 # Bracha (dashed) and Bonomi (dash-dot) are drawn on top of a thicker solid
 # OptiBRB line so all series stay visible where the curves coincide (e.g.
 # throughput == offered load).
@@ -46,6 +48,9 @@ LINEWIDTHS = {"optibrb": 3, "bracha": 2, "bonomi": 2}
 # lines on top of it.
 PROTOCOLS = ("optibrb", "bracha", "bonomi")
 
+# Same font size as plot_reputation_scores.py (titles, labels, ticks, legend).
+FONTSIZE = 14
+
 DIR_RE = re.compile(r"^(optibrb|bracha|bonomi)_(\d+)_(\d+)_(\d+)_seed_(\d+)$")
 # Prefer the THROUGHPUT line (deliveries while the client was sending / send
 # window: equals offered load below saturation, capacity at saturation); fall
@@ -55,6 +60,7 @@ THROUGHPUT_RES = [
     re.compile(r"delivery-span throughput:\s+([\d.]+)\s+msg/s"),
     re.compile(r"sustained delivered throughput:\s+([\d.]+)\s+msg/s"),
 ]
+P50_RE = re.compile(r"p50\s*:\s+([\d.]+)\s+ms")
 P95_RE = re.compile(r"p95\s*:\s+([\d.]+)\s+ms")
 # Saturation verdict from analyze_results.py's backlog check. Absent in older
 # analysis outputs -> treated as not saturated.
@@ -62,7 +68,7 @@ VERDICT_RE = re.compile(r"verdict:\s*(SATURATED|not saturated)")
 
 
 def parse_run(run_dir: Path) -> dict | None:
-    """Return {throughput, p95, saturated} parsed from the newest analysis slurm_*.out."""
+    """Return {throughput, p50, p95, saturated} parsed from the newest analysis slurm_*.out."""
     outs = sorted((run_dir / "analysis").glob("slurm_*.out"))
     if not outs:
         return None
@@ -72,13 +78,14 @@ def parse_run(run_dir: Path) -> dict | None:
         tput = rx.search(text)
         if tput:
             break
+    p50 = P50_RE.search(text)
     p95 = P95_RE.search(text)
-    if not (tput and p95):
+    if not (tput and p50 and p95):
         return None
     verdict = VERDICT_RE.search(text)
     saturated = bool(verdict) and verdict.group(1) == "SATURATED"
-    return {"throughput": float(tput.group(1)), "p95": float(p95.group(1)),
-            "saturated": saturated}
+    return {"throughput": float(tput.group(1)), "p50": float(p50.group(1)),
+            "p95": float(p95.group(1)), "saturated": saturated}
 
 
 def collect(runs_dir: Path, n: int) -> dict:
@@ -87,6 +94,7 @@ def collect(runs_dir: Path, n: int) -> dict:
     Each point aggregates all seeds found for that (protocol, rate, f):
       {rate, seeds, saturated,
        tput, tput_lo, tput_hi,   # mean / min / max over seeds
+       p50, p50_lo, p50_hi,
        p95, p95_lo, p95_hi}
     A point is flagged saturated if any seed's run was saturated.
     """
@@ -112,6 +120,7 @@ def collect(runs_dir: Path, n: int) -> dict:
     data: dict[int, dict[str, list]] = {}
     for (f, proto, rate), parsed_list in runs.items():
         tputs = [p["throughput"] for p in parsed_list]
+        p50s = [p["p50"] for p in parsed_list]
         p95s = [p["p95"] for p in parsed_list]
         point = {
             "rate": rate,
@@ -120,6 +129,9 @@ def collect(runs_dir: Path, n: int) -> dict:
             "tput": sum(tputs) / len(tputs),
             "tput_lo": min(tputs),
             "tput_hi": max(tputs),
+            "p50": sum(p50s) / len(p50s),
+            "p50_lo": min(p50s),
+            "p50_hi": max(p50s),
             "p95": sum(p95s) / len(p95s),
             "p95_lo": min(p95s),
             "p95_hi": max(p95s),
@@ -131,16 +143,21 @@ def collect(runs_dir: Path, n: int) -> dict:
     return data
 
 
+# 70000 -> "70k" on the rate/throughput axes
+THOUSANDS_FMT = FuncFormatter(lambda x, _pos: f"{x / 1000:g}k" if abs(x) >= 1000 else f"{x:g}")
+
+
 def style_axis(ax, f: int, xlabel: str):
-    ax.set_title(f"f = {f}", color="#0b0b0b")
-    ax.set_xlabel(xlabel, color="#52514e")
+    ax.set_title(f"f = {f}", color="#0b0b0b", fontsize=FONTSIZE)
+    ax.set_xlabel(xlabel, color="#52514e", fontsize=FONTSIZE)
     ax.grid(True, color="#e1e0d9", linewidth=0.8)
     ax.set_axisbelow(True)
     for spine in ("top", "right"):
         ax.spines[spine].set_visible(False)
     for spine in ("left", "bottom"):
         ax.spines[spine].set_color("#c3c2b7")
-    ax.tick_params(colors="#52514e")
+    ax.tick_params(colors="#52514e", labelsize=FONTSIZE)
+    ax.xaxis.set_major_formatter(THOUSANDS_FMT)
 
 
 def draw_series(ax, points: list[dict], proto: str, xkey: str, ykey: str,
@@ -199,20 +216,22 @@ def plot_metric(data: dict, n: int, ykey: str, ylabel: str, out: Path,
         if logy:
             ax.set_yscale("log")
         style_axis(ax, f, "Input rate (msg/s)")
-    axes[0].set_ylabel(ylabel, color="#52514e")
-    axes[0].legend(frameon=False)
+        if ykey == "tput":
+            ax.yaxis.set_major_formatter(THOUSANDS_FMT)
+    axes[0].set_ylabel(ylabel, color="#52514e", fontsize=FONTSIZE)
+    axes[0].legend(frameon=False, fontsize=FONTSIZE)
     fig.tight_layout()
     fig.savefig(out, dpi=150)
     print(f"Wrote {out}")
 
 
-def plot_latency_vs_throughput(data: dict, n: int, out: Path):
-    """P95 latency vs delivered throughput, points ordered by offered rate.
+def plot_latency_vs_throughput(data: dict, n: int, ykey: str, ylabel: str, out: Path):
+    """Latency (ykey: p50 or p95) vs delivered throughput, points ordered by offered rate.
 
     Below capacity the curve is the steady-state latency at that throughput;
     at capacity it turns vertical (the hockey stick) and may bend back in x
     when capacity degrades under overload — that is real and kept, per the
-    standard BFT-evaluation presentation. The p95 of beyond-capacity points
+    standard BFT-evaluation presentation. The latency of beyond-capacity points
     reflects overload queueing, not steady state; say so in the caption
     (print_saturated_points lists them).
     """
@@ -227,11 +246,11 @@ def plot_latency_vs_throughput(data: dict, n: int, out: Path):
                 continue
             # Line through all points in offered-rate order (the curve may bend
             # back in x when capacity degrades under overload — that is real).
-            draw_series(ax, points, proto, "tput", "p95", xerr=True)
+            draw_series(ax, points, proto, "tput", ykey, xerr=True)
         ax.set_yscale("log")
         style_axis(ax, f, "Delivered throughput (msg/s)")
-    axes[0].set_ylabel("P95 latency (ms, log scale)", color="#52514e")
-    axes[0].legend(frameon=False)
+    axes[0].set_ylabel(ylabel, color="#52514e", fontsize=FONTSIZE)
+    axes[0].legend(frameon=False, fontsize=FONTSIZE)
     fig.tight_layout()
     fig.savefig(out, dpi=150)
     print(f"Wrote {out}")
@@ -254,8 +273,12 @@ def main(argv: list[str]) -> int:
     print_saturated_points(data)
     plot_metric(data, args.n, "tput", "Delivered throughput (msg/s)", out_dir / "throughput_vs_rate.pdf",
                 ideal_line=True)
-    plot_metric(data, args.n, "p95", "P95 latency (ms, log scale)", out_dir / "p95_vs_rate.pdf", logy=True)
-    plot_latency_vs_throughput(data, args.n, out_dir / "p95_vs_throughput.pdf")
+    plot_metric(data, args.n, "p50", "P50 latency (ms)", out_dir / "p50_vs_rate.pdf", logy=True)
+    plot_metric(data, args.n, "p95", "P95 latency (ms)", out_dir / "p95_vs_rate.pdf", logy=True)
+    plot_latency_vs_throughput(data, args.n, "p50", "P50 latency (ms)",
+                                out_dir / "p50_vs_throughput.pdf")
+    plot_latency_vs_throughput(data, args.n, "p95", "P95 latency (ms)",
+                                out_dir / "p95_vs_throughput.pdf")
     return 0
 
 
