@@ -34,7 +34,7 @@ Usage: $(basename "$0") [options]
                                eligibility filter is active from the very first epoch.
                                (default: empty = uniform prior / standard bootstrapping)
   --bootstrapping-threshold T  Epoch at which the reputation eligibility filter activates (default: 5)
-  --recovery-timeout-s  S      Recovery timeout in seconds; sweep interval = 10% of this (default: 5)
+  --recovery-timeout-ms MS     Recovery timeout in milliseconds; sweep interval = 10% of this (default: 5000)
   --time            HH:MM:SS   SLURM wall-clock limit (default: 00:30:00)
   -h, --help                   Show this help and exit
 
@@ -73,7 +73,7 @@ DELAY_MS=0
 DESIRED_RATE=0
 INITIAL_REPUTATION=""
 BOOTSTRAPPING_THRESHOLD=5
-RECOVERY_TIMEOUT_S=5
+RECOVERY_TIMEOUT_MS=5000
 TIME_LIMIT="00:30:00"
 
 # ── Parse args ────────────────────────────────────────────────────────────────
@@ -94,7 +94,7 @@ while [[ $# -gt 0 ]]; do
         --desired-rate)       DESIRED_RATE=$2;        shift 2 ;;
         --initial-reputation)      INITIAL_REPUTATION=$2;          shift 2 ;;
         --bootstrapping-threshold) BOOTSTRAPPING_THRESHOLD=$2;     shift 2 ;;
-        --recovery-timeout-s)      RECOVERY_TIMEOUT_S=$2;          shift 2 ;;
+        --recovery-timeout-ms)     RECOVERY_TIMEOUT_MS=$2;         shift 2 ;;
         --time)                    TIME_LIMIT=$2;                   shift 2 ;;
         -h|--help)            usage; exit 0 ;;
         *) echo "ERROR: unknown option: $1"; echo ""; usage; exit 1 ;;
@@ -155,7 +155,7 @@ export OPTIBRB_DELAY_MS=$DELAY_MS
 export OPTIBRB_DESIRED_RATE=$DESIRED_RATE
 export OPTIBRB_INITIAL_REPUTATION="$INITIAL_REPUTATION"
 export OPTIBRB_BOOTSTRAPPING_THRESHOLD=$BOOTSTRAPPING_THRESHOLD
-export OPTIBRB_RECOVERY_TIMEOUT_S=$RECOVERY_TIMEOUT_S
+export OPTIBRB_RECOVERY_TIMEOUT_MS=$RECOVERY_TIMEOUT_MS
 
 # ── Print summary and submit ──────────────────────────────────────────────────
 echo "=== DAS5 submit (protocol=$PROTOCOL) ==="
@@ -163,7 +163,7 @@ echo "  N=$N  F=$F  byz_nodes=[$BYZ_NODES]  byz_type=$BYZ_TYPE"
 if (( SWITCH_EPOCH >= 0 )); then
     echo "  Adaptive fault: switch at epoch $SWITCH_EPOCH → $SWITCHED_BYZ_TYPE"
 fi
-echo "  max_epochs=$MAX_EPOCHS  seed=$SEED  window=$WINDOW_SIZE  drift=$DRIFT_DETECTION  delay_ms=$DELAY_MS  desired_rate=$DESIRED_RATE  bootstrapping_threshold=$BOOTSTRAPPING_THRESHOLD  recovery_timeout_s=$RECOVERY_TIMEOUT_S"
+echo "  max_epochs=$MAX_EPOCHS  seed=$SEED  window=$WINDOW_SIZE  drift=$DRIFT_DETECTION  delay_ms=$DELAY_MS  desired_rate=$DESIRED_RATE  bootstrapping_threshold=$BOOTSTRAPPING_THRESHOLD  recovery_timeout_ms=$RECOVERY_TIMEOUT_MS"
 if [[ -n "$INITIAL_REPUTATION" ]]; then
     echo "  initial_reputation=[$INITIAL_REPUTATION]"
 fi

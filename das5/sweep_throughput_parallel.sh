@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 N=13
-MAX_PARALLEL=3
+MAX_PARALLEL=1
 F_VALUES=(1 2 4)
 RATES=(10000 20000 30000 35000 40000)
 SEEDS=(0 42 123)
@@ -157,15 +157,15 @@ for SEED in "${SEEDS[@]}"; do
             launch_one optibrb "$F" "$RATE" "$SEED" \
                 --initial-reputation "$INITIAL_REPUTATION" \
                 --bootstrapping-threshold 0 \
-                --recovery-timeout-s 500
+                --recovery-timeout-ms 500000
 
-            throttle
-            if (( FAILED )); then break 3; fi
-            launch_one bracha "$F" "$RATE" "$SEED"
+            # throttle
+            # if (( FAILED )); then break 3; fi
+            # launch_one bracha "$F" "$RATE" "$SEED"
 
-            throttle
-            if (( FAILED )); then break 3; fi
-            launch_one bonomi "$F" "$RATE" "$SEED"
+            # throttle
+            # if (( FAILED )); then break 3; fi
+            # launch_one bonomi "$F" "$RATE" "$SEED"
         done
     done
 done

@@ -14,9 +14,15 @@
 # + 13 clients).
 #SBATCH -N 27
 #SBATCH --time=00:30:00
-# Default resource limits (per node). Replica srun steps use 3 CPU / 12 GB;
+# Default resource limits (per node). Replica srun steps use 5 CPU / 12 GB;
 # client srun steps use 1 CPU / 1 GB.  Job-level alloc must be >= replica max.
-#SBATCH --cpus-per-task=3
+# 5 CPUs because a replica runs 4 busy threads with observations enabled
+# (salticidae event loop, salticidae net worker, quill logger backend, epoch
+# observation worker) — on the old 3-CPU allocation the epoch worker's
+# post-boundary aggregation preempted the event loop for ~10 s per boundary
+# (measured job 204054: 27-110 ms avg delivery latency in that window vs
+# 1.2-1.9 ms for the rest of the epoch).
+#SBATCH --cpus-per-task=5
 #SBATCH --mem=12G
 
 set -euo pipefail
@@ -65,7 +71,7 @@ MAX_EPOCHS="${OPTIBRB_MAX_EPOCHS:-30}"   # 0 = unlimited
 # K = messages delivered per epoch = NUM_MESSAGES * N_CLIENTS.
 # With one client per replica, K = NUM_MESSAGES * N.
 if (( DESIRED_RATE > 0 )); then
-    TRIGGER_THRESHOLD=$(( 5 * DESIRED_RATE ))
+    TRIGGER_THRESHOLD=$(( 10 * DESIRED_RATE ))
 else
     TRIGGER_THRESHOLD=10
 fi
@@ -90,9 +96,9 @@ SWITCHED_BYZ_TYPE="${OPTIBRB_SWITCHED_BYZ_TYPE:-none}"
 # Byzantine slow:NNN nodes use NNN from their type string instead.
 DELAY_MS="${OPTIBRB_DELAY_MS:-0}"
 
-# Recovery timeout for OptiBRB replicas (seconds). 10% of this value is used as
-# the sweep interval for the timeout queue.
-RECOVERY_TIMEOUT_S="${OPTIBRB_RECOVERY_TIMEOUT_S:-5}"
+# Recovery timeout for OptiBRB replicas (milliseconds). 10% of this value is
+# used as the sweep interval for the timeout queue.
+RECOVERY_TIMEOUT_MS="${OPTIBRB_RECOVERY_TIMEOUT_MS:-5000}"
 
 # $SLURM_SUBMIT_DIR is the directory where sbatch was called from.
 # Fall back to dirname-of-script for interactive (srun --pty bash) use.
@@ -174,6 +180,7 @@ echo "Run dir     : $RUN_DIR"
 echo "N           : $N  F=$F"
 echo "Byz nodes   : [${BYZANTINE_NODE_INDICES[*]}]  type=$BYZANTINE_TYPE"
 echo "Rate        : desired=${DESIRED_RATE} msg/s total → ${BROADCAST_INTERVAL_MS} ms/msg per client"
+echo "Config      : max_epochs=${MAX_EPOCHS} seed=${SEED} window=${WINDOW_SIZE} drift=${DRIFT_DETECTION} bootstrapping_threshold=${OPTIBRB_BOOTSTRAPPING_THRESHOLD:-5} recovery_timeout_ms=${RECOVERY_TIMEOUT_MS} trigger_threshold=${TRIGGER_THRESHOLD} delay_ms=${DELAY_MS}"
 if (( SWITCH_EPOCH >= 0 )); then
     echo "Adaptive    : switch at epoch $SWITCH_EPOCH → $SWITCHED_BYZ_TYPE"
 fi
@@ -253,12 +260,13 @@ for i in $(seq 0 $((N-1))); do
 
     srun \
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
-        --cpus-per-task=3 --mem=12G \
+        --cpus-per-task=5 --mem=12G \
         --chdir="$LOG_DIR" \
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
+        bash "$ROOT/das5/net_sample.sh" "$LOG_DIR/${NAME}_net.csv" \
         "$BINARY" "$NAME" "$MODE" "$NODE_BYZ_TYPE" "$HOST" "$PORT" \
         "$F" "$NUM_MESSAGES" none "$RUN_CONSENSUS" \
-        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" "$DELAY_MS" "$RECOVERY_TIMEOUT_S" "$((N-1))" $REPLICA_PEERS $CLIENT_PEERS \
+        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" "$DELAY_MS" "$RECOVERY_TIMEOUT_MS" "$((N-1))" $REPLICA_PEERS $CLIENT_PEERS \
         > "$LOG_DIR/$NAME.log" 2>&1 &
 
     REPLICA_SRUN_PIDS[$i]=$!
@@ -305,9 +313,10 @@ for i in $(seq 0 $((N-1))); do
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
         --cpus-per-task=1 --mem=1G \
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
+        bash "$ROOT/das5/net_sample.sh" "$LOG_DIR/${NAME}_net.csv" \
         "$BINARY" "$NAME" 4 none "$HOST" "$CLIENT_PORT" \
         "$F" "$NUM_MESSAGES" "$CLIENT_COMMITTEE_ARG" "$CLIENT_SEND_DURATION" \
-        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" 0 "$RECOVERY_TIMEOUT_S" "$N" $REPLICA_PEERS \
+        "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" 0 "$RECOVERY_TIMEOUT_MS" "$N" $REPLICA_PEERS \
         > "$LOG_DIR/$NAME.log" 2>&1 &
 
     echo "  [client]  $NAME → $HOST"

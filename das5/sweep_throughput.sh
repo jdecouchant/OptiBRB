@@ -110,7 +110,7 @@ for SEED in "${SEEDS[@]}"; do
             run_one optibrb "$F" "$RATE" "$SEED" \
                 --initial-reputation "$INITIAL_REPUTATION" \
                 --bootstrapping-threshold 0 \
-                --recovery-timeout-s 500
+                --recovery-timeout-ms 500000
             run_one bracha "$F" "$RATE" "$SEED"
         done
     done
