@@ -307,6 +307,23 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
 
     const std::string& broadcast_id = msg.payload.broadcast_id;
 
+    if (delivered_payload_by_bid.count(broadcast_id)) {
+        if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+            auto obs_it = bid_to_observation.find(broadcast_id);
+            auto sender_it = obs_it != bid_to_observation.end()
+                ? nodes_names_to_int.find(msg.sender) : nodes_names_to_int.end();
+            if (obs_it != bid_to_observation.end() && sender_it != nodes_names_to_int.end()) {
+                auto& echo_obs = obs_it->second.per_node_phase[sender_it->second][int(ObsPhase::OBS_ECHO)];
+                echo_obs.was_received = true;
+                const uint64_t content_hash = obs_content_hash(msg.payload.message);
+                if (echo_obs.content_hash == 0) echo_obs.content_hash = content_hash;
+                else if (echo_obs.content_hash != content_hash) echo_obs.saw_multiple_contents = true;
+                // t_send_valid is false after delivery, so no duration update.
+            }
+        }
+        return;
+    }
+
     // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
     const bool sender_is_in_S_SEND = isProcessInCommittee(msg.payload.committees.s_send_opt, nodes_names_to_int[msg.sender]);
     const bool in_recovery = this->recovery_enabled.count(broadcast_id);
@@ -443,6 +460,27 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     count_recv(RECV_Q_ECHO, conn);
     log_recv(constants::msg_type::Q_ECHO_TYPE, msg.payload, msg.sender);
 
+    if (delivered_payload_by_bid.count(msg.payload.broadcast_id)) {
+        if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+            auto obs_it = bid_to_observation.find(msg.payload.broadcast_id);
+            auto sender_it = obs_it != bid_to_observation.end()
+                ? nodes_names_to_int.find(msg.sender) : nodes_names_to_int.end();
+            if (obs_it != bid_to_observation.end() && sender_it != nodes_names_to_int.end()) {
+                auto& q_echo_obs = obs_it->second.per_node_phase[sender_it->second][int(ObsPhase::OBS_Q_ECHO)];
+                q_echo_obs.was_received = true;
+                const uint64_t content_hash = obs_content_hash(msg.payload.message);
+                if (q_echo_obs.content_hash == 0) q_echo_obs.content_hash = content_hash;
+                else if (q_echo_obs.content_hash != content_hash) q_echo_obs.saw_multiple_contents = true;
+                const uint64_t delivered_hash = obs_it->second.delivered_content_hash;
+                if (delivered_hash != 0 && content_hash != delivered_hash) {
+                    q_echo_obs.sent_wrong_content = true;
+                }
+                // t_send_valid is false after delivery, so no duration update.
+            }
+        }
+        return;
+    }
+
     // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
     // Q-ECHO. After this point, use std::get<...>(q_echos_it->first) instead of
     // msg.payload.{broadcast_id,sender,message} (which are moved-from / empty).
@@ -534,6 +572,27 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
 void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     count_recv(RECV_READY, conn);
     log_recv(constants::msg_type::READY_TYPE, msg.payload, msg.sender);
+
+    if (delivered_payload_by_bid.count(msg.payload.broadcast_id)) {
+        if constexpr (constants::ENABLE_EPOCH_OBSERVATIONS) {
+            auto obs_it = bid_to_observation.find(msg.payload.broadcast_id);
+            auto sender_it = obs_it != bid_to_observation.end()
+                ? nodes_names_to_int.find(msg.sender) : nodes_names_to_int.end();
+            if (obs_it != bid_to_observation.end() && sender_it != nodes_names_to_int.end()) {
+                auto& ready_obs = obs_it->second.per_node_phase[sender_it->second][int(ObsPhase::OBS_READY)];
+                ready_obs.was_received = true;
+                const uint64_t content_hash = obs_content_hash(msg.payload.message);
+                if (ready_obs.content_hash == 0) ready_obs.content_hash = content_hash;
+                else if (ready_obs.content_hash != content_hash) ready_obs.saw_multiple_contents = true;
+                const uint64_t delivered_hash = obs_it->second.delivered_content_hash;
+                if (delivered_hash != 0 && content_hash != delivered_hash) {
+                    ready_obs.sent_wrong_content = true;
+                }
+                // t_send_valid is false after delivery, so no duration update.
+            }
+        }
+        return;
+    }
 
     // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
     // READY (these are the densest type — n^2 per delivered bid). After this
