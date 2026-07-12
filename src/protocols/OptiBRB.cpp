@@ -84,10 +84,13 @@ OptiBRB::OptiBRB(std::string &id,
     // every replica in lockstep. Growing it organically makes all replicas
     // rehash it at the same wall-clock instant (same delivered count), which
     // the zero-slack committees amplify into a global delivery stall — so
-    // pre-size it for the run. trigger_threshold is 5s of offered load in
-    // throughput runs, so 16 epochs of headroom covers a 60s run entirely
-    // (12 epochs) with margin; the bucket array costs 8 bytes per slot.
-    delivered_payload_by_bid.reserve(static_cast<size_t>(16) * trigger_threshold);
+    // pre-size it for the WHOLE run, not just its start. The previous 16x
+    // headroom (sized for 60s runs) was crossed at 1.6M deliveries — t=160s
+    // at 10k msg/s — and produced a synchronized rehash spike in every 5-min
+    // run of every protocol (34ms P95 window, jobs 204380/204382/204383).
+    // 64 epochs = 6.4M deliveries covers >10 minutes at 10k msg/s; the
+    // bucket array costs 8 bytes per slot (~51 MB).
+    delivered_payload_by_bid.reserve(static_cast<size_t>(64) * trigger_threshold);
 
     // Backlog-sized maps (erased at delivery): pre-size to one epoch so a
     // growing delivery backlog never rehashes them on the event loop.
