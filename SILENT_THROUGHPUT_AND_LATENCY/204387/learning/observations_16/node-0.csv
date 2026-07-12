@@ -1,0 +1,13 @@
+id,epoch,target,echo_expected,echo_actual,q_echo_expected,q_echo_actual,ready_expected,ready_actual,equiv,observed,recovery_rate,avg_echo_latency,avg_q_echo_latency,avg_ready_latency,echo_jitter,q_echo_jitter,ready_jitter,wrong_content
+node-0,16,node-1,nan,nan,nan,nan,nan,nan,nan,0,nan,nan,nan,nan,nan,nan,nan,nan
+node-0,16,node-2,nan,nan,nan,nan,nan,nan,nan,0,nan,nan,nan,nan,nan,nan,nan,nan
+node-0,16,node-3,nan,nan,nan,nan,nan,nan,nan,0,nan,nan,nan,nan,nan,nan,nan,nan
+node-0,16,node-4,nan,nan,568,568,1430,1430,0,1998,0.000,nan,0.699,1.030,nan,0.181,0.223,0
+node-0,16,node-5,nan,nan,604,604,1359,1359,0,1963,0.000,nan,0.751,1.077,nan,0.185,0.225,0
+node-0,16,node-6,nan,nan,568,568,1407,1407,0,1975,0.000,nan,0.712,1.076,nan,0.199,0.216,0
+node-0,16,node-7,nan,nan,580,580,1434,1434,0,2014,0.000,nan,0.689,1.069,nan,0.175,0.212,0
+node-0,16,node-8,nan,nan,541,541,1451,1451,0,1992,0.000,nan,0.722,1.080,nan,0.176,0.227,0
+node-0,16,node-9,nan,nan,565,565,1383,1383,0,1948,0.000,nan,0.696,1.031,nan,0.152,0.198,0
+node-0,16,node-10,nan,nan,543,543,1423,1423,0,1966,0.000,nan,0.767,1.091,nan,0.192,0.223,0
+node-0,16,node-11,nan,nan,561,561,1410,1410,0,1971,0.000,nan,0.652,1.072,nan,0.157,0.201,0
+node-0,16,node-12,nan,nan,589,589,1415,1415,0,2004,0.000,nan,0.723,1.084,nan,0.166,0.204,0

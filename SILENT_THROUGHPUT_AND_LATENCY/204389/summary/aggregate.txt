@@ -1,0 +1,51 @@
+$ /var/scratch/dcciacu/OptiBRB/learning/.env/bin/python3 /var/scratch/dcciacu/OptiBRB/das5/analyze_results.py das5_runs/204389 --byz-nodes 1,2,3
+
+========================================================================
+Run: das5_runs/204389
+Logs: das5_runs/204389/logs
+Replicas: 13  honest: [0, 4, 5, 6, 7, 8, 9, 10, 11, 12]  excluded (faulty): [1, 2, 3]
+========================================================================
+
+## Delivery counts per replica
+  node-0  delivered 4921800
+  node-1  delivered 4921800  (excluded)
+  node-2  delivered 4921811  (excluded)
+  node-3  delivered 4921810  (excluded)
+  node-4  delivered 4921814
+  node-5  delivered 4921815
+  node-6  delivered 4921813
+  node-7  delivered 4921817
+  node-8  delivered 4921807
+  node-9  delivered 4921810
+  node-10 delivered 4921815
+  node-11 delivered 4921808
+  node-12 delivered 4921809
+
+## Throughput
+  offered load:   9999.7 msg/s   (4821906 msgs sent in 482.2s window, first 10s trimmed)
+  THROUGHPUT:    10000.0 msg/s   (median across honest replicas: deliveries while the client was sending / send window)
+    per-replica min/max: 10000.0 / 10000.0 msg/s
+  message loss: 3 of 4821906 in-window sends were NEVER delivered on some replica — protocol failure, investigate
+
+## Saturation check (sent - delivered backlog over time)
+  representative replica: node-7
+  peak backlog (max undelivered):       20 msgs
+  backlog at last send:                 13 msgs  (~0.0s of offered load)
+  backlog growth while sending:      +0.01 msgs/s
+  verdict: not saturated — the system kept up, so the THROUGHPUT
+           above equals the offered load (it says nothing about
+           capacity; raise --desired-rate until this saturates).
+
+## Latency
+  mode: end-to-end (client broadcast -> replica deliver)
+  client send timestamps found: 4921681
+  WARNING: 1306 delivered messages had no matching [BROADCAST] send time (excluded)
+  warmup: excluded 997750 messages from the first 10s of the run
+  samples : 48212474
+  mean    :       1.09 ms
+  p50     :       1.05 ms
+  p90     :       1.54 ms
+  p95     :       1.76 ms
+  p99     :       2.59 ms
+  min/max : 0.00 / 18.72 ms
+
