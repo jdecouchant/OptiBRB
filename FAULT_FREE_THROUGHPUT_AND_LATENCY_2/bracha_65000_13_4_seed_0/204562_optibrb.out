@@ -1,0 +1,49 @@
+=== DAS5 launch (protocol=bracha) ===
+Job ID      : 204562
+Run dir     : /var/scratch/dcciacu/OptiBRB/das5_runs/204562
+N           : 13  F=4
+Byz nodes   : [1 2 3 4]  type=none
+Rate        : desired=65000 msg/s total → 0.2000 ms/msg per client
+Config      : max_epochs=30 seed=0 window=20 drift=false bootstrapping_threshold=5 recovery_timeout_ms=5000 trigger_threshold=650000 delay_ms=0
+Controller  : node008 (batch host, no replica/client)
+Replicas    : node009 node010 node011 node012 node013 node014 node015 node016 node017 node018 node019 node020 node021
+Clients     : node023 node030 node031 node032 node034 node035 node036 node037 node059 node060 node061 node062 node063
+
+[Timing] Script completed in 2.841s
+
+  [replica] node-0 (none) → node009 (srun_pid=216551)
+  [replica] node-1 (none) → node010 (srun_pid=216554)
+  [replica] node-2 (none) → node011 (srun_pid=216558)
+  [replica] node-3 (none) → node012 (srun_pid=216566)
+  [replica] node-4 (none) → node013 (srun_pid=216576)
+  [replica] node-5 (none) → node014 (srun_pid=216582)
+  [replica] node-6 (none) → node015 (srun_pid=216590)
+  [replica] node-7 (none) → node016 (srun_pid=216598)
+  [replica] node-8 (none) → node017 (srun_pid=216608)
+  [replica] node-9 (none) → node018 (srun_pid=216614)
+  [replica] node-10 (none) → node019 (srun_pid=216622)
+  [replica] node-11 (none) → node020 (srun_pid=216630)
+  [replica] node-12 (none) → node021 (srun_pid=216638)
+  [client]  client-0 → node023
+  [client]  client-1 → node030
+  [client]  client-2 → node031
+  [client]  client-3 → node032
+  [client]  client-4 → node034
+  [client]  client-5 → node035
+  [client]  client-6 → node036
+  [client]  client-7 → node037
+  [client]  client-8 → node059
+  [client]  client-9 → node060
+  [client]  client-10 → node061
+  [client]  client-11 → node062
+  [client]  client-12 → node063
+
+All 26 processes launched (13 replicas + 13 clients); controller on node008.
+Run dir          : /var/scratch/dcciacu/OptiBRB/das5_runs/204562
+Tail replica logs: tail -f /var/scratch/dcciacu/OptiBRB/das5_runs/204562/logs/node-0.log
+Tail client logs : tail -f /var/scratch/dcciacu/OptiBRB/das5_runs/204562/logs/client-0.log
+Cancel job: scancel 204562
+
+bracha: no epoch controller. SLURM wall-clock will terminate the job.
+Logs: /var/scratch/dcciacu/OptiBRB/das5_runs/204562/logs
+slurmstepd-node008: error: *** JOB 204562 ON node008 CANCELLED AT 2026-07-13T00:46:39 DUE TO TIME LIMIT ***

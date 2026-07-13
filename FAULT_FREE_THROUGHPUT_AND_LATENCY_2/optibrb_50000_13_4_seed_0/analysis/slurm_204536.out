@@ -1,0 +1,50 @@
+[analysis] host=node023 job=204536
+[analysis] running: /var/scratch/dcciacu/OptiBRB/learning/.env/bin/python3 /var/scratch/dcciacu/OptiBRB/das5/analyze_results.py das5_runs/204535 --warmup-s 0
+
+========================================================================
+Run: das5_runs/204535
+Logs: das5_runs/204535/logs
+Replicas: 13  honest: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  excluded (faulty): []
+========================================================================
+
+## Delivery counts per replica
+  node-0  delivered 1012281
+  node-1  delivered 1102813
+  node-2  delivered 940942
+  node-3  delivered 1089704
+  node-4  delivered 944827
+  node-5  delivered 1103806
+  node-6  delivered 1017791
+  node-7  delivered 953129
+  node-8  delivered 955052
+  node-9  delivered 999240
+  node-10 delivered 924719
+  node-11 delivered 1000000
+  node-12 delivered 922955
+
+## Throughput
+  offered load:  49974.4 msg/s   (2999997 msgs sent in 60.0s window, first 0s trimmed)
+  THROUGHPUT:     2628.0 msg/s   (median across honest replicas: deliveries while the client was sending / send window)
+    per-replica min/max: 2261.0 / 5071.4 msg/s
+  message loss: 2077042 of 2999997 in-window sends were NEVER delivered on some replica — protocol failure, investigate
+
+## Saturation check (sent - delivered backlog over time)
+  representative replica: node-5
+  peak backlog (max undelivered):   2828412 msgs
+  backlog at last send:             2827621 msgs  (~56.6s of offered load)
+  backlog growth while sending:     +47592.64 msgs/s
+  verdict: SATURATED — the THROUGHPUT above is the system's sustained
+           capacity, below the offered load. Latency grows the longer
+           the run sends.
+
+## Latency
+  mode: end-to-end (client broadcast -> replica deliver)
+  client send timestamps found: 2999997
+  samples : 12967259
+  mean    :   83326.58 ms
+  p50     :   95637.56 ms
+  p90     :  130868.90 ms
+  p95     :  148004.01 ms
+  p99     :  155973.74 ms
+  min/max : 0.87 / 160416.16 ms
+

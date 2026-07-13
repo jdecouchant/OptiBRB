@@ -1,0 +1,50 @@
+[analysis] host=node023 job=204532
+[analysis] running: /var/scratch/dcciacu/OptiBRB/learning/.env/bin/python3 /var/scratch/dcciacu/OptiBRB/das5/analyze_results.py das5_runs/204531 --warmup-s 0
+
+========================================================================
+Run: das5_runs/204531
+Logs: das5_runs/204531/logs
+Replicas: 13  honest: [1, 2, 3, 5, 7, 9, 11, 12]  excluded (faulty): [0, 4, 6, 8, 10]
+========================================================================
+
+## Delivery counts per replica
+  node-0  delivered 636922  (excluded)
+  node-1  delivered 2606828
+  node-2  delivered 1452240
+  node-3  delivered 1469155
+  node-4  delivered 649401  (excluded)
+  node-5  delivered 1463831
+  node-6  delivered 901677  (excluded)
+  node-7  delivered 2041013
+  node-8  delivered 986738  (excluded)
+  node-9  delivered 2524742
+  node-10 delivered 1122803  (excluded)
+  node-11 delivered 2472437
+  node-12 delivered 2124205
+
+## Throughput
+  offered load:  44972.6 msg/s   (2699892 msgs sent in 60.0s window, first 0s trimmed)
+  THROUGHPUT:      422.0 msg/s   (median across honest replicas: deliveries while the client was sending / send window)
+    per-replica min/max: 258.7 / 696.0 msg/s
+  message loss: 1247652 of 2699892 in-window sends were NEVER delivered on some replica — protocol failure, investigate
+
+## Saturation check (sent - delivered backlog over time)
+  representative replica: node-1
+  peak backlog (max undelivered):   2658110 msgs
+  backlog at last send:             2657263 msgs  (~59.1s of offered load)
+  backlog growth while sending:     +44635.82 msgs/s
+  verdict: SATURATED — the THROUGHPUT above is the system's sustained
+           capacity, below the offered load. Latency grows the longer
+           the run sends.
+
+## Latency
+  mode: end-to-end (client broadcast -> replica deliver)
+  client send timestamps found: 2699892
+  samples : 16154451
+  mean    :  118969.37 ms
+  p50     :  117194.18 ms
+  p90     :  144461.46 ms
+  p95     :  146208.92 ms
+  p99     :  147909.03 ms
+  min/max : 0.36 / 150123.18 ms
+
