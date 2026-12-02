@@ -1,10 +1,16 @@
 #ifndef RECV_CHUNK_KB
 #define RECV_CHUNK_KB 64
 #endif
+#include <cstdio>
 #include <cstdlib>
 
 // Wire-size limits for every PeerNetwork (replicas and clients).
 constexpr size_t MAX_RECV_BUFF_BYTES = 256 * 1024;
+
+static int env_int(const char* name, int fallback) {
+    const char* v = std::getenv(name);
+    return (v && *v) ? std::atoi(v) : fallback;
+}
 constexpr size_t MAX_MSG_BYTES = 128 * 1024;
 static_assert(MAX_MSG_BYTES < MAX_RECV_BUFF_BYTES,
               "a message must fit in the receive buffer or its connection stalls");
@@ -125,8 +131,21 @@ int main(int argc, char *argv[]) {
 
     PeerNet::Config pconfig;
     pconfig.id_mode(PeerNet::IdentityMode::ADDR_BASED);
-    pconfig.nworker(1);                          // I/O on multiple threads (default: 1)
-    pconfig.recv_chunk_size(RECV_CHUNK_KB * 1024);          // bytes per recv() (default: 4 KB)
+    // Network tuning, overridable per run (defaults: today's settings).
+    //   OPTIBRB_NWORKER        Salticidae I/O worker threads (default 1)
+    //   OPTIBRB_RECV_CHUNK_KB  bytes per recv() call, in KB (default RECV_CHUNK_KB).
+    //                          Salticidae zero-fills this much per call.
+    const int nworker = env_int("OPTIBRB_NWORKER", 1);
+    const int recv_chunk_kb = env_int("OPTIBRB_RECV_CHUNK_KB", RECV_CHUNK_KB);
+    if (nworker < 1 || recv_chunk_kb < 1 || size_t(recv_chunk_kb) * 1024 > MAX_RECV_BUFF_BYTES) {
+        std::fprintf(stderr, "invalid OPTIBRB_NWORKER=%d or OPTIBRB_RECV_CHUNK_KB=%d\n",
+                     nworker, recv_chunk_kb);
+        return 1;
+    }
+    std::fprintf(stderr, "[NETCFG] nworker=%d recv_chunk_kb=%d max_msg_bytes=%zu max_recv_buff_bytes=%zu\n",
+                 nworker, recv_chunk_kb, MAX_MSG_BYTES, MAX_RECV_BUFF_BYTES);
+    pconfig.nworker(nworker);                    // I/O on multiple threads (default: 1)
+    pconfig.recv_chunk_size(size_t(recv_chunk_kb) * 1024);  // bytes per recv() (default: 4 KB)
     pconfig.max_recv_buff_size(MAX_RECV_BUFF_BYTES);  // per-conn recv buffer (default: 4 KB)
     // Salticidae drops the connection on any message above max_msg_size
     // (default 1 KB, silently: warnings are compiled out). It also stops
