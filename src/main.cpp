@@ -2,6 +2,17 @@
 #define RECV_CHUNK_KB 64
 #endif
 #include <cstdlib>
+
+// Wire-size limits for every PeerNetwork (replicas and clients).
+constexpr size_t MAX_RECV_BUFF_BYTES = 256 * 1024;
+constexpr size_t MAX_MSG_BYTES = 128 * 1024;
+static_assert(MAX_MSG_BYTES < MAX_RECV_BUFF_BYTES,
+              "a message must fit in the receive buffer or its connection stalls");
+#if defined(PAYLOAD_BYTES)
+// Headroom for sender, broadcast id, committees and framing around the payload.
+static_assert(PAYLOAD_BYTES + 4096 <= MAX_MSG_BYTES,
+              "PAYLOAD_BYTES does not fit in MAX_MSG_BYTES: raise both limits");
+#endif
 #include <optional>
 #include <sstream>
 #include <string>
@@ -116,7 +127,12 @@ int main(int argc, char *argv[]) {
     pconfig.id_mode(PeerNet::IdentityMode::ADDR_BASED);
     pconfig.nworker(1);                          // I/O on multiple threads (default: 1)
     pconfig.recv_chunk_size(RECV_CHUNK_KB * 1024);          // bytes per recv() (default: 4 KB)
-    pconfig.max_recv_buff_size(256 * 1024);      // per-conn recv buffer (default: 4 KB)
+    pconfig.max_recv_buff_size(MAX_RECV_BUFF_BYTES);  // per-conn recv buffer (default: 4 KB)
+    // Salticidae drops the connection on any message above max_msg_size
+    // (default 1 KB, silently: warnings are compiled out). It also stops
+    // reading once the receive buffer reaches max_recv_buff_size, so a
+    // message larger than the buffer could never complete: keep it below.
+    pconfig.max_msg_size(MAX_MSG_BYTES);
     pconfig.burst_size(10000);                   // msgs/tick before yielding (default: 1000)
 
     switch (mode) {
