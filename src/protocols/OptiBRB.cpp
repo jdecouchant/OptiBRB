@@ -3,6 +3,8 @@
 #include "hotstuff/liveness.h"
 #include "quill/LogMacros.h"
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -35,6 +37,122 @@ void OptiBRB::register_handlers() {
     // Setup for consensus.
     this->pnet.reg_handler(
         salticidae::generic_bind(&OptiBRB::handle_report, this, _1, _2));
+    this->pnet.reg_handler(
+        salticidae::generic_bind(&OptiBRB::handle_probe, this, _1, _2));
+}
+
+// ---------------------------------------------------------------------------
+// Processing-time recovery timers (OPTIBRB_LAG_TIMER=1).
+//
+// A recovery timeout should measure how long the committee takes to answer,
+// not how long answers sit in this replica's own queues. Every replica sends a
+// PROBE carrying its wall-clock send time to every peer every PROBE_PERIOD.
+// Probes travel through the same TCP connections and the same inbound queue
+// as protocol messages, so when this replica handles a probe sent at time ts,
+// it has already handled everything that peer sent before ts (FIFO links).
+// The processing clock P is the median over peers of the newest probe
+// timestamp handled (robust to f < n/2 lying or silent peers), and it is
+// monotone. A timer armed when P = p0 fires once P >= p0 + timeout. Without
+// queueing P tracks wall-clock time and behaviour is unchanged; when the
+// replica is behind, its timers advance only as fast as it works through its
+// backlog.
+// Default (flag unset): timers use steady_clock exactly as before. Probes are
+// also sent when only OPTIBRB_LAG_LOG_DIR is set, to measure lag without
+// changing behaviour.
+// ---------------------------------------------------------------------------
+static int64_t wall_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+static int64_t steady_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void OptiBRB::setup_lag_timer() {
+    const char* lt = std::getenv("OPTIBRB_LAG_TIMER");
+    lag_timer_ = lt && std::string(lt) == "1";
+    const char* dir = std::getenv("OPTIBRB_LAG_LOG_DIR");
+    const bool log_lag = dir && *dir;
+    probes_enabled_ = lag_timer_ || log_lag;
+    probe_latest_us_.assign(nodes_names.size(), 0);
+    timer_clock_us_ = lag_timer_ ? wall_us() : steady_us();
+    LOG_INFO(this->logger, "[LAG_TIMER] {} lag_timer={} probes={}", this->id, lag_timer_, probes_enabled_);
+    if (!probes_enabled_) return;
+
+    probe_timer_ = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
+        MsgProbe probe(static_cast<uint16_t>(this->id_int), wall_us());
+        // Direct send: probes are a clock, not protocol traffic, so the
+        // Byzantine send wrappers (delay/drop/equivocate) are bypassed. A
+        // Byzantine peer may still lie about ts; the median absorbs f < n/2.
+        for (const auto& [name, pid] : this->name_to_peer) {
+            this->pnet.send_msg(probe, pid);
+        }
+        probe_timer_->add(PROBE_PERIOD_US / 1e6);
+    });
+    probe_timer_->add(PROBE_PERIOD_US / 1e6);
+
+    if (log_lag) {
+        const std::string path = std::string(dir) + "/" + this->id + "_lag.csv";
+        lag_log_ = std::fopen(path.c_str(), "w");
+        if (lag_log_) {
+            std::fprintf(lag_log_, "wall_ms,lag_ms,pending_timers,timeouts_fired,recoveries_entered,delivered\n");
+            lag_logger_ = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
+                const int64_t now = wall_us();
+                const int64_t lag = now - processing_clock_us(now);
+                std::fprintf(lag_log_, "%lld,%.1f,%zu,%llu,%llu,%llu\n",
+                             (long long)(now / 1000), lag / 1000.0, pending_timeouts.size(),
+                             (unsigned long long)timeouts_fired_,
+                             (unsigned long long)recoveries_entered_,
+                             (unsigned long long)delivered_count_);
+                std::fflush(lag_log_);
+                lag_logger_->add(1.0);
+            });
+            lag_logger_->add(1.0);
+        }
+    }
+}
+
+// Median over peers of the newest probe timestamp handled, plus one probe
+// period (a lag-free replica's newest probe is on average half a period old,
+// at most one), capped at wall-clock now. Peers not heard from yet count as
+// "now", so startup behaves like wall-clock time.
+int64_t OptiBRB::processing_clock_us(int64_t now) const {
+    std::array<int64_t, 64> v;
+    size_t k = 0;
+    for (size_t i = 0; i < probe_latest_us_.size(); ++i) {
+        if ((int)i == this->id_int) continue;
+        v[k++] = probe_latest_us_[i] ? probe_latest_us_[i] + PROBE_PERIOD_US : now;
+    }
+    if (k == 0) return now;
+    std::nth_element(v.begin(), v.begin() + k / 2, v.begin() + k);
+    return std::min(now, v[k / 2]);
+}
+
+void OptiBRB::update_timer_clock() {
+    if (!lag_timer_) {
+        timer_clock_us_ = steady_us();
+        return;
+    }
+    timer_clock_us_ = std::max(timer_clock_us_, processing_clock_us(wall_us()));
+}
+
+void OptiBRB::arm_timeout(std::string bid) {
+    // Wall-clock mode: read the clock now, exactly as before. Lag mode: the
+    // processing clock is refreshed on every probe and sweep (a few ms stale
+    // at most), cheaper than a median per message.
+    if (!lag_timer_) timer_clock_us_ = steady_us();
+    pending_timeouts.emplace_back(
+        timer_clock_us_ + static_cast<int64_t>(this->recovery_timeout_ms_) * 1000,
+        std::move(bid));
+}
+
+void OptiBRB::handle_probe(MsgProbe &&msg, const PeerNet::conn_t &) {
+    if (msg.sender_idx < probe_latest_us_.size()) {
+        auto& slot = probe_latest_us_[msg.sender_idx];
+        slot = std::max(slot, msg.ts_us);
+    }
+    if (lag_timer_) update_timer_clock();
 }
 
 OptiBRB::~OptiBRB() {
@@ -153,7 +271,8 @@ OptiBRB::OptiBRB(std::string &id,
     // RECOVERY_TIMEOUT_SWEEP_S seconds). The queue of timeouts contains the
     // broadcast id.
     this->timeout_sweeper = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
-        const auto now = std::chrono::steady_clock::now();
+        update_timer_clock();
+        const int64_t now = timer_clock_us_;
         while (!pending_timeouts.empty() && pending_timeouts.front().first <= now) {
             const std::string bid = std::move(pending_timeouts.front().second);
             pending_timeouts.pop_front();
@@ -164,6 +283,7 @@ OptiBRB::OptiBRB(std::string &id,
             // would just re-broadcast a duplicate set of RECOVER messages.
             if (recovery_enabled.count(bid)) continue;
 
+            ++timeouts_fired_;
             handle_timeout(bid);
         }
         this->timeout_sweeper->add(this->recovery_timeout_sweep_s_);
@@ -172,6 +292,7 @@ OptiBRB::OptiBRB(std::string &id,
     // start. It's guaranteed that in that first period there are not going to
     // be any timeouts.
     this->timeout_sweeper->add(this->recovery_timeout_ms_ / 1000.0);
+    setup_lag_timer();
 
     auto shutdown = [&](int) { pec.stop(); };
     salticidae::SigEvent ev_sigint(pec, shutdown);
@@ -297,9 +418,7 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     // If this is the first message, then start the timer.
     auto [first_received_message_it, was_first_message] = this->first_received_message_per_bid.try_emplace(broadcast_id, true);
     if (was_first_message) {
-        pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(this->recovery_timeout_ms_),
-            std::move(msg.payload.broadcast_id));
+        arm_timeout(std::move(msg.payload.broadcast_id));
     }
 }
 
@@ -454,9 +573,7 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
     // If this was the first message received given this broadcast id, then set
     // the timer for that broadcast id.
     if (was_first_message) {
-        pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(this->recovery_timeout_ms_),
-            bid);
+        arm_timeout(bid);
     }
 }
 
@@ -567,9 +684,7 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
     // If this was the first message received given this broadcast id, then set
     // the timer for that broadcast id.
     if (was_first_message) {
-        pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(this->recovery_timeout_ms_),
-            bid);
+        arm_timeout(bid);
     }
 }
 
@@ -744,9 +859,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
     // If this was the first message received given this broadcast id, then set
     // the timer for that broadcast id.
     if (was_first_message) {
-        pending_timeouts.emplace_back(
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(this->recovery_timeout_ms_),
-            broadcast_id);
+        arm_timeout(broadcast_id);
     }
 }
 
@@ -848,6 +961,7 @@ void OptiBRB::handle_recover(MsgRecover &&msg, const PeerNet::conn_t &conn) {
 }
 
 void OptiBRB::enter_recovery(const std::string& broadcast_id) {
+    ++recoveries_entered_;
     // Single entry point into recovery. Before this existed, the duties below
     // were scattered across handle_timeout/handle_recover behind gates that
     // were read before recovery was enabled, so a process whose delivery beat

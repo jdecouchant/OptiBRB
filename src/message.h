@@ -20,6 +20,7 @@ static const uint8_t msg_send_with_tag_opcode = 0x08;
 static const uint8_t msg_recover_opcode_DEPRECATED = 0x0A;
 static const uint8_t msg_recover_opcode = 0x0B;
 static const uint8_t msg_report_opcode = 0x0C;
+static const uint8_t msg_probe_opcode = 0x0D;
 
 enum class SendTag : uint8_t {
   OPTIMISTIC = 0,
@@ -380,6 +381,26 @@ struct MsgReport {
     s >> len;
     len = letoh(len);
     observation = std::string((const char *)s.get_data_inplace(len), len);
+  }
+};
+
+// Processing-clock probe (OPTIBRB_LAG_TIMER): sender index + wall-clock send
+// time in microseconds. 10 bytes on the wire plus the salticidae header.
+struct MsgProbe {
+  static const uint8_t opcode = msg_probe_opcode;
+  DataStream serialized;
+  uint16_t sender_idx;
+  int64_t ts_us;
+
+  MsgProbe(uint16_t sender_idx, int64_t ts_us) : sender_idx(sender_idx), ts_us(ts_us) {
+    serialized << htole(sender_idx) << htole((uint64_t)ts_us);
+  }
+
+  MsgProbe(DataStream &&s) {
+    uint64_t t;
+    s >> sender_idx >> t;
+    sender_idx = letoh(sender_idx);
+    ts_us = (int64_t)letoh(t);
   }
 };
 

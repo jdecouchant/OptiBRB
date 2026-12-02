@@ -1,6 +1,7 @@
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstddef>
 #include <deque>
 #include <functional>
@@ -166,7 +167,24 @@ private:
     int recovery_timeout_ms_;
     double recovery_timeout_sweep_s_;
 
-    std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> pending_timeouts;
+    // (deadline in microseconds of timer_clock_us_'s domain, bid)
+    std::deque<std::pair<int64_t, std::string>> pending_timeouts;
+    // Processing-time timers (see OptiBRB.cpp, OPTIBRB_LAG_TIMER).
+    static constexpr int64_t PROBE_PERIOD_US = 50000;
+    bool lag_timer_ = false;
+    bool probes_enabled_ = false;
+    int64_t timer_clock_us_ = 0;
+    std::vector<int64_t> probe_latest_us_;
+    std::unique_ptr<salticidae::TimerEvent> probe_timer_;
+    std::unique_ptr<salticidae::TimerEvent> lag_logger_;
+    FILE* lag_log_ = nullptr;
+    uint64_t timeouts_fired_ = 0;
+    uint64_t recoveries_entered_ = 0;
+    void setup_lag_timer();
+    int64_t processing_clock_us(int64_t now) const;
+    void update_timer_clock();
+    void arm_timeout(std::string bid);
+    void handle_probe(MsgProbe &&msg, const PeerNet::conn_t &conn);
     std::unique_ptr<salticidae::TimerEvent> timeout_sweeper;
     std::vector<std::unique_ptr<salticidae::TimerEvent>> flush_timers;
 
