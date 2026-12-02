@@ -318,6 +318,7 @@ for i in $(seq 0 $((N-1))); do
         CLIENT_PEERS="$CLIENT_PEERS ${CLIENT_NAMES[$j]},${CLIENT_ADDRS[$j]}:${CLIENT_PORTS[$j]}"
     done
 
+    : > "$OUT_DIR/$NAME.log"   # create now: the backgrounded redirect below opens it asynchronously
     srun \
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
         --cpus-per-task="$REPLICA_CPUS" --mem="$REPLICA_MEM" \
@@ -369,6 +370,7 @@ for i in $(seq 0 $((N-1))); do
         REPLICA_PEERS="$REPLICA_PEERS ${REPLICA_NAMES[$j]},${REPLICA_ADDRS[$j]}:${REPLICA_PORTS[$j]}"
     done
 
+    : > "$OUT_DIR/$NAME.log"   # create now: the backgrounded redirect below opens it asynchronously
     srun \
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
         --cpus-per-task=1 --mem=1G \
@@ -378,6 +380,7 @@ for i in $(seq 0 $((N-1))); do
         "$F" "$NUM_MESSAGES" "$CLIENT_COMMITTEE_ARG" "$CLIENT_SEND_DURATION" \
         "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" 0 "$RECOVERY_TIMEOUT_MS" "$N" $REPLICA_PEERS \
         > "$OUT_DIR/$NAME.log" 2>&1 &
+    CLIENT_SRUN_PIDS[$i]=$!
 
     echo "  [client]  $NAME → $HOST:${CLIENT_PORTS[$i]}"
 done
@@ -400,8 +403,25 @@ echo ""
 #          terminates the job. All latency/throughput data is in the logs.
 # ---------------------------------------------------------------------------
 if (( RUN_S > 0 )); then
-    for f in "$LOCAL_LOG_DIR"/*.log; do ln -sf "$f" "$LOG_DIR/$(basename "$f")"; done
+    # Link by name, not by glob: a glob taken right after launching can miss
+    # logs whose files did not exist yet (the last client's, in most runs).
+    for name in "${REPLICA_NAMES[@]}" "${CLIENT_NAMES[@]}"; do
+        ln -sf "$LOCAL_LOG_DIR/$name.log" "$LOG_DIR/$name.log"
+    done
 fi
+
+# Stop clients first and give replicas DRAIN_S seconds to deliver what is in
+# flight, so "message loss" in the analysis means messages that were never
+# delivered, not the backlog at the moment everything was killed. Throughput
+# only counts deliveries while clients were sending, so it is unaffected.
+DRAIN_S="${OPTIBRB_DRAIN_S:-10}"
+stop_with_drain() {
+    echo "[launch] stopping clients, draining replicas for ${DRAIN_S}s"
+    kill "${CLIENT_SRUN_PIDS[@]}" 2>/dev/null || true
+    sleep "$DRAIN_S"
+    kill $(jobs -p) 2>/dev/null || true
+    wait 2>/dev/null || true
+}
 
 if (( RUN_S > 0 )); then
     # Health snapshot for the sweep (which cannot read this node's /local).
@@ -425,9 +445,8 @@ if (( RUN_S > 0 )); then
             break
         fi
     done
-    echo "[launch] run length ${RUN_S}s reached: stopping processes"
-    kill $(jobs -p) 2>/dev/null || true
-    wait 2>/dev/null || true
+    echo "[launch] run length ${RUN_S}s reached"
+    stop_with_drain
     # Analyze here, on the local logs, then keep only small artifacts on NFS.
     mkdir -p "$RUN_DIR/analysis" "$RUN_DIR/net"
     PY="$ROOT/learning/.env/bin/python3"; [ -x "$PY" ] || PY=python3
@@ -459,9 +478,8 @@ elif [ "$PROTOCOL" = "optibrb" ]; then
         "$SWITCH_EPOCH" "$SWITCHED_BYZ_TYPE" "${BYZANTINE_NODE_INDICES[*]}" \
         "$BOOTSTRAPPING_THRESHOLD"
 
-    # Controller finished — kill replicas and clients then let SLURM clean up.
-    kill $(jobs -p) 2>/dev/null || true
-    wait
+    # Controller finished — stop clients, drain, then replicas; SLURM cleans up.
+    stop_with_drain
 else
     echo "$PROTOCOL: no epoch controller. SLURM wall-clock will terminate the job."
     echo "Logs: $LOG_DIR"
