@@ -168,6 +168,21 @@ private:
 
     std::deque<std::pair<std::chrono::steady_clock::time_point, std::string>> pending_timeouts;
     std::unique_ptr<salticidae::TimerEvent> timeout_sweeper;
+
+    // build_v5 conflict-triggered recovery (OPTIBRB_CONFLICT_RECOVERY=1): the
+    // first content hash seen per undelivered bid (SEND/ECHO/Q-ECHO/READY).
+    // A second, different content proves equivocation, so the bid enters
+    // recovery at once instead of waiting for the recovery timeout. Entering
+    // recovery early is as safe as entering it on timeout (the timeout value
+    // is arbitrary under asynchrony). Recovery is started from a 0-delay timer
+    // so no handler's iterators are invalidated by enter_recovery's cascade.
+    bool conflict_recovery_ = false;
+    std::unordered_map<std::string, uint64_t> first_content_hash_;
+    std::vector<std::string> conflict_queue_;
+    bool conflict_timer_armed_ = false;
+    std::unique_ptr<salticidae::TimerEvent> conflict_timer_;
+    uint64_t conflict_triggers_ = 0;
+    void note_content(const std::string& bid, const std::string& message);
     std::vector<std::unique_ptr<salticidae::TimerEvent>> flush_timers;
 
     // Single persistent epoch worker: finish_epoch() enqueues a snapshot at

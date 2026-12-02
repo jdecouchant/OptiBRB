@@ -149,6 +149,20 @@ OptiBRB::OptiBRB(std::string &id,
         consensus->start(replicas, false);
     }
 
+    if (const char* e = std::getenv("OPTIBRB_CONFLICT_RECOVERY"); e && e[0] == '1') {
+        conflict_recovery_ = true;
+        LOG_INFO(this->logger, "[CONFLICT_RECOVERY] enabled");
+    }
+    this->conflict_timer_ = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent &) {
+        conflict_timer_armed_ = false;
+        std::vector<std::string> q;
+        q.swap(conflict_queue_);
+        for (const auto& bid : q) {
+            // handle_timeout re-checks delivered / already-in-recovery.
+            handle_timeout(bid);
+        }
+    });
+
     // We regularly check the queue of timeouts (i.e., every
     // RECOVERY_TIMEOUT_SWEEP_S seconds). The queue of timeouts contains the
     // broadcast id.
@@ -245,6 +259,7 @@ void OptiBRB::handle_send(MsgSendWithTag &&msg, const PeerNet::conn_t &conn) {
     if (delivered_payload_by_bid.count(broadcast_id)) {
         return;
     }
+    if (conflict_recovery_) note_content(broadcast_id, msg.payload.message);
 
     // Other SEND messages with an already seen broadcast id should be ignored.
     // They are likely coming from a byzantine process. Single hash lookup
@@ -327,6 +342,8 @@ void OptiBRB::handle_echo(MsgEcho &&msg, const PeerNet::conn_t &conn) {
         }
         return;
     }
+
+    if (conflict_recovery_) note_content(broadcast_id, msg.payload.message);
 
     // Defer processing messages that came from processes outside of S_SEND if current process is not in recovery mode.
     const bool sender_is_in_S_SEND = isProcessInCommittee(msg.payload.committees.s_send_opt, nodes_names_to_int[msg.sender]);
@@ -485,6 +502,8 @@ void OptiBRB::handle_q_echo(MsgQEcho &&msg, const PeerNet::conn_t &conn) {
         return;
     }
 
+    if (conflict_recovery_) note_content(msg.payload.broadcast_id, msg.payload.message);
+
     // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
     // Q-ECHO. After this point, use std::get<...>(q_echos_it->first) instead of
     // msg.payload.{broadcast_id,sender,message} (which are moved-from / empty).
@@ -597,6 +616,8 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
         }
         return;
     }
+
+    if (conflict_recovery_) note_content(msg.payload.broadcast_id, msg.payload.message);
 
     // Move msg.payload's strings into the MsgKey to avoid 3 string copies per
     // READY (these are the densest type — n^2 per delivered bid). After this
@@ -1526,7 +1547,26 @@ void OptiBRB::epoch_worker_loop() {
     }
 }
 
+void OptiBRB::note_content(const std::string& bid, const std::string& message) {
+    const uint64_t h = obs_content_hash(message);
+    auto [it, fresh] = first_content_hash_.try_emplace(bid, h);
+    // 0 marks "already triggered" (obs_content_hash never returns 0).
+    if (fresh || it->second == 0 || it->second == h) return;
+    // Conflicting content for an undelivered bid: equivocation. Trigger once.
+    it->second = 0;
+    if (recovery_enabled.count(bid)) return;
+    ++conflict_triggers_;
+    if (conflict_triggers_ <= 5 || conflict_triggers_ % 10000 == 0)
+        LOG_INFO(this->logger, "[CONFLICT_RECOVERY] bid={} triggers={}", bid, conflict_triggers_);
+    conflict_queue_.push_back(bid);
+    if (!conflict_timer_armed_) {
+        conflict_timer_armed_ = true;
+        conflict_timer_->add(0.0);
+    }
+}
+
 void OptiBRB::release_bid_protocol_state(const std::string& bid) {
+    first_content_hash_.erase(bid);
     if (auto it = bid_to_echo_keys.find(bid); it != bid_to_echo_keys.end()) {
         for (const auto* entry : it->second) {
             received_echos.erase(entry->first);
