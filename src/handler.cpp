@@ -30,6 +30,7 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
     this->trigger_threshold = trigger_threshold;
     this->send_delay_ms = send_delay_ms;
     this->slow_delay_ms = slow_delay_ms;
+    this->byz_probability = g_byz_probability;
 
     this->pnet.start();
     const std::string full_address = this->address + ":" + std::to_string(this->port);
@@ -110,6 +111,8 @@ void Handler::log_send_self_recover(const std::string& tag, const std::string& b
 }
 
 void Handler::print_msg_load(int epoch) {
+	if (Payload::compact_committees)
+		LOG_INFO(logger, "[POOL_MISS] {} epoch {} misses={}", id, epoch, PoolStore::instance().misses());
 	LOG_INFO(logger, "[MSG_LOAD] {} epoch {} send={} echo={} q_echo={} ready={} recover={} total={}",
 	         id, epoch,
 	         recv_msg_counts[RECV_SEND], recv_msg_counts[RECV_ECHO],

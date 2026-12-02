@@ -208,9 +208,10 @@ OptiBRB::OptiBRB(std::string &id,
         try {
             ByzantineType new_type = parse_byzantine_type(new_type_str);
             this->byzantine_type = new_type;
-            if (new_type == ByzantineType::SLOW) {
+            if (new_type == ByzantineType::SLOW || new_type == ByzantineType::PDELAY) {
                 this->slow_delay_ms = parse_slow_delay_ms(new_type_str);
             }
+            this->byz_probability = parse_byz_probability(new_type_str);
             ::remove(switch_file.c_str());
         } catch (const std::invalid_argument& e) {
             LOG_WARNING(this->logger, "[SIGUSR1] invalid type in {}: {}", switch_file, e.what());
@@ -718,7 +719,7 @@ void OptiBRB::handle_ready(MsgReady &&msg, const PeerNet::conn_t &conn) {
             LOG_INFO(this->logger, "[LATENCY] {} epoch {}: avg delivery latency = {:.2f} ms ({} messages)",
                      this->id, epoch, epoch_latency_sum_ / this->trigger_threshold, this->trigger_threshold);
             epoch_latency_sum_ = 0.0;
-            // print_msg_load(epoch);
+            print_msg_load(epoch);
 
             finish_epoch(epoch);
             try_trigger_consensus();
@@ -1068,6 +1069,36 @@ double computeIQR(std::vector<double> values) {
     return q3 - q1;
 }
 
+// Reporting attack: colluding reporters (OPTIBRB_REPORTING_LIES=1) are the
+// replicas listed in OPTIBRB_BYZ_NODES (e.g. "1,2,3,4"). They praise each
+// other and slander everyone else in the observations they share. Falls back
+// to the compile-time constant and the original node-1..3 set.
+static const std::unordered_set<std::string>& reporting_colluders() {
+    static const std::unordered_set<std::string> set = [] {
+        std::unordered_set<std::string> s;
+        const char* nodes = std::getenv("OPTIBRB_BYZ_NODES");
+        std::string list = nodes ? nodes : "1,2,3";
+        size_t pos = 0;
+        while (pos <= list.size()) {
+            const size_t comma = list.find(',', pos);
+            const std::string tok = list.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+            if (!tok.empty()) s.insert("node-" + tok);
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+        return s;
+    }();
+    return set;
+}
+
+static bool reporting_lies_enabled() {
+    static const bool on = [] {
+        const char* e = std::getenv("OPTIBRB_REPORTING_LIES");
+        return constants::BYZANTINE_OBSERVATION_LIES || (e && std::string(e) == "1");
+    }();
+    return on;
+}
+
 void OptiBRB::print_epoch_observations_byzantine_lies(const int epoch) {
     for (const auto &target : nodes_names) {
         if (target == this->id)
@@ -1079,7 +1110,7 @@ void OptiBRB::print_epoch_observations_byzantine_lies(const int epoch) {
             avg_ready_latency, echo_jitter, q_echo_jitter, ready_jitter, wrong_content;
 
         // Very good observations for the byzantine processes
-        if (target == "node-1" || target == "node-2" || target == "node-3") {
+        if (reporting_colluders().count(target)) {
             echo_expected = "100";
             echo_actual = "100";
             q_echo_expected = "100";
@@ -1143,7 +1174,7 @@ void OptiBRB::print_epoch_observations(
     const std::vector<std::string>& bids,
     const std::unordered_map<std::string, BroadcastIdObservation>& observations,
     const std::unordered_set<std::string>& recovery_triggered) {
-    if (constants::BYZANTINE_OBSERVATION_LIES && (this->id == "node-1" || this->id == "node-2" || this->id == "node-3")) {
+    if (reporting_lies_enabled() && reporting_colluders().count(this->id)) {
         print_epoch_observations_byzantine_lies(epoch);
         return;
     }

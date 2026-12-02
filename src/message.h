@@ -4,6 +4,7 @@
 #include "salticidae/stream.h"
 #include "salticidae/type.h"
 #include <cstdint>
+#include "pool_store.h"
 #include <functional>
 
 using salticidae::DataStream;
@@ -47,6 +48,16 @@ struct CommitteeInfo {
   uint64_t s_echo_rec   = 0;
   uint64_t s_q_echo_opt = 0;
   uint64_t s_q_echo_rec = 0;
+
+  // Compact mode: reference into the sending client's published pool.
+  // Not part of equality/ordering/hash: two references that resolve to the
+  // same bitmaps name the same committee.
+  // pool_epoch == NO_POOL_REF: no committee (e.g. RECOVER payloads, which
+  // carry only a broadcast id); receivers then leave the bitmaps at zero,
+  // exactly as the bitmap encoding transmitted them.
+  static constexpr uint16_t NO_POOL_REF = 0xFFFF;
+  uint16_t pool_epoch = NO_POOL_REF;
+  uint16_t pool_idx   = 0;
 
   void serialize(DataStream &s) const {
     s << htole(s_send_opt) << htole(s_send_rec)
@@ -105,6 +116,11 @@ struct Payload {
   // serialize/deserialize.
   inline static bool include_committees = true;
 
+  // Compact committees (OPTIBRB_COMPACT_COMMITTEES=1, see pool_store.h):
+  // put the 4-byte (epoch, index) reference on the wire instead of the six
+  // bitmaps, and resolve it on receipt. Symmetric across all processes.
+  inline static bool compact_committees = false;
+
   Payload() {};
 
   Payload(const std::string &sender, const std::string &message)
@@ -124,7 +140,11 @@ struct Payload {
     s << htole((uint32_t)broadcast_id.length());
     s << broadcast_id;
     if (include_committees) {
-      committees.serialize(s);
+      if (compact_committees) {
+        s << htole(committees.pool_epoch) << htole(committees.pool_idx);
+      } else {
+        committees.serialize(s);
+      }
     }
   }
 
@@ -143,7 +163,23 @@ struct Payload {
     broadcast_id = std::string((const char *)s.get_data_inplace(len), len);
 
     if (include_committees) {
-      committees.deserialize(s);
+      if (compact_committees) {
+        uint16_t epoch, idx;
+        s >> epoch >> idx;
+        epoch = letoh(epoch);
+        idx = letoh(idx);
+        PoolEntry e{};
+        if (epoch != CommitteeInfo::NO_POOL_REF &&
+            PoolStore::instance().resolve(PoolStore::client_index(sender), epoch, idx, e)) {
+          committees.s_send_opt   = e.send_opt;  committees.s_send_rec   = e.send_rec;
+          committees.s_echo_opt   = e.echo_opt;  committees.s_echo_rec   = e.echo_rec;
+          committees.s_q_echo_opt = e.qecho_opt; committees.s_q_echo_rec = e.qecho_rec;
+        }
+        committees.pool_epoch = epoch;
+        committees.pool_idx = idx;
+      } else {
+        committees.deserialize(s);
+      }
     }
   }
 

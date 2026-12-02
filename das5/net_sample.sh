@@ -32,10 +32,27 @@ sample
 ( while sleep "$INTERVAL_S"; do sample; done ) &
 SAMPLER_PID=$!
 
-"$@"
-RC=$?
+# Optional per-thread CPU sampling of this user's processes on the host
+# (CPU_SAMPLE=1): top in batch/thread mode, one snapshot every INTERVAL_S.
+TOP_PID=""
+if [ "${CPU_SAMPLE:-0}" = "1" ]; then
+    top -b -H -d "$INTERVAL_S" -u "$USER" -w 200 2>/dev/null \
+        | awk '/^top -/ {print; next} $9+0 >= 5 {print}' > "${OUT%_net.csv}_top.txt" &
+    TOP_PID=$!
+fi
 
-kill "$SAMPLER_PID" 2>/dev/null || true
+# Run CMD as a child and forward SIGUSR1 (the controller's adaptive byz
+# switch, sent to the srun task = this wrapper) to it. Without the trap bash
+# dies on SIGUSR1, the srun step ends and the replica is killed (2026-12-02).
+"$@" &
+CHILD=$!
+trap 'kill -USR1 "$CHILD" 2>/dev/null' USR1
+while true; do
+    wait "$CHILD"; RC=$?
+    kill -0 "$CHILD" 2>/dev/null || break
+done
+
+kill "$SAMPLER_PID" $TOP_PID 2>/dev/null || true
 wait "$SAMPLER_PID" 2>/dev/null || true
 sample
 exit "$RC"

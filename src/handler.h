@@ -116,7 +116,7 @@ class Handler {
 		auto timer = std::make_unique<salticidae::TimerEvent>(
 		    pec, [](salticidae::TimerEvent&) {});
 		auto* raw = timer.get();
-		pending_send_timers.push_back(std::move(timer));
+		pending_send_timers.emplace(raw, std::move(timer));
 
 		raw->set_callback([this, msg_copy, pid, msg_type, payload_message,
 		                   payload_broadcast_id, peer_name, raw](salticidae::TimerEvent&) {
@@ -127,9 +127,10 @@ class Handler {
 			else
 				LOG_DEBUG(this->logger, "{} <{}, \"{}\", bid={}> to {}",
 				          constants::log::FAIL_LOG, msg_type, payload_message, payload_broadcast_id, peer_name);
-			auto& v = this->pending_send_timers;
-			v.erase(std::remove_if(v.begin(), v.end(),
-			    [raw](const auto& p) { return p.get() == raw; }), v.end());
+			// O(1) removal: with tens of thousands of in-flight delayed sends
+			// (slow/pdelay attackers) the former vector scan was quadratic and
+			// made the attacker far slower than its configured delay.
+			this->pending_send_timers.erase(raw);
 		});
 		raw->add(delay_ms / 1000.0);
 	}
@@ -162,7 +163,7 @@ class Handler {
 	// ByzantineType::SLOW nodes (derived from the "slow:NNN" CLI argument).
 	int send_delay_ms = 0;
 	int slow_delay_ms = 0;
-	std::vector<std::unique_ptr<salticidae::TimerEvent>> pending_send_timers;
+	std::unordered_map<salticidae::TimerEvent*, std::unique_ptr<salticidae::TimerEvent>> pending_send_timers;
 
 	salticidae::EventContext pec;
 	PeerNet pnet;
@@ -171,6 +172,10 @@ class Handler {
 
 	std::mt19937 gen{std::random_device{}()};
     std::bernoulli_distribution dist{0.5};
+    std::uniform_real_distribution<double> unif{0.0, 1.0};
+  public:
+    double byz_probability = 0.0;   // P of pdelay/pomit, set from argv[3]
+  protected:
 	const std::string malicious_message = constants::MALICIOUS_MESSAGE;
 
 	// Per-type counters of protocol messages received over the network.
@@ -253,6 +258,19 @@ class Handler {
 
             case ByzantineType::SLOW:
                 schedule_delayed_send(message, pid, msg_type, payload_message, payload_broadcast_id, peer_name, slow_delay_ms);
+                break;
+
+            case ByzantineType::PDELAY:
+                schedule_delayed_send(message, pid, msg_type, payload_message, payload_broadcast_id, peer_name,
+                                      unif(gen) < byz_probability ? slow_delay_ms : send_delay_ms);
+                break;
+
+            case ByzantineType::POMIT:
+                if (unif(gen) < byz_probability) {
+                    LOG_DEBUG(this->logger, "[POMIT] Dropped <{}, bid={}> to {}", msg_type, payload_broadcast_id, peer_name);
+                } else {
+                    schedule_delayed_send(message, pid, msg_type, payload_message, payload_broadcast_id, peer_name, send_delay_ms);
+                }
                 break;
 
             case ByzantineType::EQUIVOCATE:

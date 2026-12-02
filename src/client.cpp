@@ -197,6 +197,19 @@ void Client::startEpochLoop() {
                 PhasePool pool;
                 if (tryLoadCommitteePool(this->params.committee_dir, idx_str,
                                          constants::NUM_PHASE_COMMITTEES, pool)) {
+                    // Compact references: replicas resolve (epoch, idx) against
+                    // their own copy of this pool, so give them a grace period
+                    // to load it before the first broadcast references it
+                    // (in the protocol: switch only once the epoch's
+                    // generator inputs have been BRB-delivered).
+                    if (Payload::compact_committees) {
+                        static const int grace_ms = [] {
+                            const char* g = std::getenv("OPTIBRB_POOL_GRACE_MS");
+                            return g ? std::atoi(g) : 1000;
+                        }();
+                        for (int w = 0; w < grace_ms / 50 && !poll_stop_.load(std::memory_order_relaxed); ++w)
+                            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    }
                     {
                         std::lock_guard<std::mutex> lk(pool_mtx_);
                         pending_pool_ = std::make_unique<PhasePool>(std::move(pool));
@@ -287,7 +300,7 @@ void Client::startContinuousSend() {
 }
 
 bool Client::parsePhaseFile(const std::string& path, int m,
-                             std::vector<std::pair<uint64_t,uint64_t>>& out) {
+                             std::vector<std::pair<uint64_t,uint64_t>>& out, int* epoch) {
     std::ifstream f(path);
     if (!f.is_open()) return false;
 
@@ -307,6 +320,10 @@ bool Client::parsePhaseFile(const std::string& path, int m,
     }
 
     if ((int)all.size() < m) return false;
+    // Epoch e occupies lines [e*m, (e+1)*m); a partial epoch means the
+    // controller is still writing — retry later.
+    if (all.size() % m != 0) return false;
+    if (epoch) *epoch = (int)(all.size() / m) - 1;
     out.assign(all.end() - m, all.end());
     return true;
 }
@@ -314,9 +331,12 @@ bool Client::parsePhaseFile(const std::string& path, int m,
 bool Client::tryLoadCommitteePool(const std::string& dir, const std::string& idx,
                                    int m, PhasePool& out) {
     PhasePool tmp;
-    if (!parsePhaseFile(dir + "/send_p_"  + idx + ".txt", m, tmp.send))  return false;
-    if (!parsePhaseFile(dir + "/echo_p_"  + idx + ".txt", m, tmp.echo))  return false;
-    if (!parsePhaseFile(dir + "/qecho_p_" + idx + ".txt", m, tmp.qecho)) return false;
+    int es = -1, ee = -1, eq = -1;
+    if (!parsePhaseFile(dir + "/send_p_"  + idx + ".txt", m, tmp.send,  &es)) return false;
+    if (!parsePhaseFile(dir + "/echo_p_"  + idx + ".txt", m, tmp.echo,  &ee)) return false;
+    if (!parsePhaseFile(dir + "/qecho_p_" + idx + ".txt", m, tmp.qecho, &eq)) return false;
+    if (es != ee || es != eq) return false;  // caught mid-append; retry
+    tmp.epoch = es;
     out = std::move(tmp);
     return true;
 }
@@ -338,6 +358,9 @@ CommitteeInfo Client::sampleFromPool() {
     info.s_echo_rec   = committee_pool.echo[i_e].second;
     info.s_q_echo_opt = committee_pool.qecho[i_q].first;
     info.s_q_echo_rec = committee_pool.qecho[i_q].second;
+    // Compact reference: one index for all three phases (pools have equal size).
+    info.pool_epoch = (uint16_t)committee_pool.epoch;
+    info.pool_idx   = (uint16_t)i_s;
     return info;
 }
 
@@ -383,7 +406,14 @@ void Client::broadcastMessage(const CommitteeInfo& committee_info) {
     const int msg_num = broadcast_counter++;
     std::string broadcast_id = id + ":" + std::to_string(msg_num);
     LOG_INFO(logger, "[BROADCAST] bid={}", broadcast_id);
+#if defined(PAYLOAD_BYTES)
+    static const std::string payload_str(PAYLOAD_BYTES, 'A');   // payload-size sweep
+    Payload payload(id, payload_str, broadcast_id, effective);
+#elif defined(PAYLOAD_256)
+    Payload payload(id, constants::PAYLOAD_256BYTES, broadcast_id, effective);
+#else
     Payload payload(id, constants::PAYLOAD_4BYTES, broadcast_id, effective);
+#endif
 
     MsgSendWithTag send_optimistic(id, payload, SendTag::OPTIMISTIC);
     MsgSendWithTag send_recovery(id, payload, SendTag::RECOVERY);

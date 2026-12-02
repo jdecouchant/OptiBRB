@@ -107,7 +107,7 @@ if [ -n "${SLURM_SUBMIT_DIR:-}" ]; then
 else
     ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fi
-BINARY="$ROOT/build/main"
+BINARY="${OPTIBRB_BINARY:-$ROOT/build/main}"
 DEPS_PREFIX="${DEPS_PREFIX:-$HOME/optibrb_deps}"
 JOB_TAG="${SLURM_JOB_ID:-$(date +%Y%m%d_%H%M%S)}"
 RUN_DIR="$ROOT/das5_runs/$JOB_TAG"
@@ -136,8 +136,19 @@ fi
 
 mapfile -t HOSTS < <(scontrol show hostnames "$SLURM_NODELIST")
 
-if [ "${#HOSTS[@]}" -lt $((N * 2 + 1)) ]; then
-    echo "ERROR: need $((N * 2 + 1)) nodes (1 controller + ${N} replicas + ${N} clients), SLURM gave ${#HOSTS[@]}: ${HOSTS[*]}"
+# Co-location (packing): RPH replicas share one host, CPH clients share one
+# host. Default 1/1 = the original one-process-per-node layout. Co-located
+# processes get distinct ports (PORT+k, CLIENT_PORT+k).
+RPH="${OPTIBRB_REPLICAS_PER_HOST:-1}"
+CPH="${OPTIBRB_CLIENTS_PER_HOST:-1}"
+REPLICA_CPUS="${OPTIBRB_REPLICA_CPUS:-5}"
+REPLICA_MEM="${OPTIBRB_REPLICA_MEM:-12G}"
+NR_HOSTS=$(( (N + RPH - 1) / RPH ))
+NC_HOSTS=$(( (N + CPH - 1) / CPH ))
+NODES_REQ=$(( 1 + NR_HOSTS + NC_HOSTS ))
+
+if [ "${#HOSTS[@]}" -lt "$NODES_REQ" ]; then
+    echo "ERROR: need $NODES_REQ nodes (1 controller + ${NR_HOSTS} replica hosts + ${NC_HOSTS} client hosts), SLURM gave ${#HOSTS[@]}: ${HOSTS[*]}"
     exit 1
 fi
 
@@ -146,8 +157,39 @@ fi
 # replica or client is placed on it — otherwise the controller competes with
 # replica node-0 for its 3 CPUs and page cache.
 CONTROLLER_HOST="${HOSTS[0]}"
-REPLICA_HOSTS=("${HOSTS[@]:1:$N}")
-CLIENT_HOSTS=("${HOSTS[@]:$((N + 1)):$N}")
+declare -a REPLICA_HOSTS REPLICA_PORTS CLIENT_HOSTS CLIENT_PORTS
+for i in $(seq 0 $((N-1))); do
+    REPLICA_HOSTS[$i]="${HOSTS[$(( 1 + i / RPH ))]}"
+    REPLICA_PORTS[$i]=$(( PORT + i % RPH ))
+    CLIENT_HOSTS[$i]="${HOSTS[$(( 1 + NR_HOSTS + i / CPH ))]}"
+    CLIENT_PORTS[$i]=$(( CLIENT_PORT + i % CPH ))
+done
+
+# Network used by the protocol: eth (1 Gb/s Ethernet, hostname) or ib (IPoIB
+# on the 56 Gb/s FDR InfiniBand, 10.149.0.<node number>). srun still targets
+# hostnames; only the addresses given to the binaries change.
+NET="${OPTIBRB_NET:-eth}"
+addr_of() {
+    if [ "$NET" = "ib" ]; then
+        local num="${1//[!0-9]/}"
+        echo "10.149.0.$((10#$num))"
+    else
+        echo "$1"
+    fi
+}
+declare -a REPLICA_ADDRS CLIENT_ADDRS
+for i in $(seq 0 $((N-1))); do
+    REPLICA_ADDRS[$i]=$(addr_of "${REPLICA_HOSTS[$i]}")
+    CLIENT_ADDRS[$i]=$(addr_of "${CLIENT_HOSTS[$i]}")
+done
+
+# Host-level /proc/net/dev counters: sample only once per host (first
+# process placed there), otherwise packed runs would double-count bytes.
+# NB: traffic between co-located replicas goes over 'lo', which
+# analyze_bytes.py ignores — bytes from packed runs are lower bounds.
+net_wrap() {  # net_wrap <slot-index-on-host> <csv>
+    if [ "$1" -eq 0 ]; then echo bash "$ROOT/das5/net_sample.sh" "$2"; fi
+}
 
 # ---------------------------------------------------------------------------
 # Sanity checks
@@ -159,6 +201,23 @@ if [ ! -x "$BINARY" ]; then
 fi
 
 mkdir -p "$LOG_DIR" "$COMMITTEE_DIR" "$LEARNING_DIR"
+
+# Local-log mode (OPTIBRB_RUN_S > 0): replica/client stdout logs go to this
+# node's /local disk (srun forwards them here), symlinked from $LOG_DIR so
+# run_epochs.sh is unchanged. After OPTIBRB_RUN_S seconds the launcher stops
+# everything, analyzes on this node and keeps only the results on NFS: raw
+# logs of high-rate runs (tens of GB) never touch the NFS quota.
+RUN_S="${OPTIBRB_RUN_S:-0}"
+if (( RUN_S > 0 )); then
+    LOCAL_LOG_DIR="/local/$USER/optibrb_${JOB_TAG}"
+    mkdir -p "$LOCAL_LOG_DIR"
+    OUT_DIR="$LOCAL_LOG_DIR"
+else
+    OUT_DIR="$LOG_DIR"
+fi
+# Compact committee mode (OPTIBRB_COMPACT_COMMITTEES=1): replicas resolve
+# (epoch, index) references against the clients' published pools here.
+export OPTIBRB_COMMITTEE_DIR="$COMMITTEE_DIR"
 mv "$ROOT/${SLURM_JOB_ID:-}_optibrb.out" "$RUN_DIR/" 2>/dev/null || true
 
 # For Bracha, pre-compute the all-processes committee string (s_send_opt = all
@@ -184,6 +243,7 @@ echo "Config      : max_epochs=${MAX_EPOCHS} seed=${SEED} window=${WINDOW_SIZE} 
 if (( SWITCH_EPOCH >= 0 )); then
     echo "Adaptive    : switch at epoch $SWITCH_EPOCH → $SWITCHED_BYZ_TYPE"
 fi
+echo "Network     : $NET  packing: ${RPH} replicas/host, ${CPH} clients/host (${REPLICA_CPUS} CPU, ${REPLICA_MEM} per replica)"
 echo "Controller  : $CONTROLLER_HOST (batch host, no replica/client)"
 echo "Replicas    : ${REPLICA_HOSTS[*]}"
 echo "Clients     : ${CLIENT_HOSTS[*]}"
@@ -249,25 +309,25 @@ for i in $(seq 0 $((N-1))); do
     REPLICA_PEERS=""
     for j in $(seq 0 $((N-1))); do
         if [ "$j" -ne "$i" ]; then
-            REPLICA_PEERS="$REPLICA_PEERS ${REPLICA_NAMES[$j]},${REPLICA_HOSTS[$j]}:$PORT"
+            REPLICA_PEERS="$REPLICA_PEERS ${REPLICA_NAMES[$j]},${REPLICA_ADDRS[$j]}:${REPLICA_PORTS[$j]}"
         fi
     done
 
     CLIENT_PEERS=""
     for j in $(seq 0 $((N-1))); do
-        CLIENT_PEERS="$CLIENT_PEERS ${CLIENT_NAMES[$j]},${CLIENT_HOSTS[$j]}:$CLIENT_PORT"
+        CLIENT_PEERS="$CLIENT_PEERS ${CLIENT_NAMES[$j]},${CLIENT_ADDRS[$j]}:${CLIENT_PORTS[$j]}"
     done
 
     srun \
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
-        --cpus-per-task=5 --mem=12G \
+        --cpus-per-task="$REPLICA_CPUS" --mem="$REPLICA_MEM" \
         --chdir="$LOG_DIR" \
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
-        bash "$ROOT/das5/net_sample.sh" "$LOG_DIR/${NAME}_net.csv" \
-        "$BINARY" "$NAME" "$MODE" "$NODE_BYZ_TYPE" "$HOST" "$PORT" \
+        $(net_wrap $(( i % RPH )) "$LOG_DIR/${NAME}_net.csv") \
+        "$BINARY" "$NAME" "$MODE" "$NODE_BYZ_TYPE" "${REPLICA_ADDRS[$i]}" "${REPLICA_PORTS[$i]}" \
         "$F" "$NUM_MESSAGES" none "$RUN_CONSENSUS" \
         "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" "$DELAY_MS" "$RECOVERY_TIMEOUT_MS" "$((N-1))" $REPLICA_PEERS $CLIENT_PEERS \
-        > "$LOG_DIR/$NAME.log" 2>&1 &
+        > "$OUT_DIR/$NAME.log" 2>&1 &
 
     REPLICA_SRUN_PIDS[$i]=$!
     # Write srun PID so run_epochs.sh can signal this process.
@@ -306,20 +366,20 @@ for i in $(seq 0 $((N-1))); do
 
     REPLICA_PEERS=""
     for j in $(seq 0 $((N-1))); do
-        REPLICA_PEERS="$REPLICA_PEERS ${REPLICA_NAMES[$j]},${REPLICA_HOSTS[$j]}:$PORT"
+        REPLICA_PEERS="$REPLICA_PEERS ${REPLICA_NAMES[$j]},${REPLICA_ADDRS[$j]}:${REPLICA_PORTS[$j]}"
     done
 
     srun \
         --nodes=1 --ntasks=1 --nodelist="$HOST" --exclusive \
         --cpus-per-task=1 --mem=1G \
         env LD_LIBRARY_PATH="$RUNTIME_LD:${LD_LIBRARY_PATH:-}" \
-        bash "$ROOT/das5/net_sample.sh" "$LOG_DIR/${NAME}_net.csv" \
-        "$BINARY" "$NAME" 4 none "$HOST" "$CLIENT_PORT" \
+        $(net_wrap $(( i % CPH )) "$LOG_DIR/${NAME}_net.csv") \
+        "$BINARY" "$NAME" 4 none "${CLIENT_ADDRS[$i]}" "${CLIENT_PORTS[$i]}" \
         "$F" "$NUM_MESSAGES" "$CLIENT_COMMITTEE_ARG" "$CLIENT_SEND_DURATION" \
         "$BROADCAST_INTERVAL_MS" "$TRIGGER_THRESHOLD" 0 "$RECOVERY_TIMEOUT_MS" "$N" $REPLICA_PEERS \
-        > "$LOG_DIR/$NAME.log" 2>&1 &
+        > "$OUT_DIR/$NAME.log" 2>&1 &
 
-    echo "  [client]  $NAME → $HOST"
+    echo "  [client]  $NAME → $HOST:${CLIENT_PORTS[$i]}"
 done
 
 echo ""
@@ -339,7 +399,60 @@ echo ""
 # Bracha:  no epochs, no learning — just wait. SLURM wall-clock (--time)
 #          terminates the job. All latency/throughput data is in the logs.
 # ---------------------------------------------------------------------------
-if [ "$PROTOCOL" = "optibrb" ]; then
+if (( RUN_S > 0 )); then
+    for f in "$LOCAL_LOG_DIR"/*.log; do ln -sf "$f" "$LOG_DIR/$(basename "$f")"; done
+fi
+
+if (( RUN_S > 0 )); then
+    # Health snapshot for the sweep (which cannot read this node's /local).
+    ( sleep "${OPTIBRB_HEALTH_AT_S:-60}"
+      for ((i = 0; i < N; i++)); do
+          echo "node-$i $(cat "$LOG_DIR/node-$i.host") $(grep -c "was delivered" "$LOCAL_LOG_DIR/node-$i.log" || true)"
+      done > "$RUN_DIR/health.tmp" && mv "$RUN_DIR/health.tmp" "$RUN_DIR/health.txt" ) &
+    if [ "$PROTOCOL" = "optibrb" ]; then
+        bash "$ROOT/das5/run_epochs.sh" \
+            "$LOG_DIR" "$COMMITTEE_DIR" "$LEARNING_DIR" \
+            "$N" "$F" "$MAX_EPOCHS" "$SEED" "$WINDOW_SIZE" "$DRIFT_DETECTION" \
+            "$SWITCH_EPOCH" "$SWITCHED_BYZ_TYPE" "${BYZANTINE_NODE_INDICES[*]}" \
+            "$BOOTSTRAPPING_THRESHOLD" > "$RUN_DIR/controller.log" 2>&1 &
+        CONTROLLER_PID=$!
+    fi
+    # Stop at RUN_S, or earlier once the epoch controller has run all epochs.
+    for ((t = 0; t < RUN_S; t++)); do
+        sleep 1
+        if [[ -n "${CONTROLLER_PID:-}" ]] && ! kill -0 "$CONTROLLER_PID" 2>/dev/null; then
+            echo "[launch] epoch controller finished after ${t}s"
+            break
+        fi
+    done
+    echo "[launch] run length ${RUN_S}s reached: stopping processes"
+    kill $(jobs -p) 2>/dev/null || true
+    wait 2>/dev/null || true
+    # Analyze here, on the local logs, then keep only small artifacts on NFS.
+    mkdir -p "$RUN_DIR/analysis" "$RUN_DIR/net"
+    PY="$ROOT/learning/.env/bin/python3"; [ -x "$PY" ] || PY=python3
+    "$PY" "$ROOT/das5/analyze_results.py" "$RUN_DIR" --warmup-s 0 > "$RUN_DIR/analysis/slurm_local.out" 2>&1 || true
+    "$PY" "$ROOT/das5/analyze_bytes.py" "$RUN_DIR" > "$RUN_DIR/analysis/bytes.txt" 2>&1 || true
+    grep -h "\[MSG_LOAD\]" "$LOCAL_LOG_DIR"/node-*.log > "$RUN_DIR/net/msg_load.txt" 2>/dev/null || true
+    grep -h "\[COMMITTEE_USAGE\]" "$LOCAL_LOG_DIR"/client-*.log > "$RUN_DIR/net/committee_usage_lines.txt" 2>/dev/null || true
+    if [ "$PROTOCOL" = "optibrb" ]; then
+        "$PY" "$ROOT/das5/analyze_committee_usage.py" "$RUN_DIR" "$N" > "$RUN_DIR/analysis/committee_usage.txt" 2>&1 || true
+    fi
+    # Per-window throughput/latency summary (attack timeline figure).
+    if [[ "${OPTIBRB_SAVE_SUMMARY:-0}" == 1 ]]; then
+        "$PY" "$ROOT/das5/save_run_summary.py" "$RUN_DIR" --byz-nodes "${OPTIBRB_BYZ_NODES:-}" \
+            > "$RUN_DIR/summary_stdout.txt" 2>&1 || true
+    fi
+    cp "$LOG_DIR"/*_net.csv "$LOG_DIR"/*_top.txt "$RUN_DIR/net/" 2>/dev/null || true
+    if [[ "${OPTIBRB_KEEP_LOGS:-0}" == 1 ]]; then
+        for f in "$LOCAL_LOG_DIR"/*.log; do rm -f "$LOG_DIR/$(basename "$f")"; done
+        ls "$LOCAL_LOG_DIR"/*.log | xargs -P 16 -I{} sh -c 'gzip -1 -c "$1" > "$2/$(basename "$1").gz"' _ {} "$LOG_DIR"
+    else
+        for f in "$LOCAL_LOG_DIR"/*.log; do rm -f "$LOG_DIR/$(basename "$f")"; done
+    fi
+    rm -rf "$LOCAL_LOG_DIR"
+    echo "[launch] analysis done, local logs removed"
+elif [ "$PROTOCOL" = "optibrb" ]; then
     bash "$ROOT/das5/run_epochs.sh" \
         "$LOG_DIR" "$COMMITTEE_DIR" "$LEARNING_DIR" \
         "$N" "$F" "$MAX_EPOCHS" "$SEED" "$WINDOW_SIZE" "$DRIFT_DETECTION" \

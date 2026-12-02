@@ -19,7 +19,7 @@ Usage: $(basename "$0") [options]
   --n               N          Number of replicas (default: 13)
   --f               F          Max Byzantine faults (default: 3; need n >= 3f+1)
   --byz-nodes       i,j,...    Comma-separated faulty replica indices (default: 1,2,3)
-  --byz-type        TYPE       Byzantine behavior: none|silent|equivocate|slow:NNN (default: silent)
+  --byz-type        TYPE       Byzantine behavior: none|silent|equivocate|slow:NNN|pdelay:P:NNN|pomit:P (default: silent)
   --max-epochs      E          Epochs to run; 0 = unlimited (default: 30; optibrb only)
   --switch-epoch    E          Epoch at which to switch fault behavior; -1 = never (default: -1)
   --switched-byz-type TYPE     Fault behavior after the switch (default: none)
@@ -36,6 +36,13 @@ Usage: $(basename "$0") [options]
   --bootstrapping-threshold T  Epoch at which the reputation eligibility filter activates (default: 5)
   --recovery-timeout-ms MS     Recovery timeout in milliseconds; sweep interval = 10% of this (default: 5000)
   --time            HH:MM:SS   SLURM wall-clock limit (default: 00:30:00)
+  --replicas-per-host K        Co-locate K replicas per node (default: 1 = dedicated nodes)
+  --clients-per-host  K        Co-locate K clients per node (default: 1)
+  --net             eth|ib     Network for protocol traffic: eth = 1 Gb/s Ethernet (default),
+                               ib = IPoIB over 56 Gb/s InfiniBand
+  --exclude-hosts   H1,H2,..   DAS5 machines never to allocate (Slurm --exclude)
+  --replica-cpus    C          CPUs per replica srun step (default: 5)
+  --replica-mem     M          Memory per replica srun step (default: 12G)
   -h, --help                   Show this help and exit
 
 Examples:
@@ -75,6 +82,12 @@ INITIAL_REPUTATION=""
 BOOTSTRAPPING_THRESHOLD=5
 RECOVERY_TIMEOUT_MS=5000
 TIME_LIMIT="00:30:00"
+RPH=1
+CPH=1
+REPLICA_CPUS=5
+REPLICA_MEM=12G
+NET=eth
+EXCLUDE_HOSTS=""
 
 # ── Parse args ────────────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -96,6 +109,12 @@ while [[ $# -gt 0 ]]; do
         --bootstrapping-threshold) BOOTSTRAPPING_THRESHOLD=$2;     shift 2 ;;
         --recovery-timeout-ms)     RECOVERY_TIMEOUT_MS=$2;         shift 2 ;;
         --time)                    TIME_LIMIT=$2;                   shift 2 ;;
+        --replicas-per-host)       RPH=$2;                          shift 2 ;;
+        --clients-per-host)        CPH=$2;                          shift 2 ;;
+        --replica-cpus)            REPLICA_CPUS=$2;                 shift 2 ;;
+        --exclude-hosts)           EXCLUDE_HOSTS=$2;                shift 2 ;;
+        --net)                     NET=$2;                          shift 2 ;;
+        --replica-mem)             REPLICA_MEM=$2;                  shift 2 ;;
         -h|--help)            usage; exit 0 ;;
         *) echo "ERROR: unknown option: $1"; echo ""; usage; exit 1 ;;
     esac
@@ -104,6 +123,10 @@ done
 # ── Validate ──────────────────────────────────────────────────────────────────
 if [[ "$PROTOCOL" != "optibrb" && "$PROTOCOL" != "bracha" && "$PROTOCOL" != "bonomi" ]]; then
     echo "ERROR: invalid --protocol '$PROTOCOL' (valid: optibrb, bracha, bonomi)"
+    exit 1
+fi
+if (( N > 63 )); then
+    echo "ERROR: n=$N > 63: committees are single 64-bit bitmaps (message.h)"
     exit 1
 fi
 if (( N < 3 * F + 1 )); then
@@ -121,7 +144,7 @@ if (( BYZ_NODE_COUNT != F )); then
     exit 1
 fi
 
-valid_byz_type() { case $1 in none|silent|equivocate|slow:*) return 0 ;; *) return 1 ;; esac; }
+valid_byz_type() { case $1 in none|silent|equivocate|slow:*|pdelay:*:*|pomit:*) return 0 ;; *) return 1 ;; esac; }
 
 if ! valid_byz_type "$BYZ_TYPE"; then
     echo "ERROR: invalid --byz-type '$BYZ_TYPE' (valid: none, silent, equivocate, slow:NNN)"
@@ -136,8 +159,13 @@ if (( SWITCH_EPOCH >= 0 )) && (( SWITCH_EPOCH >= MAX_EPOCHS )) && (( MAX_EPOCHS 
     exit 1
 fi
 
-# 2N+1 nodes: 1 dedicated controller (batch host) + N replicas + N clients.
-NODES_NEEDED=$(( N * 2 + 1 ))
+# 1 dedicated controller (batch host) + ceil(N/RPH) replica hosts + ceil(N/CPH)
+# client hosts. RPH=CPH=1 gives the original 2N+1 layout.
+NODES_NEEDED=$(( 1 + (N + RPH - 1) / RPH + (N + CPH - 1) / CPH ))
+if (( RPH * REPLICA_CPUS > 32 )); then
+    echo "ERROR: $RPH replicas x $REPLICA_CPUS CPUs exceeds the 32 hw threads of a DAS5 node"
+    exit 1
+fi
 
 # ── Export to the batch script ────────────────────────────────────────────────
 export OPTIBRB_PROTOCOL="$PROTOCOL"
@@ -156,6 +184,11 @@ export OPTIBRB_DESIRED_RATE=$DESIRED_RATE
 export OPTIBRB_INITIAL_REPUTATION="$INITIAL_REPUTATION"
 export OPTIBRB_BOOTSTRAPPING_THRESHOLD=$BOOTSTRAPPING_THRESHOLD
 export OPTIBRB_RECOVERY_TIMEOUT_MS=$RECOVERY_TIMEOUT_MS
+export OPTIBRB_REPLICAS_PER_HOST=$RPH
+export OPTIBRB_CLIENTS_PER_HOST=$CPH
+export OPTIBRB_REPLICA_CPUS=$REPLICA_CPUS
+export OPTIBRB_REPLICA_MEM=$REPLICA_MEM
+export OPTIBRB_NET=$NET
 
 # ── Print summary and submit ──────────────────────────────────────────────────
 echo "=== DAS5 submit (protocol=$PROTOCOL) ==="
@@ -167,11 +200,19 @@ echo "  max_epochs=$MAX_EPOCHS  seed=$SEED  window=$WINDOW_SIZE  drift=$DRIFT_DE
 if [[ -n "$INITIAL_REPUTATION" ]]; then
     echo "  initial_reputation=[$INITIAL_REPUTATION]"
 fi
-echo "  SLURM: nodes=$NODES_NEEDED  time=$TIME_LIMIT"
+echo "  SLURM: nodes=$NODES_NEEDED  time=$TIME_LIMIT  packing: ${RPH} replicas/host, ${CPH} clients/host"
 echo ""
 
+EXCLUDE_ARGS=()
+if [[ -n "$EXCLUDE_HOSTS" ]]; then
+    EXCLUDE_ARGS=(--exclude="$EXCLUDE_HOSTS")
+    echo "  excluding hosts: $EXCLUDE_HOSTS"
+fi
+
 sbatch \
+    "${EXCLUDE_ARGS[@]}" \
     --nodes="$NODES_NEEDED" \
     --time="$TIME_LIMIT" \
+    --mem=0 \
     --export=ALL \
     "$SCRIPT_DIR/launch.sh"

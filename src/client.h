@@ -19,6 +19,7 @@ struct PhasePool {
     std::vector<std::pair<uint64_t, uint64_t>> send;   // M (opt, rec) pairs
     std::vector<std::pair<uint64_t, uint64_t>> echo;
     std::vector<std::pair<uint64_t, uint64_t>> qecho;
+    int epoch = -1;   // pool epoch, from the pool files' own line count
     bool loaded() const { return !send.empty() && !echo.empty() && !qecho.empty(); }
 };
 
@@ -96,7 +97,7 @@ class Client {
         void startContinuousSend();
         bool parseCommitteeLine(const std::string& line, CommitteeInfo& out);
         bool tryLoadNewestCommittee(const std::string& path, int min_epoch, CommitteeInfo& out, int& out_epoch);
-        bool parsePhaseFile(const std::string& path, int m, std::vector<std::pair<uint64_t,uint64_t>>& out);
+        bool parsePhaseFile(const std::string& path, int m, std::vector<std::pair<uint64_t,uint64_t>>& out, int* epoch = nullptr);
         bool tryLoadCommitteePool(const std::string& dir, const std::string& idx, int m, PhasePool& out);
         CommitteeInfo sampleFromPool();
         void recordCommitteeUsage(const CommitteeInfo& c);

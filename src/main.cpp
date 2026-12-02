@@ -1,3 +1,7 @@
+#ifndef RECV_CHUNK_KB
+#define RECV_CHUNK_KB 64
+#endif
+#include <cstdlib>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -39,6 +43,7 @@ int main(int argc, char *argv[]) {
     int mode = atoi(argv[2]);
     ByzantineType byzantine_type = parse_byzantine_type(argv[3]);
     int slow_delay_ms = parse_slow_delay_ms(argv[3]);
+    g_byz_probability = parse_byz_probability(argv[3]);
     std::string addr = argv[4];
     int port = atoi(argv[5]);
     int f = atoi(argv[6]);
@@ -110,7 +115,7 @@ int main(int argc, char *argv[]) {
     PeerNet::Config pconfig;
     pconfig.id_mode(PeerNet::IdentityMode::ADDR_BASED);
     pconfig.nworker(1);                          // I/O on multiple threads (default: 1)
-    pconfig.recv_chunk_size(64 * 1024);          // bytes per recv() (default: 4 KB)
+    pconfig.recv_chunk_size(RECV_CHUNK_KB * 1024);          // bytes per recv() (default: 4 KB)
     pconfig.max_recv_buff_size(256 * 1024);      // per-conn recv buffer (default: 4 KB)
     pconfig.burst_size(10000);                   // msgs/tick before yielding (default: 1000)
 
@@ -135,6 +140,16 @@ int main(int argc, char *argv[]) {
             break;
         }
         case mode::OptiBRB: {
+            if (const char* cc = std::getenv("OPTIBRB_COMPACT_COMMITTEES"); cc && std::string(cc) == "1") {
+                const char* dir = std::getenv("OPTIBRB_COMMITTEE_DIR");
+                if (!dir) {
+                    LOG_ERROR(logger, "OPTIBRB_COMPACT_COMMITTEES=1 needs OPTIBRB_COMMITTEE_DIR");
+                    std::exit(1);
+                }
+                Payload::compact_committees = true;
+                PoolStore::instance().start(dir, (int)clients.size(), constants::NUM_PHASE_COMMITTEES);
+                LOG_INFO(logger, "[COMPACT] committee references on the wire, pools from {}", dir);
+            }
             OptiBRB optiBRB(my_name, addr, port, pconfig, peers, byzantine_type, f, run_consensus, clients, trigger_threshold, send_delay_ms, slow_delay_ms, recovery_timeout_ms);
             break;
         }
@@ -144,6 +159,8 @@ int main(int argc, char *argv[]) {
             // payloads. OptiBRB clients (committee dir path) keep them.
             if (committee_is_bonomi || (!committee_is_path && committee_str != "none")) {
                 Payload::include_committees = false;
+            } else if (const char* cc = std::getenv("OPTIBRB_COMPACT_COMMITTEES"); cc && std::string(cc) == "1") {
+                Payload::compact_committees = true;
             }
             ClientConstructor params;
             // argv[9] is repurposed for clients: 0 = normal test, -1 = continuous
