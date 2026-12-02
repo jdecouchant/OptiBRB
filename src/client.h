@@ -88,6 +88,22 @@ class Client {
         std::vector<int> usage_s_q_echo_opt;
         std::vector<int> usage_s_q_echo_rec;
 
+        // Closed-loop flow control (OPTIBRB_CLIENT_WINDOW > 0, needs the
+        // replicas' OPTIBRB_ACK_MS > 0). acked_[i] = highest cumulative
+        // delivery count replica i reported for this client. A broadcast
+        // counts as completed once n-f replicas report it: the (n-f)-th
+        // largest count, which f lying or silent replicas cannot move above
+        // what some honest replica delivered, nor stall. The send loop keeps
+        // sent - completed <= window_; messages the schedule makes due while
+        // the window is full wait in the client (counted, logged as [FLOW]).
+        long window_ = 0;
+        std::vector<uint64_t> acked_;
+        std::unordered_map<std::string, int> replica_index_;
+        uint64_t completed_ = 0;
+        uint64_t window_full_ticks_ = 0;
+        std::unique_ptr<salticidae::TimerEvent> flow_log_timer_;
+        void handle_delivered_ack(MsgDeliveredAck &&msg, const PeerNet::conn_t &conn);
+
     public:
         Client(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, int f, ClientConstructor params);
         ~Client();

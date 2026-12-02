@@ -20,6 +20,8 @@ static const uint8_t msg_send_with_tag_opcode = 0x08;
 static const uint8_t msg_recover_opcode_DEPRECATED = 0x0A;
 static const uint8_t msg_recover_opcode = 0x0B;
 static const uint8_t msg_report_opcode = 0x0C;
+// 0x0D was the v4 lag-timer PROBE (branch exp-v4-lag-timer): keep it unused.
+static const uint8_t msg_delivered_ack_opcode = 0x0E;
 
 enum class SendTag : uint8_t {
   OPTIMISTIC = 0,
@@ -380,6 +382,33 @@ struct MsgReport {
     s >> len;
     len = letoh(len);
     observation = std::string((const char *)s.get_data_inplace(len), len);
+  }
+};
+
+// Replica -> client flow-control feedback: the cumulative number of this
+// client's broadcasts the replica has BRB-delivered. Batched (one message per
+// client per ack interval, only when the count changed), so its cost does not
+// grow with the delivery rate. Cumulative, so a lost or reordered ack is
+// harmless: the client keeps the maximum seen per replica.
+struct MsgDeliveredAck {
+  static const uint8_t opcode = msg_delivered_ack_opcode;
+  DataStream serialized;
+  std::string replica;
+  uint64_t delivered = 0;
+
+  MsgDeliveredAck(const std::string &replica, uint64_t delivered) : replica(replica), delivered(delivered) {
+    serialized << htole((uint32_t)replica.length());
+    serialized << replica;
+    serialized << htole(delivered);
+  }
+
+  MsgDeliveredAck(DataStream &&s) {
+    uint32_t len;
+    s >> len;
+    len = letoh(len);
+    replica = std::string((const char *)s.get_data_inplace(len), len);
+    s >> delivered;
+    delivered = letoh(delivered);
   }
 };
 

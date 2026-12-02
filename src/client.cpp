@@ -5,6 +5,9 @@
 #include <unistd.h>
 #include <math.h>
 #include <chrono>
+#include <functional>
+#include <cstdlib>
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -58,8 +61,16 @@ Client::Client(std::string &id, std::string addr, int port, PeerNet::Config pcon
     // Replicas should be started first. After some delay, the clients should be started.
     usleep(constants::STARTUP_DELAY_US);
 
+    // Flow control: see window_ in client.h. Default off (open loop).
+    if (const char* w = std::getenv("OPTIBRB_CLIENT_WINDOW"); w && std::atol(w) > 0) {
+        this->window_ = std::atol(w);
+    }
+    this->acked_.assign(this->n, 0);
+    this->pnet.reg_handler(salticidae::generic_bind(&Client::handle_delivered_ack, this, _1, _2));
+
     // Connect to the replicas.
     for (int i = 0; i < peers.size(); ++i) {
+        this->replica_index_[peers[i].id] = i;
         const std::string peer_addr_str = peers[i].address + ":" + std::to_string(peers[i].port);
         salticidae::NetAddr peer_addr(peer_addr_str);
         salticidae::PeerId other{peer_addr};
@@ -71,6 +82,10 @@ Client::Client(std::string &id, std::string addr, int port, PeerNet::Config pcon
         this->name_to_address[peers[i].id] = std::make_pair(peers[i].address, peers[i].port);
         this->address_to_name[peers[i].address] = peers[i].id;
         this->nodes_names.push_back(peers[i].id);
+    }
+
+    if (this->window_ > 0) {
+        LOG_INFO(logger, "[FLOW] {} window={} completion quorum={} of {}", this->id, this->window_, this->n - this->f, this->n);
     }
 
     // Start broadcasting messages.
@@ -289,6 +304,11 @@ void Client::startContinuousSend() {
         long due = (long)(elapsed_s / interval_s);
         if (max_messages >= 0 && due > max_messages) due = max_messages;
         while ((long)this->broadcast_counter < due) {
+            if (this->window_ > 0 &&
+                (long)(this->broadcast_counter - this->completed_) >= this->window_) {
+                ++this->window_full_ticks_;
+                break;
+            }
             this->broadcastMessage(this->current_committee);
         }
         if (max_messages >= 0 && (long)this->broadcast_counter >= max_messages) {
@@ -297,6 +317,38 @@ void Client::startContinuousSend() {
         this->send_timer->add(tick_s);
     });
     send_timer->add(tick_s);
+
+    // Once a second: how far the client lags its open-loop schedule.
+    // queued = messages due but not yet sent; queue_age_ms = how late the
+    // oldest of them is (latency in the analysis is measured from the actual
+    // send, so this is the part of user-visible latency it does not see).
+    if (this->window_ > 0) {
+        flow_log_timer_ = std::make_unique<salticidae::TimerEvent>(pec, [this, interval_s, start](salticidae::TimerEvent&) {
+            const double elapsed_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            const long due = (long)(elapsed_s / interval_s);
+            const long queued = std::max(0L, due - (long)this->broadcast_counter);
+            const double age_ms = queued > 0 ? (elapsed_s - this->broadcast_counter * interval_s) * 1000.0 : 0.0;
+            LOG_INFO(this->logger, "[FLOW] {} t={:.1f}s sent={} completed={} outstanding={} queued={} queue_age_ms={:.0f} window_full_ticks={}",
+                     this->id, elapsed_s, this->broadcast_counter, this->completed_,
+                     (long)(this->broadcast_counter - this->completed_), queued, age_ms, this->window_full_ticks_);
+            this->flow_log_timer_->add(1.0);
+        });
+        flow_log_timer_->add(1.0);
+    }
+}
+
+void Client::handle_delivered_ack(MsgDeliveredAck &&msg, const PeerNet::conn_t &) {
+    auto it = this->replica_index_.find(msg.replica);
+    if (it == this->replica_index_.end()) return;
+    uint64_t &mine = this->acked_[it->second];
+    if (msg.delivered <= mine) return;   // stale or duplicate
+    mine = msg.delivered;
+    // (n-f)-th largest reported count.
+    std::vector<uint64_t> sorted(this->acked_);
+    const int k = this->n - this->f - 1;
+    std::nth_element(sorted.begin(), sorted.begin() + k, sorted.end(), std::greater<uint64_t>());
+    // Never let completed exceed sent (lying replicas could report anything).
+    this->completed_ = std::min<uint64_t>(sorted[k], this->broadcast_counter);
 }
 
 bool Client::parsePhaseFile(const std::string& path, int m,

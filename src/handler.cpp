@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <utility>
 #include <algorithm>
+#include <cstdlib>
 
 #include "quill/Frontend.h"
 
@@ -19,6 +20,7 @@ const uint8_t MsgSendWithTag::opcode;
 const uint8_t MsgRecover_DEPRECATED::opcode;
 const uint8_t MsgRecover::opcode;
 const uint8_t MsgReport::opcode;
+const uint8_t MsgDeliveredAck::opcode;
 
 Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf, std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f, std::vector<optibrb::Peer> clients, int trigger_threshold, int send_delay_ms, int slow_delay_ms) : pnet(pec, pconf) {
     this->id = id;
@@ -82,7 +84,32 @@ Handler::Handler(std::string &id, std::string addr, int port, PeerNet::Config pc
         this->pnet.add_peer(ep_id);
         this->pnet.set_peer_addr(ep_id, ep_addr);
         this->pnet.conn_peer(ep_id);
+        this->client_peers_[ep.id] = ep_id;
     }
+
+    if (const char* a = std::getenv("OPTIBRB_ACK_MS"); a && std::atoi(a) > 0 && !clients.empty()) {
+        this->ack_interval_ms_ = std::atoi(a);
+        this->ack_timer_ = std::make_unique<salticidae::TimerEvent>(pec, [this](salticidae::TimerEvent&) {
+            this->flush_delivery_acks();
+            this->ack_timer_->add(this->ack_interval_ms_ / 1000.0);
+        });
+        this->ack_timer_->add(this->ack_interval_ms_ / 1000.0);
+        LOG_INFO(logger, "[FLOW] {} acks deliveries to {} clients every {} ms", this->id, clients.size(), this->ack_interval_ms_);
+    }
+}
+
+void Handler::flush_delivery_acks() {
+    if (this->byzantine_type != ByzantineType::NONE) {
+        this->ack_dirty_.clear();
+        return;
+    }
+    for (const auto& client : this->ack_dirty_) {
+        auto it = this->client_peers_.find(client);
+        if (it == this->client_peers_.end()) continue;
+        MsgDeliveredAck ack(this->id, this->delivered_per_client_[client]);
+        this->pnet.send_msg(ack, it->second);
+    }
+    this->ack_dirty_.clear();
 }
 
 void Handler::log_recv(const char* type, const Payload& p, const std::string& from) {
@@ -125,6 +152,12 @@ void Handler::print_msg_load(int epoch) {
 
 void Handler::log_deliver(const Payload& p) {
     LOG_INFO(logger, "Message <{}, \"{}\", bid={}> was delivered.", p.sender, p.message, p.broadcast_id);
+    if (this->ack_interval_ms_ > 0) {
+        ++this->delivered_per_client_[p.sender];
+        if (std::find(this->ack_dirty_.begin(), this->ack_dirty_.end(), p.sender) == this->ack_dirty_.end()) {
+            this->ack_dirty_.push_back(p.sender);
+        }
+    }
 }
 
 std::string Handler::SendTagToString(SendTag st) {

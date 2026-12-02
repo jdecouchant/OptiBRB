@@ -192,6 +192,18 @@ class Handler {
 	// Cumulative (not per-epoch deltas) so a truncated log line costs one
 	// data point instead of corrupting the rest of the series.
 	void print_msg_load(int epoch);
+
+	// Client flow control (OPTIBRB_ACK_MS > 0): every ack interval, send each
+	// client whose count changed the cumulative number of its broadcasts this
+	// replica delivered (MsgDeliveredAck). Counted in log_deliver, which all
+	// three protocols call, so baselines get identical feedback. Only replicas
+	// that are currently honest ack (attackers stay silent on this channel).
+	int ack_interval_ms_ = 0;
+	std::unordered_map<std::string, salticidae::PeerId> client_peers_;
+	std::unordered_map<std::string, uint64_t> delivered_per_client_;
+	std::vector<std::string> ack_dirty_;
+	std::unique_ptr<salticidae::TimerEvent> ack_timer_;
+	void flush_delivery_acks();
   public:
     Handler(std::string &id, std::string addr, int port, PeerNet::Config pconf,
             std::vector<optibrb::Peer> peers, ByzantineType byzantine_type, int f,

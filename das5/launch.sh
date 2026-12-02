@@ -454,6 +454,9 @@ if (( RUN_S > 0 )); then
     "$PY" "$ROOT/das5/analyze_bytes.py" "$RUN_DIR" > "$RUN_DIR/analysis/bytes.txt" 2>&1 || true
     grep -h "\[MSG_LOAD\]" "$LOCAL_LOG_DIR"/node-*.log > "$RUN_DIR/net/msg_load.txt" 2>/dev/null || true
     grep -h "\[COMMITTEE_USAGE\]" "$LOCAL_LOG_DIR"/client-*.log > "$RUN_DIR/net/committee_usage_lines.txt" 2>/dev/null || true
+    # Client flow-control stats and network settings (both tiny).
+    grep -H "\[FLOW\]" "$LOCAL_LOG_DIR"/*.log > "$RUN_DIR/net/flow.txt" 2>/dev/null || true
+    grep -H "\[NETCFG\]" "$LOCAL_LOG_DIR"/*.log > "$RUN_DIR/net/netcfg.txt" 2>/dev/null || true
     if [ "$PROTOCOL" = "optibrb" ]; then
         "$PY" "$ROOT/das5/analyze_committee_usage.py" "$RUN_DIR" "$N" > "$RUN_DIR/analysis/committee_usage.txt" 2>&1 || true
     fi
