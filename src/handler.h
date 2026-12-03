@@ -2,6 +2,7 @@
 #define HANDLER_H
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <string>
 #include <map>
@@ -256,24 +257,53 @@ class Handler {
 		}
 	}
 
-    // Victims of a SELECTIVE attacker: replica names "node-<i>" for each i in
-    // OPTIBRB_VICTIMS (comma-separated). Parsed once.
+    // Victims of a SELECTIVE attacker: replica names "node-<i>". Either a fixed
+    // set, OPTIBRB_VICTIMS="4,5,6", or rotating sets, OPTIBRB_VICTIM_SETS=
+    // "4,5,6;7,8,9;10,11,12" with OPTIBRB_VICTIM_ROTATE_S seconds per set
+    // (wall clock, so all attackers rotate together). Parsed once.
+    static std::unordered_set<std::string> parse_victim_list(const std::string& s) {
+        std::unordered_set<std::string> v;
+        size_t pos = 0;
+        while (pos < s.size()) {
+            size_t c = s.find(',', pos);
+            std::string tok = s.substr(pos, c == std::string::npos ? std::string::npos : c - pos);
+            if (!tok.empty()) v.insert("node-" + tok);
+            if (c == std::string::npos) break;
+            pos = c + 1;
+        }
+        return v;
+    }
+
     static bool is_selective_victim(const std::string& peer_name) {
-        static const std::unordered_set<std::string> victims = [] {
-            std::unordered_set<std::string> v;
-            const char* e = std::getenv("OPTIBRB_VICTIMS");
-            std::string s = e ? e : "";
-            size_t pos = 0;
-            while (pos < s.size()) {
-                size_t c = s.find(',', pos);
-                std::string tok = s.substr(pos, c == std::string::npos ? std::string::npos : c - pos);
-                if (!tok.empty()) v.insert("node-" + tok);
-                if (c == std::string::npos) break;
-                pos = c + 1;
+        static const std::vector<std::unordered_set<std::string>> sets = [] {
+            std::vector<std::unordered_set<std::string>> out;
+            const char* rs = std::getenv("OPTIBRB_VICTIM_SETS");
+            if (rs && *rs) {
+                std::string s = rs;
+                size_t pos = 0;
+                while (pos <= s.size()) {
+                    size_t c = s.find(';', pos);
+                    out.push_back(parse_victim_list(s.substr(pos, c == std::string::npos ? std::string::npos : c - pos)));
+                    if (c == std::string::npos) break;
+                    pos = c + 1;
+                }
+            } else {
+                const char* e = std::getenv("OPTIBRB_VICTIMS");
+                out.push_back(parse_victim_list(e ? e : ""));
             }
-            return v;
+            return out;
         }();
-        return victims.count(peer_name) > 0;
+        static const long rotate_s = [] {
+            const char* e = std::getenv("OPTIBRB_VICTIM_ROTATE_S");
+            return e ? std::atol(e) : 0L;
+        }();
+        size_t idx = 0;
+        if (sets.size() > 1 && rotate_s > 0) {
+            const long now = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            idx = static_cast<size_t>((now / rotate_s) % static_cast<long>(sets.size()));
+        }
+        return sets[idx].count(peer_name) > 0;
     }
 
     template <typename T>

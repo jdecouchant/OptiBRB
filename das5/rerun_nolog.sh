@@ -26,6 +26,13 @@ W800="OPTIBRB_ACK_MS=10 OPTIBRB_CLIENT_WINDOW=800"
 
 JOBS=()
 add() { JOBS+=("$*"); }   # add <N|A> <tag> <env...>   (no spaces inside values)
+# 2026-12-03 (after resubmission): selective omission at n=31, f=10 (reviewer W2),
+# attackers 1-10 starve victims 11-20; dispute control off / on (K=5). First in line.
+SEL31="N=31 F=10 CPH=8 BOOT=5 EPOCHS=25 TIME=00:10:00 ANALYSIS_MARGIN_MIN=11 MAX_TRIES=3 SAVE_SUMMARY=1 RECOVERY_MS=1000 RATES=8000 OPTIBRB_BINARY=$PWD/build_dc/main $W800 BYZ_TYPE=selective:1.0 OPTIBRB_VICTIMS=11,12,13,14,15,16,17,18,19,20"
+for s in 0 42; do
+  add N sel31_off PROTOCOLS=optibrb $SEL31 SEEDS=$s OPTIBRB_DISPUTE=0
+  add N sel31_dcx PROTOCOLS=optibrb $SEL31 SEEDS=$s OPTIBRB_DISPUTE=1 OPTIBRB_DISPUTE_EXPIRY=5
+done
 # 23:35 (user): every number in the paper from the best configuration, i.e. no
 # per-bid log line AND client flow control (window 800), for all protocols so
 # the comparison stays fair. Tags nlw_*. Open-loop runs (nl_*) are kept only
