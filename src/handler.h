@@ -2,6 +2,8 @@
 #define HANDLER_H
 
 #include <algorithm>
+#include <cstdlib>
+#include <string>
 #include <map>
 #include <memory>
 #include <random>
@@ -24,6 +26,17 @@ using PeerNet = salticidae::PeerNetwork<uint8_t>;
 
 using std::placeholders::_1;
 using std::placeholders::_2;
+
+// Diagnostics: OPTIBRB_NO_BID_LATENCY_LOG=1 drops the per-broadcast
+// "[LATENCY] ... bid=... latency=..." line in every protocol. The analysis
+// measures latency from client timestamps; that line is only its fallback.
+inline bool bid_latency_log_enabled() {
+    static const bool on = [] {
+        const char* v = std::getenv("OPTIBRB_NO_BID_LATENCY_LOG");
+        return !(v && std::string(v) == "1");
+    }();
+    return on;
+}
 
 using MsgKey = std::tuple<std::string, std::string, std::string, CommitteeInfo>;
 using BrachaMsgKey = std::tuple<std::string, std::string, std::string>;

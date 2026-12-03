@@ -400,9 +400,16 @@ CommitteeInfo Client::sampleFromPool() {
     size_t ns = committee_pool.send.size();
     size_t ne = committee_pool.echo.size();
     size_t nq = committee_pool.qecho.size();
-    size_t i_s = (broadcast_counter) % ns;
-    size_t i_e = (broadcast_counter) % ne;
-    size_t i_q = (broadcast_counter) % nq;
+    // Diagnostics: OPTIBRB_FIXED_COMMITTEE=1 uses pool entry 0 for every
+    // broadcast (same committees throughout, like B-BRB's static ring).
+    static const bool fixed = [] {
+        const char* v = std::getenv("OPTIBRB_FIXED_COMMITTEE");
+        return v && std::string(v) == "1";
+    }();
+    const uint64_t k = fixed ? 0 : broadcast_counter;
+    size_t i_s = k % ns;
+    size_t i_e = k % ne;
+    size_t i_q = k % nq;
 
     info.s_send_opt   = committee_pool.send[i_s].first;
     info.s_send_rec   = committee_pool.send[i_s].second;

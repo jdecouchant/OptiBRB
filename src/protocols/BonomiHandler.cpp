@@ -195,6 +195,7 @@ void BonomiHandler::print_latency_for_bid(const std::string& broadcast_id, const
         auto elapsed = std::chrono::steady_clock::now() - it->second;
         const double latency_ms = std::chrono::duration<double, std::milli>(elapsed).count();
         epoch_latency_sum_ += latency_ms;
-        LOG_INFO(this->logger, "[LATENCY] {} epoch {} bid={} latency={:.2f} ms", id, epoch, broadcast_id, latency_ms);
+        if (bid_latency_log_enabled())
+            LOG_INFO(this->logger, "[LATENCY] {} epoch {} bid={} latency={:.2f} ms", id, epoch, broadcast_id, latency_ms);
     }
 }
