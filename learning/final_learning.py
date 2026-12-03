@@ -15,6 +15,89 @@ from collections import defaultdict
 
 INCREMENTAL_STATE_FILE = "incremental_state.npz"
 
+# ---------------------------------------------------------------------------
+# Dispute control (OPTIBRB_DISPUTE=1). Observer o disputes target t when o
+# expected ECHO/Q-ECHO/READY messages from t (given the delivered broadcasts'
+# committees) that never arrived by the end of the epoch. A correct process
+# eventually sends every message it owes (recovery always completes its
+# quorums), so in timely executions a dispute involves at least one Byzantine
+# process. Rules: (1) pairing: never put t upstream of o (t in S_send while o
+# in S_echo, or t in S_echo while o in S_qecho); (2) exclusion: a process in
+# disputes with more than f distinct partners is Byzantine and excluded.
+# Disputes are permanent.
+# ---------------------------------------------------------------------------
+DISPUTE_ENABLED   = os.environ.get("OPTIBRB_DISPUTE", "0") == "1"
+DISPUTE_MIN_MISS  = int(os.environ.get("OPTIBRB_DISPUTE_MIN_MISS", "3"))
+# 2026-12-03: correct pairs miss 2.4-5.6% of expected messages (in flight at
+# the epoch end, and timeout-path deliveries); 20% separates them from withholding.
+DISPUTE_MIN_FRAC  = float(os.environ.get("OPTIBRB_DISPUTE_MIN_FRAC", "0.2"))
+DISPUTE_FILE      = "disputes.npy"
+# Expiry with exponential back-off (0 = disputes are permanent): the k-th
+# episode of a pair lasts EXPIRY * 2**(k-1) epochs. Spurious disputes from an
+# asynchronous period lapse; a repeat withholder is re-disputed one epoch after
+# each lapse, and its lapses become exponentially rarer.
+DISPUTE_EXPIRY    = int(os.environ.get("OPTIBRB_DISPUTE_EXPIRY", "0"))
+DISPUTE_HIST_FILE = "dispute_history.npz"
+
+
+def load_dispute_history(learning_dir: str, n: int):
+    path = os.path.join(learning_dir, DISPUTE_HIST_FILE)
+    if os.path.exists(path):
+        d = np.load(path)
+        if d["last"].shape == (n, n):
+            return d["last"].copy(), d["count"].copy()
+    return np.full((n, n), -10**6, dtype=np.int64), np.zeros((n, n), dtype=np.int64)
+
+
+def active_disputes(last: np.ndarray, count: np.ndarray, epoch: int) -> np.ndarray:
+    if DISPUTE_EXPIRY <= 0:
+        return (count > 0).astype(np.int8)
+    span = DISPUTE_EXPIRY * (2 ** np.maximum(count - 1, 0))
+    return ((count > 0) & (epoch - last < span)).astype(np.int8)
+
+
+def load_disputes(learning_dir: str, n: int) -> np.ndarray:
+    path = os.path.join(learning_dir, DISPUTE_FILE)
+    if os.path.exists(path):
+        d = np.load(path)
+        if d.shape == (n, n):
+            return d
+    return np.zeros((n, n), dtype=np.int8)
+
+
+_HIST = None   # (last, count) when expiry is enabled; set in main()
+
+
+def update_disputes(disputes: np.ndarray, epoch_files, learning_args) -> np.ndarray:
+    """Add the disputes found in the given epochs' reports (all observers)."""
+    from learning.utils import parse_behavior_observations
+    obs = parse_behavior_observations(epoch_files, {}, learning_args)
+    log_path = os.path.join(learning_args.learning_dir, "disputes.log")
+    with open(log_path, "a") as log:
+        for epoch in sorted(obs):
+            for o, per_t in obs[epoch].items():
+                for t, m in per_t.items():
+                    exp = sum(m.get(k + "_expected", 0) or 0 for k in ("echo", "q_echo", "ready"))
+                    act = sum(m.get(k + "_actual", 0) or 0 for k in ("echo", "q_echo", "ready"))
+                    if exp != exp or act != act:   # NaN
+                        continue
+                    miss = exp - act
+                    if exp > 0 and miss >= DISPUTE_MIN_MISS and miss / exp >= DISPUTE_MIN_FRAC:
+                        log.write(f"epoch={epoch} observer={o} target={t} missing={int(miss)} expected={int(exp)}"
+                                  f"{' NEW' if not disputes[o, t] else ''}\n")
+                        disputes[o, t] = 1
+                        if _HIST is not None:
+                            last, count = _HIST
+                            if not active_disputes(last, count, epoch)[o, t]:
+                                count[o, t] += 1        # new episode
+                            last[o, t] = epoch
+    return disputes
+
+
+def dispute_partners(disputes: np.ndarray) -> np.ndarray:
+    sym = (disputes + disputes.T) > 0
+    return sym.sum(axis=1)
+
 
 def load_incremental_state(learning_dir: str, n: int):
     """Load persisted alpha/beta/latency_scores/eligible from a previous run.
@@ -347,6 +430,7 @@ def getNextCommittees(
     current_epoch: int,
     updated_latency_scores_per_process: np.ndarray,
     previous_eligible: np.ndarray,
+    disputes: np.ndarray | None = None,
 ) -> tuple[dict[int, tuple[list, list, list]], np.ndarray]:
     """Generate committees for each process using that process's own reputation row.
 
@@ -406,6 +490,13 @@ def getNextCommittees(
         else:
             eligible = np.ones(n)
 
+        if disputes is not None:
+            over = dispute_partners(disputes) > f
+            if over.any():
+                cand = np.where(over, 0.0, eligible)
+                if cand.sum() >= n - f:
+                    eligible = cand
+
         updated_eligible[process] = eligible
         n_eligible = int(eligible.sum())
         target_send  = (NUM_PHASE_COMMITTEES * s_send_opt_size  / n_eligible) * eligible
@@ -427,9 +518,40 @@ def getNextCommittees(
             combined_echo  = base * np.maximum(target_echo  - pool_echo_counts,  0.0)
             combined_qecho = base * np.maximum(target_qecho - pool_qecho_counts, 0.0)
 
-            s_send_opt,   s_send_rec   = committeeGenerator(combined_send,  rng, learning_args, s_send_opt_size)
-            s_echo_opt,   s_echo_rec   = committeeGenerator(combined_echo,  rng, learning_args, s_echo_opt_size)
-            s_q_echo_opt, s_q_echo_rec = committeeGenerator(combined_qecho, rng, learning_args, s_q_echo_opt_size)
+            if disputes is None or not disputes.any():
+                s_send_opt,   s_send_rec   = committeeGenerator(combined_send,  rng, learning_args, s_send_opt_size)
+                s_echo_opt,   s_echo_rec   = committeeGenerator(combined_echo,  rng, learning_args, s_echo_opt_size)
+                s_q_echo_opt, s_q_echo_rec = committeeGenerator(combined_qecho, rng, learning_args, s_q_echo_opt_size)
+            else:
+                # Draw S_echo, then forbid S_send members that an S_echo member
+                # disputes and S_qecho members that dispute an S_echo member.
+                # The quota-deficit weights can be zero for many processes, so
+                # fall back to the eligibility mask when the masked deficit
+                # weights cannot fill a committee; retry S_echo if even that fails.
+                base_send, base_qecho = base * eligible, base * eligible
+                for _attempt in range(30):
+                    s_echo_opt, s_echo_rec = committeeGenerator(combined_echo, rng, learning_args, s_echo_opt_size)
+                    echo_members = [i for i in range(n) if (int(s_echo_opt) >> (63 - i)) & 1]
+                    bad_send  = disputes[echo_members, :].any(axis=0)
+                    bad_qecho = disputes[:, echo_members].any(axis=1)
+                    # READY goes to all, so a disputed (accused) process in
+                    # S_qecho could still starve its accusers of READY: keep
+                    # accused processes out of S_qecho when enough remain.
+                    accused = disputes.any(axis=0)
+                    if ((~(bad_qecho | accused)) & (eligible > 0)).sum() >= s_q_echo_opt_size:
+                        bad_qecho = bad_qecho | accused
+                    w_send  = np.where(bad_send,  0.0, combined_send)
+                    w_qecho = np.where(bad_qecho, 0.0, combined_qecho)
+                    if (w_send > 0).sum() < s_send_opt_size:
+                        w_send = np.where(bad_send, 0.0, base_send)
+                    if (w_qecho > 0).sum() < s_q_echo_opt_size:
+                        w_qecho = np.where(bad_qecho, 0.0, base_qecho)
+                    if (w_send > 0).sum() >= s_send_opt_size and (w_qecho > 0).sum() >= s_q_echo_opt_size:
+                        break
+                else:
+                    w_send, w_qecho = combined_send, combined_qecho   # infeasible: drop pairing
+                s_send_opt,   s_send_rec   = committeeGenerator(w_send,  rng, learning_args, s_send_opt_size)
+                s_q_echo_opt, s_q_echo_rec = committeeGenerator(w_qecho, rng, learning_args, s_q_echo_opt_size)
 
             for i in range(n):
                 if (np.uint64(s_send_opt)   >> np.uint64(63 - i)) & np.uint64(1):
@@ -619,9 +741,25 @@ def main(argv: list[str]) -> int:
 
     previous_eligible = saved_eligible if saved_eligible is not None else np.ones((args.n, args.n), dtype=float)
 
+    disputes = None
+    if DISPUTE_ENABLED:
+        global _HIST
+        if DISPUTE_EXPIRY > 0:
+            _HIST = load_dispute_history(args.learning_dir, args.n)
+        disputes = update_disputes(load_disputes(args.learning_dir, args.n), epoch_files, learning_args)
+        np.save(os.path.join(args.learning_dir, DISPUTE_FILE), disputes)
+        if DISPUTE_EXPIRY > 0:
+            last, count = _HIST
+            np.savez(os.path.join(args.learning_dir, DISPUTE_HIST_FILE), last=last, count=count)
+            disputes = active_disputes(last, count, current_epoch)
+        partners = dispute_partners(disputes)
+        print(f"[dispute] epoch {current_epoch}: pairs={int(disputes.sum())} partners={partners.tolist()} "
+              f"excluded={[i for i in range(args.n) if partners[i] > args.f]}")
+
     next_committees_per_process, updated_eligible = getNextCommittees(
         updated_alpha, updated_beta, updated_performance_model_per_process,
         learning_args, current_epoch, updated_latency_scores, previous_eligible,
+        disputes=disputes,
     )
 
     writeCommitteeFiles(next_committees_per_process, args.committee_dir, args.n)

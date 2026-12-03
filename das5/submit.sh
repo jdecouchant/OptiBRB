@@ -144,7 +144,7 @@ if (( BYZ_NODE_COUNT != F )); then
     exit 1
 fi
 
-valid_byz_type() { case $1 in none|silent|equivocate|slow:*|pdelay:*:*|pomit:*) return 0 ;; *) return 1 ;; esac; }
+valid_byz_type() { case $1 in none|silent|equivocate|slow:*|pdelay:*:*|pomit:*|selective:*) return 0 ;; *) return 1 ;; esac; }
 
 if ! valid_byz_type "$BYZ_TYPE"; then
     echo "ERROR: invalid --byz-type '$BYZ_TYPE' (valid: none, silent, equivocate, slow:NNN)"

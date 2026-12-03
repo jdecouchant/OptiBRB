@@ -7,7 +7,10 @@
 // PDELAY ("pdelay:P:MS"): each outgoing message is delayed by MS ms with
 // probability P (intermittently slow). POMIT ("pomit:P"): each outgoing
 // message is dropped with probability P (intermittent omission).
-enum class ByzantineType { NONE, EQUIVOCATE, SILENT, SLOW, PDELAY, POMIT };
+// SELECTIVE ("selective:P"): each outgoing message to a victim replica
+// (OPTIBRB_VICTIMS, comma-separated replica indices) is dropped with
+// probability P; messages to everyone else are sent normally.
+enum class ByzantineType { NONE, EQUIVOCATE, SILENT, SLOW, PDELAY, POMIT, SELECTIVE };
 
 inline ByzantineType parse_byzantine_type(const std::string& s) {
     if (s == "none") return ByzantineType::NONE;
@@ -16,6 +19,7 @@ inline ByzantineType parse_byzantine_type(const std::string& s) {
     if (s.rfind("slow:", 0) == 0) return ByzantineType::SLOW;
     if (s.rfind("pdelay:", 0) == 0) return ByzantineType::PDELAY;
     if (s.rfind("pomit:", 0) == 0) return ByzantineType::POMIT;
+    if (s.rfind("selective:", 0) == 0) return ByzantineType::SELECTIVE;
     throw std::invalid_argument("unknown byzantine type: " + s);
 }
 
@@ -35,6 +39,7 @@ inline double parse_byz_probability(const std::string& s) {
     try {
         if (s.rfind("pdelay:", 0) == 0) return std::stod(s.substr(7, s.find(':', 7) - 7));
         if (s.rfind("pomit:", 0) == 0) return std::stod(s.substr(6));
+        if (s.rfind("selective:", 0) == 0) return std::stod(s.substr(10));
     } catch (...) {}
     return 0.0;
 }
@@ -50,6 +55,7 @@ inline const char* byzantine_type_to_string(ByzantineType t) {
         case ByzantineType::SLOW: return "slow";
         case ByzantineType::PDELAY: return "pdelay";
         case ByzantineType::POMIT: return "pomit";
+        case ByzantineType::SELECTIVE: return "selective";
     }
     return "unknown";
 }

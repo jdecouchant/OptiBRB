@@ -9,6 +9,7 @@
 #include <random>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "byzantine_type.h"
@@ -255,6 +256,26 @@ class Handler {
 		}
 	}
 
+    // Victims of a SELECTIVE attacker: replica names "node-<i>" for each i in
+    // OPTIBRB_VICTIMS (comma-separated). Parsed once.
+    static bool is_selective_victim(const std::string& peer_name) {
+        static const std::unordered_set<std::string> victims = [] {
+            std::unordered_set<std::string> v;
+            const char* e = std::getenv("OPTIBRB_VICTIMS");
+            std::string s = e ? e : "";
+            size_t pos = 0;
+            while (pos < s.size()) {
+                size_t c = s.find(',', pos);
+                std::string tok = s.substr(pos, c == std::string::npos ? std::string::npos : c - pos);
+                if (!tok.empty()) v.insert("node-" + tok);
+                if (c == std::string::npos) break;
+                pos = c + 1;
+            }
+            return v;
+        }();
+        return victims.count(peer_name) > 0;
+    }
+
     template <typename T>
     void SendMessage(const T &message, const salticidae::PeerId &pid, const std::string &peer_name, bool is_recovery = false) {
 		std::string msg_type = format_message_tag(message);
@@ -293,6 +314,14 @@ class Handler {
             case ByzantineType::POMIT:
                 if (unif(gen) < byz_probability) {
                     LOG_DEBUG(this->logger, "[POMIT] Dropped <{}, bid={}> to {}", msg_type, payload_broadcast_id, peer_name);
+                } else {
+                    schedule_delayed_send(message, pid, msg_type, payload_message, payload_broadcast_id, peer_name, send_delay_ms);
+                }
+                break;
+
+            case ByzantineType::SELECTIVE:
+                if (is_selective_victim(peer_name) && unif(gen) < byz_probability) {
+                    LOG_DEBUG(this->logger, "[SELECTIVE] Dropped <{}, bid={}> to {}", msg_type, payload_broadcast_id, peer_name);
                 } else {
                     schedule_delayed_send(message, pid, msg_type, payload_message, payload_broadcast_id, peer_name, send_delay_ms);
                 }
