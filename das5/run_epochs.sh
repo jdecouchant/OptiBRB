@@ -54,24 +54,46 @@ SCRIPT="${ROOT}/learning/final_learning.py"
 mkdir -p "$LEARNING_DIR"
 
 wait_for_epoch() {
+    # Waits for every replica, but not forever: a replica that misses some
+    # broadcasts (e.g. starved by selective omission) closes its epochs late
+    # or never, because epochs are counted in deliveries and clients only
+    # need n-f acks. Once n-f replicas have reported, wait an extra
+    # max(EPOCH_GRACE_MIN_S, EPOCH_GRACE_FRAC x time to reach n-f), capped at
+    # EPOCH_GRACE_MAX_S (default -1 = wait for all, the old behaviour; set
+    # e.g. 30 to enable), then proceed without the stragglers (the learner
+    # treats their observations as missing).
     local epoch=$1
     local poll_interval=1
-    echo "[controller] Waiting for all $N replicas to finish epoch $epoch..."
+    local need=$((N - F))
+    local t0=$SECONDS t_quorum=-1 extra=0
+    local gmin=${EPOCH_GRACE_MIN_S:-2} gmax=${EPOCH_GRACE_MAX_S:--1} gfrac=${EPOCH_GRACE_FRAC:-0.25}
+    echo "[controller] Waiting for $N replicas (>= $need after grace) to finish epoch $epoch..."
     while true; do
-        local ready=0
+        local ready=0 missing=""
         for i in $(seq 0 $((N-1))); do
             local obs_csv="$LOG_DIR/node-${i}_obs.csv"
-            if [ ! -f "$obs_csv" ]; then continue; fi
-            # Field 2 is the epoch column (header: id,epoch,target,...).
-            if awk -F',' -v ep="$epoch" \
+            if [ -f "$obs_csv" ] && awk -F',' -v ep="$epoch" \
                 'NR>1 && $2==ep {found=1; exit} END {exit !found}' \
                 "$obs_csv" 2>/dev/null; then
                 ready=$((ready + 1))
+            else
+                missing="$missing $i"
             fi
         done
         if [ "$ready" -eq "$N" ]; then
             echo "[controller] All $N replicas reported epoch $epoch."
             return
+        fi
+        if [ "$gmax" -ge 0 ] && [ "$ready" -ge "$need" ]; then
+            if [ "$t_quorum" -lt 0 ]; then
+                t_quorum=$SECONDS
+                extra=$(awk -v d=$((SECONDS - t0)) -v fr="$gfrac" -v lo="$gmin" -v hi="$gmax" \
+                    'BEGIN{x=d*fr; if(x<lo)x=lo; if(x>hi)x=hi; printf "%d", x+0.999}')
+            fi
+            if [ $((SECONDS - t_quorum)) -ge "$extra" ]; then
+                echo "[controller] GRACE epoch $epoch: proceeding with $ready/$N after ${extra}s extra; missing:$missing"
+                return
+            fi
         fi
         echo "[controller]   $ready/$N ready, sleeping ${poll_interval}s..."
         sleep "$poll_interval"
@@ -89,6 +111,7 @@ extract_observations() {
     for i in $(seq 0 $((N-1))); do
         local obs_csv="$LOG_DIR/node-${i}_obs.csv"
         local dest="$dest_dir/node-${i}.csv"
+        [ -f "$obs_csv" ] || continue   # replica never wrote observations
         # Keep header (NR==1) plus rows for this epoch ($2==epoch).
         awk -F',' -v ep="$epoch" 'NR==1 || $2==ep' "$obs_csv" > "$dest"
     done

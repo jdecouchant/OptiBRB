@@ -238,6 +238,7 @@ echo "Job ID      : ${SLURM_JOB_ID:-n/a}"
 echo "Run dir     : $RUN_DIR"
 echo "N           : $N  F=$F"
 echo "Byz nodes   : [${BYZANTINE_NODE_INDICES[*]}]  type=$BYZANTINE_TYPE"
+echo "Victims     : ${OPTIBRB_VICTIMS:-${OPTIBRB_VICTIM_SETS:--}}"
 echo "Rate        : desired=${DESIRED_RATE} msg/s total → ${BROADCAST_INTERVAL_MS} ms/msg per client"
 echo "Config      : max_epochs=${MAX_EPOCHS} seed=${SEED} window=${WINDOW_SIZE} drift=${DRIFT_DETECTION} bootstrapping_threshold=${OPTIBRB_BOOTSTRAPPING_THRESHOLD:-5} recovery_timeout_ms=${RECOVERY_TIMEOUT_MS} trigger_threshold=${TRIGGER_THRESHOLD} delay_ms=${DELAY_MS}"
 if (( SWITCH_EPOCH >= 0 )); then

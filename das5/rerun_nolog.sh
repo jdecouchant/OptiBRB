@@ -65,6 +65,20 @@ for spec in 4:25000 4:30000 4:20000 2:50000 2:40000 2:30000 1:50000 \
     add A nlw_fig2 PROTOCOLS=$pr F=$f RATES=$r SEEDS=$s $FIG; done; done; done
 # P4. n=31 OptiBRB tail latency.
 for r in 12000 10000 8000; do add A nlw_sat_n31 PROTOCOLS=optibrb RATES=$r SEEDS=0 $N31; done
+# P5 (2026-12-03 17:45, user): selective omission vs drop probability, 0.0-1.0
+# by 0.1, for an appendix. Same setup and binary as selective_dc.sh, so its
+# existing points (0.1/0.5/1.0) are reused (SKIP). Order: seed 0 off + dispute
+# control (no expiry), then K=5 seed 0, then seeds 42 and 123.
+SELP="PROTOCOLS=optibrb F=3 EPOCHS=30 BOOT=5 TIME=00:07:00 ANALYSIS_MARGIN_MIN=8 SAVE_SUMMARY=1 RECOVERY_MS=1000 RATES=10000 OPTIBRB_BINARY=$PWD/build_dc/main $W800 OPTIBRB_VICTIMS=4,5,6"
+PROBS="0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0"
+for p in $PROBS; do
+  add A sel_f3_off $SELP BYZ_TYPE=selective:$p SEEDS=0 OPTIBRB_DISPUTE=0
+  add A sel_f3_dc2 $SELP BYZ_TYPE=selective:$p SEEDS=0 OPTIBRB_DISPUTE=1; done
+for p in $PROBS; do
+  add A sel_f3_dcx $SELP BYZ_TYPE=selective:$p SEEDS=0 OPTIBRB_DISPUTE=1 OPTIBRB_DISPUTE_EXPIRY=5; done
+for s in 42 123; do for p in $PROBS; do
+  add A sel_f3_off $SELP BYZ_TYPE=selective:$p SEEDS=$s OPTIBRB_DISPUTE=0
+  add A sel_f3_dc2 $SELP BYZ_TYPE=selective:$p SEEDS=$s OPTIBRB_DISPUTE=1; done; done
 # ---- after the resubmission: everything else, 3 seeds ----
 for s in 0 42 123; do for pr in optibrb bracha bonomi; do
   bt=""; [[ $pr != optibrb ]] && bt=$BASE_T
