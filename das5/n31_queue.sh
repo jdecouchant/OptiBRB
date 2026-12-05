@@ -7,15 +7,15 @@
 #     f=10 4k-12k (+ OptiBRB 14k/16k) re-measured (nlw_sat_n31 had the 180 s
 #     reconnection stall), f=1 10k-60k, f=5 5k-30k; 3 protocols, seeds 0/42/123.
 #   - Table II at n=31: f=1 and f=10, 4 B / 256 B, 4k msg/s (all keep up),
-#     original binaries without acks, like n=13 (tags table2_{4B,256B}_n31).
+#     build_ct / build_ct256 (conn_timeout fix), no acks like n=13 (tags table2_{4B,256B}_n31).
 # Extra jobs (attacks, Phase 2): one job per line in das5/n31_extra_jobs.txt,
 # "<N|A> <tag> <env...>", re-read every pass and placed FIRST in the order.
 # N jobs (> 15 min) start only 20:00-06:30. Done list n31_queue.done; ends N31_QUEUE_DONE.
 cd "$(dirname "$0")/.."
 export OPTIBRB_COMPACT_COMMITTEES=1 OPTIBRB_NO_BID_LATENCY_LOG=1
 DG=$PWD/build_ct/main   # Salticidae conn_timeout fix (2026-12-05): no 180 s reconnection stall
-C4=$PWD/build_compact/main
-C256=$PWD/build_compact256/main
+C4=$PWD/build_ct/main       # 4 B payload, conn_timeout fix (n=13 Table II: build_compact)
+C256=$PWD/build_ct256/main  # 256 B payload, conn_timeout fix (n=13: build_compact256)
 DONE=n31_queue.done; touch $DONE
 EXTRA=das5/n31_extra_jobs.txt
 W800="OPTIBRB_ACK_MS=10 OPTIBRB_CLIENT_WINDOW=800"
