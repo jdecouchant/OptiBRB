@@ -11,8 +11,8 @@
 # Done list pilot_n31.done; ends with PILOT_N31_DONE.
 cd "$(dirname "$0")/.."
 export OPTIBRB_COMPACT_COMMITTEES=1 OPTIBRB_NO_BID_LATENCY_LOG=1
-DG=$PWD/build_diag/main
-DC=$PWD/build_dc/main
+DG=$PWD/build_ct/main   # 2026-12-05 19:30: Salticidae conn_timeout fix (was build_diag)
+DC=$PWD/build_ct/main   # build_ct also has the selective attack (was build_dc)
 DONE=pilot_n31.done; touch $DONE
 W800="OPTIBRB_ACK_MS=10 OPTIBRB_CLIENT_WINDOW=800"
 N31A="N=31 CPH=8 EPOCHS=25 BOOT=5 TIME=00:12:00 ANALYSIS_MARGIN_MIN=11 MAX_TRIES=3 SAVE_SUMMARY=1 RECOVERY_MS=1000 RATES=5000 EPOCH_GRACE_MAX_S=30 $W800"

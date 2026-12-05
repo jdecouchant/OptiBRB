@@ -3,8 +3,9 @@
 # experiments: starts only after pilot_n31.sh (PILOT_N31_DONE), which itself
 # waits for the n=13 queue (rerun_nolog.sh), so nothing here competes with n=13.
 # Fixed part (A jobs, <= 15 min):
-#   - Figs. 2/3 at n=31: f=1 10k-60k, f=5 5k-30k, 3 protocols, seeds 0/42/123
-#     (seed 0 first), tag nlw_sat_n31 (f=10 is already there; + OptiBRB 14k/16k).
+#   - Figs. 2/3 at n=31 with build_ct (Salticidae conn_timeout fix), tag nlw_n31ct:
+#     f=10 4k-12k (+ OptiBRB 14k/16k) re-measured (nlw_sat_n31 had the 180 s
+#     reconnection stall), f=1 10k-60k, f=5 5k-30k; 3 protocols, seeds 0/42/123.
 #   - Table II at n=31: f=1 and f=10, 4 B / 256 B, 4k msg/s (all keep up),
 #     original binaries without acks, like n=13 (tags table2_{4B,256B}_n31).
 # Extra jobs (attacks, Phase 2): one job per line in das5/n31_extra_jobs.txt,
@@ -12,7 +13,7 @@
 # N jobs (> 15 min) start only 20:00-06:30. Done list n31_queue.done; ends N31_QUEUE_DONE.
 cd "$(dirname "$0")/.."
 export OPTIBRB_COMPACT_COMMITTEES=1 OPTIBRB_NO_BID_LATENCY_LOG=1
-DG=$PWD/build_diag/main
+DG=$PWD/build_ct/main   # Salticidae conn_timeout fix (2026-12-05): no 180 s reconnection stall
 C4=$PWD/build_compact/main
 C256=$PWD/build_compact256/main
 DONE=n31_queue.done; touch $DONE
@@ -24,11 +25,13 @@ JOBS=()
 add() { JOBS+=("$*"); }
 grid() {  # grid <seed>
   local s=$1 r pr
+  for r in 4000 6000 8000 10000 12000; do for pr in optibrb bonomi bracha; do
+    add A nlw_n31ct PROTOCOLS=$pr F=10 RATES=$r SEEDS=$s $N31; done; done
+  for r in 14000 16000; do add A nlw_n31ct PROTOCOLS=optibrb F=10 RATES=$r SEEDS=$s $N31; done
   for r in 10000 20000 30000 40000 50000 60000; do for pr in optibrb bonomi bracha; do
-    add A nlw_sat_n31 PROTOCOLS=$pr F=1 RATES=$r SEEDS=$s $N31; done; done
+    add A nlw_n31ct PROTOCOLS=$pr F=1 RATES=$r SEEDS=$s $N31; done; done
   for r in 5000 10000 15000 20000 25000 30000; do for pr in optibrb bonomi bracha; do
-    add A nlw_sat_n31 PROTOCOLS=$pr F=5 RATES=$r SEEDS=$s $N31; done; done
-  for r in 14000 16000; do add A nlw_sat_n31 PROTOCOLS=optibrb F=10 RATES=$r SEEDS=$s $N31; done
+    add A nlw_n31ct PROTOCOLS=$pr F=5 RATES=$r SEEDS=$s $N31; done; done
 }
 table2() {  # table2 <seed>
   local s=$1 f pr

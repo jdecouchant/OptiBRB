@@ -142,8 +142,8 @@ int main(int argc, char *argv[]) {
                      nworker, recv_chunk_kb);
         return 1;
     }
-    std::fprintf(stderr, "[NETCFG] nworker=%d recv_chunk_kb=%d max_msg_bytes=%zu max_recv_buff_bytes=%zu\n",
-                 nworker, recv_chunk_kb, MAX_MSG_BYTES, MAX_RECV_BUFF_BYTES);
+    std::fprintf(stderr, "[NETCFG] nworker=%d recv_chunk_kb=%d max_msg_bytes=%zu max_recv_buff_bytes=%zu conn_timeout_s=%d\n",
+                 nworker, recv_chunk_kb, MAX_MSG_BYTES, MAX_RECV_BUFF_BYTES, env_int("OPTIBRB_CONN_TIMEOUT_S", 1000000));
     pconfig.nworker(nworker);                    // I/O on multiple threads (default: 1)
     pconfig.recv_chunk_size(size_t(recv_chunk_kb) * 1024);  // bytes per recv() (default: 4 KB)
     pconfig.max_recv_buff_size(MAX_RECV_BUFF_BYTES);  // per-conn recv buffer (default: 4 KB)
@@ -153,6 +153,15 @@ int main(int argc, char *argv[]) {
     // message larger than the buffer could never complete: keep it below.
     pconfig.max_msg_size(MAX_MSG_BYTES);
     pconfig.burst_size(10000);                   // msgs/tick before yielding (default: 1000)
+    // Salticidae tears a connection down when its ping-pong chain has not
+    // been renewed for conn_timeout seconds (default 180). With all
+    // connections set up together, that fired at setup + 180 s on every
+    // replica at once (n=31, 4k msg/s: 3/3 runs, +179.6..180.3 s), and the
+    // reconnections stalled every broadcast whose committee used a dropped
+    // link for 1-5 s (P99 0.75-3.8 s). Crashes are not modelled at the TCP
+    // level, so keep connections for the whole run. OPTIBRB_CONN_TIMEOUT_S=180
+    // restores the library default.
+    pconfig.conn_timeout(env_int("OPTIBRB_CONN_TIMEOUT_S", 1000000));
 
     switch (mode) {
         case mode::Bracha: {
